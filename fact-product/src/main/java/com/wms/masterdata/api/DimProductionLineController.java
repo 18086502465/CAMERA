@@ -8,6 +8,7 @@ import com.wms.shared.common.PageParams;
 import com.wms.shared.common.ResultVO;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.wms.masterdata.infra.repository.MasterDataRepository;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
@@ -58,13 +59,47 @@ public class DimProductionLineController {
         return ResultVO.success(lineService.getById(id));
     }
 
+    /**
+     * 新增产线（同工厂编码唯一）。
+     *
+     * <p>★ 2026-11-30 修复：产线是<b>逻辑删除</b>，但 {@code uk_factory_line_code}
+     * 不含 {@code is_deleted} —— 直接 INSERT 重建一条已删产线必然撞唯一键，
+     * 全局异常处理器把它翻成「数据访问层异常」，现场误判为数据库故障。
+     * 现在与相机档案的「删除后原位复活」口径对齐：查到已删同编码行就复活并更新名称/描述，
+     * 查到有效行则返回可读的业务提示；并发竞态由 DB 唯一键兜底并转成同样提示。
+     */
     @PreAuthorize("hasRole('ADMIN')")
     @PostMapping
     public ResultVO<String> create(@RequestBody DimProductionLine line) {
+        if (line == null || line.getFactoryId() == null
+                || line.getLineCode() == null || line.getLineCode().trim().isEmpty()) {
+            return ResultVO.error("所属工厂与产线编码不能为空");
+        }
+        if (line.getLineName() == null || line.getLineName().trim().isEmpty()) {
+            return ResultVO.error("产线名称不能为空");
+        }
         if (lineService.findByLineName(line.getLineName()) != null) {
             return ResultVO.error("产线名称已存在");
         }
-        lineService.saveLine(line);
+        String code = line.getLineCode().trim();
+        DimProductionLine existing = lineService.findByFactoryAndCodeIncludingDeleted(line.getFactoryId(), code);
+        if (existing != null) {
+            if (existing.getIsDeleted() == null || existing.getIsDeleted() == 0) {
+                return ResultVO.error("产线编码已存在：同一工厂下编码唯一，请换一个编码");
+            }
+            line.setLineCode(code);
+            if (!lineService.reviveLine(existing.getLineId(), line.getLineName(), line.getDescription())) {
+                return ResultVO.fail("恢复已删除产线失败，请重试");
+            }
+            return ResultVO.success("创建成功（已恢复原有产线）");
+        }
+        line.setLineCode(code);
+        try {
+            lineService.saveLine(line);
+        } catch (DuplicateKeyException e) {
+            // 并发下两个请求都未查到旧行时，DB 唯一键是最后一道防线
+            return ResultVO.error("产线编码已存在：同一工厂下编码唯一，请换一个编码");
+        }
         return ResultVO.success("创建成功");
     }
 

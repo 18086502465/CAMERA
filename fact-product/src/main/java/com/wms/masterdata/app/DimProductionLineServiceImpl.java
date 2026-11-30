@@ -26,6 +26,22 @@ public class DimProductionLineServiceImpl extends ServiceImpl<DimProductionLineM
     }
 
     @Override
+    public DimProductionLine findByFactoryAndCodeIncludingDeleted(Integer factoryId, String lineCode) {
+        if (factoryId == null || lineCode == null || lineCode.trim().isEmpty()) {
+            return null;
+        }
+        return baseMapper.findByFactoryAndCodeIncludingDeleted(factoryId, lineCode.trim());
+    }
+
+    @Override
+    public boolean reviveLine(Integer lineId, String lineName, String description) {
+        if (lineId == null) {
+            return false;
+        }
+        return baseMapper.reviveLine(lineId, lineName, description) > 0;
+    }
+
+    @Override
     public boolean saveLine(DimProductionLine line) {
         return save(line);
     }
