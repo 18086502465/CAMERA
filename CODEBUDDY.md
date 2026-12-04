@@ -72,9 +72,19 @@ bash installer/linux/build-release.sh              # 全量包：前端构建 �
 bash installer/linux/build-release.sh --update-only # 轻量增量包（classes + static 增量，体积随历史 chunk 数量增长）
 SUDO_PASSWORD='xxx' bash installer/linux/scripts/deploy_jar.sh /tmp/update-*.zip  # 服务器端：*.zip 增量 / *.jar 全量，失败自动回滚
 sudo env VERIFY_PASSWORD='xxx' MYSQL_PASSWORD='xxx' bash /main/app/dist/scripts/verify.sh
+sudo env VERIFY_PASSWORD='xxx' MYSQL_PASSWORD='xxx' bash /main/app/dist/scripts/verify.sh --delivery  # 交付验收：常规项 + 4 项授权断言（共 49 项）
 ```
 
 `build-release.sh` 是唯一被认可的打包入口 —— 它做的三件事手工很容易漏：清空 `dist/assets`、把前端产物同步进 `static/`、保留历史 chunk 版本。
+
+**无外网新机器的离线一键部署**（2026-11-23 交付体系新增）：联网 Ubuntu 22.04/amd64 母机上
+`bash installer/linux/fetch-offline-deps.sh` 生成 `installer/linux/offline/debs/*.deb` + `manifest.sha256`
+（**不入库**），`build-release.sh` 检测到后随包下发；现场 `deploy.sh` 用
+`--offline --skip-apt --password-file <600 口令文件>` 从本地 deb + 离线口令装运行环境，全程不联网。
+`installer/templates/offline.env.example` 是占位模板，真实 `offline.env` 被 `.gitignore` 排除且不进包。
+在线/离线依赖清单必须对账（`installer/linux/scripts/check_offline_parity.py`，已接入 preflight 与 CI），
+口令不进命令行（从 `/etc/default` 取或 600 临时文件给 `sudo -S`）。6 种部署场景与决策树见
+`docs/产品交付与部署场景说明.md`。
 
 > ⚠️ **改脚本模板 ≠ 改现场**：已经在跑的那台机器上 `/etc/cron.d/*` 不会跟着模板更新。
 > 涉及 cron / systemd 单元的改动，必须**同时重写现场文件**再重启，否则跑的还是旧副本
@@ -106,7 +116,7 @@ sudo env VERIFY_PASSWORD='xxx' MYSQL_PASSWORD='xxx' bash /main/app/dist/scripts/
 
 ### CI（`.github/workflows/ci.yml`）
 
-4 个 job：后端构建+测试（**JDK 8**）、前端 `npm ci` + build、静态检查、产物一致性校验。静态检查拦四类问题，本地改完先自查：**明文口令（数据库/SSH 口令两个固定串，正则见 `ci.yml`）**、**shell 脚本 CRLF 行尾**、**前端残留 `TODO: 替换为真实 API` 假数据**、**Java 9+ API**。产物一致性 job 会解包 JAR 校验 `index.html` 引用的入口 chunk 确实在 `BOOT-INF/classes/static/assets/` 里。
+4 个 job：后端构建+测试（**JDK 8**）、前端 `npm ci` + build、静态检查、产物一致性校验。静态检查拦五类问题，本地改完先自查：**明文口令（数据库/SSH 口令两个固定串，正则见 `ci.yml`）**、**shell 脚本 CRLF 行尾**、**前端残留 `TODO: 替换为真实 API` 假数据**、**Java 9+ API**、**在线/离线依赖清单对账（`check_offline_parity.py`，2026-11-23 新增）**。产物一致性 job 会解包 JAR 校验 `index.html` 引用的入口 chunk 确实在 `BOOT-INF/classes/static/assets/` 里。
 
 > 后端 job 用 JDK 8 编译，而本机常用 JDK 17。`-source 1.8` **不做 API 白名单检查**，所以 `List.of()` 这类 Java 9+ API 在本机全绿、在 CI 直接 `testCompile` 失败。写测试一律用 Java 8 等价写法（`Collections.emptyList()` / `Collections.singletonList()`）。
 
@@ -130,7 +140,7 @@ com.wms
 
 每域分层：`api/`（Controller + DTO/VO）→ `app/`（应用服务、事件、跨域端口）→ `domain/model/`（被动实体）→ `infra/`（`mapper/` MyBatis-Plus + `repository/` JdbcTemplate + `task/`）。层不齐是既有状态：`defect` 没有 `domain/`，`system` 没有 `app/` —— 别为了"整齐"新建空层。
 
-规模参考（2026-11-18 实测）：**178** 个 Java 文件 / **24,191** 行、**30** 个 Controller、16 个 Repository / 17 个 Mapper、**30** 个测试类 / **256** 个用例；端点数以 `docs/接口文档.md` 的生成结果为准，不在文档里硬编码。文档里若见 151 文件 / 134 端点 / 79 用例，都是 DDD 定稿时的旧值。
+规模参考（2026-12-02 实测）：**190** 个 Java 文件、**30** 个 Controller、16 个 Repository / 17 个 Mapper、**47** 个测试类 / **352** 个 `@Test` 用例；端点数以 `docs/接口文档.md` 的生成结果为准，不在文档里硬编码。文档里若见 178 文件 / 256 用例（2026-11-18）或 151 文件 / 134 端点 / 79 用例（DDD 定稿时），都是旧值。新增测试类见 §改代码前必须知道的纪律（H1–H4 高危修复的三份契约测试）。
 
 ### ArchUnit 三条铁律（`com.wms.arch.ArchitectureTest`）
 
@@ -340,10 +350,21 @@ regenerate(ADMIN) / export。失败落 `DAILY_REPORT_FAILED` 告警，成功自�
   与 installer 逐字节一致的副本 —— 本仓库栽过「副本漂移、测的是旧版」，而增量部署正确性
   直接依赖 `jar_manifest.py`。**不要再往 `docs/scripts/` 拷第二份。**
   脚本改名同理以 installer 为准：测试相机清理脚本现名 `cleanup-test-cameras.sh`。
+- **H1–H4 高危修复的三份契约测试别删、别绕过**（2026-11-24 深度评审，已随 `8f2eca3` 提交，根因见速查 §27）：
+  `CameraImagePathTraversalTest`（设备图片上传路径遍历：`sanitizePathSegment` 白名单 + `normalize()` 后 `startsWith(root)` 边界校验 + 扩展名白名单；
+  permitAll 端点尤其不能省）、`LastInsertIdTransactionContractTest`（反射冻结所有「INSERT 后取 `LAST_INSERT_ID()`」方法清单，
+  新增同类方法必须同步加 `@Transactional` 并更新清单 —— 连接级状态，无事务会并发串号）、
+  `SoftDeletedCameraDimensionTest`（统计 SQL 的 `JOIN dim_camera` 放 `IFNULL(c.is_deleted,0)=0` 在 **ON** 保持 LEFT JOIN 语义，
+  SQL 路径与 fast 路径必须一起改，否则口径分裂）。改这几处前先读速查 §27，别只见木不见林。
+- **清理脚本「先库后盘」**：`cleanup-defect-images.sh` 的 DB 步骤（camera_images 清理 / `--purge-db`）成功后才删磁盘日目录；
+  DB 失败保留磁盘文件并 exit 2（cron 可见、下一轮重试）—— 反过来会留「有记录无文件」裂图。H4 已修，勿回退（速查 §27.4）。
 
 ## 验证顺序（每轮改动照此走）
 
-`mvn test` → 打包 → 部署 → `verify.sh` 全绿 → 接口快照键结构 diff（`api_snapshot.py` + `compare_structure.py`，比键路径不比值）→ 写接口业务回归 → 浏览器回归（`docs/scripts/verify_*_browser.cjs`，登录必须用 `browser-helper.cjs`）→ 清理测试数据。
+`mvn test` → 打包 → 部署 → `verify.sh` 全绿（常规 45 项）→ **交付验收再跑 `verify.sh --delivery`（49 项，追加 4 项授权断言：状态 VALID / 载荷字段齐全 / 绑定机器码与本机一致 / 机器码非通配符）** → 接口快照键结构 diff（`api_snapshot.py` + `compare_structure.py`，比键路径不比值）→ 写接口业务回归 → 浏览器回归（`docs/scripts/verify_*_browser.cjs`，登录必须用 `browser-helper.cjs`）→ 清理测试数据。
+
+> 项数以脚本实际输出为准，别在文档里写死（历史上 45/49 都随版本变过）。`--delivery` 是 LIC-10 授权交付自检，
+> 只在真交付验收时跑 —— 测试机授权是 TRIAL/MISSING 会被判失败，属预期。
 
 碰到对应区域时额外跑回归脚本，别靠肉眼：
 
@@ -356,6 +377,8 @@ regenerate(ADMIN) / export。失败落 `DAILY_REPORT_FAILED` 告警，成功自�
 | 实体类 ↔ DDL 一致性 | `docs/scripts/check_entity_vs_ddl.py` |
 | 旧路径残留（统一布局迁移后） | `docs/scripts/check_legacy_paths.py` |
 | 文档链接有效性 | `docs/scripts/check_doc_links.py` |
+| 在线/离线依赖清单对账 | `installer/linux/scripts/check_offline_parity.py`（改 `deploy.sh`/deb 清单后必跑，已接入 CI） |
+| 配置双文件对账 | `installer/linux/scripts/check_config_parity.py`（改 `application.yml` 后必跑） |
 | 老 chunk / 旧标签页 | `installer/linux/scripts/recover_legacy_chunks.py`、`prune_legacy_chunks.py` |
 | 相机状态页 / 相机类型 | `docs/scripts/verify_camera_status_browser.cjs`、`verify_camera_type_browser.cjs`、`verify_camera_kpi_browser.cjs` |
 | 产线统计页 / 看板 A·D | `docs/scripts/verify_line_analytics_browser.cjs`、`verify_board_ad_browser.cjs` |
@@ -376,9 +399,11 @@ Element Plus 的 value 绑定与 password 类型输入静默失效）。
 
 | 文档 | 什么时候看 |
 |---|---|
-| `docs/交付件体系与端到端交付流程.md` | 立项、发版、验收时：阶段门禁 S0～S8、RACI、命令序列、DoD |
-| `docs/需求PRD.md` | **全项目需求总纲**（2026-11-18 新建）：功能需求 10 域 130 条、数据口径与指标公式、非功能指标、**需求→实现→验证追溯矩阵**、明确不做与遗留待办。想知道"这系统要什么、做到哪一步"看它 |
-| `docs/踩坑速查.md` | **改任何东西之前**；**20 节**真实事故与根因（逐节累加，编号只增不改） |
+| `docs/产品交付与部署场景说明.md` | **单份交付总览**（2026-11-24）：交付物清单、6 种部署场景矩阵与决策树、各场景命令、部署前硬性前置、验收 DoD、授权与回滚。给客户讲交付方案、判断该用哪种部署时先看这份 |
+| `docs/交付件体系与端到端交付流程.md` | 立项、发版、验收时：阶段门禁 S0～S8、RACI、命令序列、DoD、10 个模板 |
+| `docs/待拍板事项澄清与推荐方案.md` | **决策单**（12 项待拍板）：证据 / 选项 / 推荐 / 执行批次。要拍板或理解"为什么这样设计"时看它 |
+| `docs/需求PRD.md` | **全项目需求总纲**：功能需求 10 域 130 条、数据口径与指标公式、非功能指标、**需求→实现→验证追溯矩阵**、明确不做与遗留待办。想知道"这系统要什么、做到哪一步"看它 |
+| `docs/踩坑速查.md` | **改任何东西之前**；**28 节**真实事故与根因（逐节累加，编号只增不改；§27 = H1–H4 高危修复四坑，§28 = 逻辑删产线撞唯一键复活） |
 | `docs/架构说明.md` | 分层规则、依赖铁律、关键机制（本文件 §后端架构 的精简版来源） |
 | `docs/部署与运维手册.md` | 安装、增量/全量升级、备份恢复、故障排查 |
 | `docs/相机设备接口协议.md` | 改设备端接口 / 鉴权；**§8.3 记着当前已知安全缺口** |
