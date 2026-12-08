@@ -5,6 +5,7 @@ import com.wms.analytics.api.DailyReportController;
 import com.wms.analytics.infra.repository.AnomalyAlertRepository;
 import com.wms.analytics.infra.repository.DailyReportRepository;
 import com.wms.analytics.infra.task.DailyReportGenerationTask;
+import com.wms.shared.common.ResultVO;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -19,11 +20,18 @@ import org.springframework.transaction.support.SimpleTransactionStatus;
 import java.math.BigDecimal;
 import java.sql.Date;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -31,6 +39,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -371,6 +380,107 @@ class DailyReportControllerTest {
                 .andExpect(jsonPath("$.data.lines[0].lineId").value(0))
                 .andExpect(jsonPath("$.data.lines[0].lineName").value("全厂"))
                 .andExpect(jsonPath("$.data.lines[1].lineName").value("ZK06"));
+    }
+
+    @Test
+    @DisplayName("当天 breakdown 预热后，页面首次请求直接命中缓存（不再冷查 2.2s）")
+    void warmedTodayBreakdownServesFirstRequest() throws Exception {
+        LocalDate today = LocalDate.now();
+        Map<String, Object> row = plantRow(today, 1230, 38, 30.9);
+        row.put("inspTotalCum", 2230L);
+        row.put("ngTotalCum", 48L);
+        when(dailyReportRepository.computeDay(eq(today), eq(true)))
+                .thenReturn(Collections.singletonList(row));
+        when(dailyReportRepository.listRange(eq(today.minusDays(1)), eq(today.minusDays(1)), isNull()))
+                .thenReturn(Collections.emptyList());
+        when(dailyReportRepository.computeBreakdownDetails(eq(today), eq(0), isNull(), isNull(), isNull(), isNull()))
+                .thenReturn(new LinkedHashMap<String, Object>());
+
+        // ★ 必须用同一个 controller 实例：缓存是实例字段，新建一个就测不到预热效果
+        DailyReportController controller = new DailyReportController(dailyReportRepository, generationTask);
+        controller.warmUpTodayBreakdown();
+        MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new com.wms.shared.web.GlobalExceptionHandler())
+                .build()
+                .perform(get("/api/v1/analytics/daily-reports/" + today + "/breakdown"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.reportDate").value(today.toString()));
+
+        // 预热查了一次，HTTP 请求若未命中缓存就会变成两次
+        verify(dailyReportRepository, times(1))
+                .computeBreakdownDetails(eq(today), eq(0), isNull(), isNull(), isNull(), isNull());
+    }
+
+    @Test
+    @DisplayName("冷缓存10并发只算一次：避免10份明细SQL同时压库")
+    void concurrentColdBreakdownComputesOnce() throws Exception {
+        LocalDate today = LocalDate.now();
+        Map<String, Object> row = plantRow(today, 1230, 38, 30.9);
+        row.put("inspTotalCum", 2230L);
+        row.put("ngTotalCum", 48L);
+        when(dailyReportRepository.computeDay(eq(today), eq(true)))
+                .thenReturn(Collections.singletonList(row));
+        when(dailyReportRepository.listRange(eq(today.minusDays(1)), eq(today.minusDays(1)), isNull()))
+                .thenReturn(Collections.emptyList());
+        when(dailyReportRepository.computeBreakdownDetails(eq(today), eq(0), isNull(), isNull(), isNull(), isNull()))
+                .thenAnswer(inv -> {
+                    Thread.sleep(100);
+                    return new LinkedHashMap<String, Object>();
+                });
+
+        DailyReportController controller = new DailyReportController(dailyReportRepository, generationTask);
+        ExecutorService pool = Executors.newFixedThreadPool(10);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<ResultVO<Map<String, Object>>>> futures = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            futures.add(pool.submit(() -> {
+                start.await();
+                return controller.breakdown(today.toString(), null, null, null, null, null);
+            }));
+        }
+        start.countDown();
+        for (Future<ResultVO<Map<String, Object>>> f : futures) f.get(10, TimeUnit.SECONDS);
+        pool.shutdownNow();
+
+        verify(dailyReportRepository, times(1))
+                .computeBreakdownDetails(eq(today), eq(0), isNull(), isNull(), isNull(), isNull());
+    }
+
+    @Test
+    @DisplayName("预热重算期间缓存仍可读：不得出现'先失效再重算'造成的空窗尖刺")
+    void warmUpKeepsCacheReadableWhileComputing() throws Exception {
+        LocalDate today = LocalDate.now();
+        Map<String, Object> row = plantRow(today, 1230, 38, 30.9);
+        row.put("inspTotalCum", 2230L);
+        row.put("ngTotalCum", 48L);
+        when(dailyReportRepository.computeDay(eq(today), eq(true)))
+                .thenReturn(Collections.singletonList(row));
+        when(dailyReportRepository.listRange(eq(today.minusDays(1)), eq(today.minusDays(1)), isNull()))
+                .thenReturn(Collections.emptyList());
+
+        DailyReportController controller = new DailyReportController(dailyReportRepository, generationTask);
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new com.wms.shared.web.GlobalExceptionHandler())
+                .build();
+        AtomicBoolean warming = new AtomicBoolean(false);
+        when(dailyReportRepository.computeBreakdownDetails(eq(today), eq(0), isNull(), isNull(), isNull(), isNull()))
+                .thenAnswer(inv -> {
+                    if (warming.compareAndSet(true, false)) {
+                        // 预热重算进行中：此时用户请求必须命中上一份缓存，绝不跟着冷查
+                        mvc.perform(get("/api/v1/analytics/daily-reports/" + today + "/breakdown"))
+                                .andExpect(status().isOk());
+                    }
+                    return new LinkedHashMap<String, Object>();
+                });
+
+        String url = "/api/v1/analytics/daily-reports/" + today + "/breakdown";
+        mvc.perform(get(url)).andExpect(status().isOk()); // 先装满缓存
+        warming.set(true);
+        controller.warmUpTodayBreakdown();
+
+        // 只有「首次装缓存」+「预热重算」两次查库；嵌套的用户请求没有第三次冷查
+        verify(dailyReportRepository, times(2))
+                .computeBreakdownDetails(eq(today), eq(0), isNull(), isNull(), isNull(), isNull());
     }
 
     @Test

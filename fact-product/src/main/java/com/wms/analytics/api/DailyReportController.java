@@ -70,6 +70,20 @@ public class DailyReportController {
     private final TtlCache<String, ResultVO<Map<String, Object>>> dailyCache =
             new TtlCache<>(DAILY_CACHE_TTL_MS, DAILY_CACHE_MAX_ENTRIES);
 
+    /**
+     * breakdown 冷缓存单飞锁（2026-12-08 现场复核）：缓存过期瞬间 10 并发会一起跑
+     * 5 条明细 SQL。用 16 把条纹锁按 cacheKey 分流，避免为每种筛选组合留一个锁对象；
+     * synchronized 可重入，预热期间嵌套请求不会死锁。
+     */
+    private static final Object[] BREAKDOWN_LOCKS = new Object[16];
+    static {
+        for (int i = 0; i < BREAKDOWN_LOCKS.length; i++) BREAKDOWN_LOCKS[i] = new Object();
+    }
+
+    private static Object breakdownLock(String cacheKey) {
+        return BREAKDOWN_LOCKS[(cacheKey.hashCode() & Integer.MAX_VALUE) % BREAKDOWN_LOCKS.length];
+    }
+
     private final DailyReportRepository dailyReportRepository;
     private final DailyReportGenerationTask generationTask;
     private final AnomalyAlertRepository anomalyAlertRepository;
@@ -485,6 +499,42 @@ public class DailyReportController {
         }
     }
 
+    /**
+     * 当天厂级 breakdown 短缓存预热（2026-12-08 性能修复）。
+     *
+     * <p>浏览器实测日报页首屏最慢接口就是 breakdown：冷调 2.11–2.22s，命中 0.02–0.04s。
+     * 它同样只有 30s TTL 且首访必 miss，但此前只有月历有预热。这里沿用同一模式：
+     * 启动后 20s 起每 25s 以「今天 + 全厂」（与页面首次进入的默认参数一致）
+     * 算完直接覆盖缓存（**不先失效**）；异常只 WARN，预热失败不影响任何接口。
+     *
+     * <p>★ 只预热厂级（scope=0）：产线维度由用户点选后才查，盲目预热所有产线
+     * 会把 5 条明细 SQL × N 条产线压到数据库上，得不偿失。
+     */
+    @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 25_000L, initialDelay = 20_000L)
+    public void warmUpTodayBreakdown() {
+        long begin = System.currentTimeMillis();
+        try {
+            LocalDate today = LocalDate.now();
+            String cacheKey = breakdownCacheKey(today, 0, null, null, null, null);
+            synchronized (breakdownLock(cacheKey)) {
+                computeBreakdown(today, 0, null, null, null, null, cacheKey);
+            }
+        } catch (Exception ex) {
+            log.warn("当日 breakdown 缓存预热失败（不影响线上服务）：{}", ex.getMessage());
+        } finally {
+            log.debug("当日 breakdown 缓存预热完成: cost={}ms cacheSize={}",
+                    System.currentTimeMillis() - begin, dailyCache.size());
+        }
+    }
+
+    /** breakdown 缓存键：与接口筛选参数一一对应，预热与请求必须共用同一构造逻辑 */
+    private static String breakdownCacheKey(LocalDate day, int scope, Integer workstationId,
+                                            Integer cameraId, String defectType, Long shiftId) {
+        return "breakdown|" + day + "|" + scope + "|"
+                + workstationId + "|" + cameraId + "|"
+                + (defectType == null ? "" : defectType.trim()) + "|" + shiftId;
+    }
+
     // ==================== 单日维度明细（月历下方的四宫格） ====================
 
     /**
@@ -514,17 +564,33 @@ public class DailyReportController {
             throw new IllegalArgumentException("不能查询未来日期");
         }
         int scope = (lineId == null || lineId == 0) ? 0 : lineId;
-        boolean realtime = day.equals(LocalDate.now());
 
         // ★ 2026-11-21 P0-3：明细 30s 短缓存。key 含全部影响结果的筛选参数，
         //   避免不同工位/相机/类型/班次共用同一份响应。
-        String cacheKey = "breakdown|" + day.toString() + "|" + scope + "|"
-                + workstationId + "|" + cameraId + "|"
-                + (defectType == null ? "" : defectType.trim()) + "|" + shiftId;
+        String cacheKey = breakdownCacheKey(day, scope, workstationId, cameraId, defectType, shiftId);
         ResultVO<Map<String, Object>> cached = dailyCache.get(cacheKey);
         if (cached != null) {
             return cached;
         }
+        synchronized (breakdownLock(cacheKey)) {
+            // 双重检查：等锁期间可能已被预热线程或其他请求填好
+            cached = dailyCache.get(cacheKey);
+            if (cached != null) return cached;
+            return computeBreakdown(day, scope, workstationId, cameraId, defectType, shiftId, cacheKey);
+        }
+    }
+
+    /**
+     * 真正计算并写入缓存（接口未命中与后台预热共用）。
+     *
+     * <p>★ 2026-12-08 现场复核：预热绝不能先 invalidate 再重算 ——
+     * 那会在 2–3s 的重算窗口里留下空缓存，用户请求跟着冷查，实测出现 3.3–3.4s 尖刺。
+     * 这里改为算完直接覆盖：预热期间用户读到的仍是上一份未过期缓存，不会掉进空窗。
+     */
+    private ResultVO<Map<String, Object>> computeBreakdown(LocalDate day, int scope,
+                                                            Integer workstationId, Integer cameraId,
+                                                            String defectType, Long shiftId, String cacheKey) {
+        boolean realtime = day.equals(LocalDate.now());
 
         // ① 汇总行：历史日优先用快照（图片可能已归档，重算会得到 0），今天实时算
         Map<String, Object> kpi = null;

@@ -72,6 +72,24 @@ public class DefectImageServiceImpl implements IDefectImageService {
     @Value("${defect-image.max-batch-images:100}")
     private int maxBatchImages;
 
+    /** 2026-12-08：校验失败样本隔离区（取证用），见 {@link DefectImageQuarantine} */
+    @Autowired(required = false)
+    private DefectImageQuarantine defectImageQuarantine;
+
+    /**
+     * 2026-12-08：异常事件上报端口（异常告警中心）。
+     *
+     * <p>接口定义在 shared，三类异常（服务器/相机/图片）各域共用，不撞 ArchUnit 铁律①。
+     * {@code required = false}：万一 Bean 装配缺失，上传主流程也不能挂 ——
+     * 异常上报是旁路，不是上传的前置条件。
+     */
+    @Autowired(required = false)
+    private com.wms.shared.exception.ExceptionEventPort exceptionEventPort;
+
+    /** 2026-12-08：上传尝试流水（失败率监控的数据源） */
+    @Autowired(required = false)
+    private com.wms.defect.infra.repository.UploadLogRepository uploadLogRepository;
+
     @Autowired
     private ObjectMapper objectMapper;
 
@@ -106,12 +124,20 @@ public class DefectImageServiceImpl implements IDefectImageService {
      *
      * <p>原实现每次请求跑两次全表 JOIN + {@code COUNT(DISTINCT image_id)}，现场实测
      * 0.49 / 0.64 / 0.78s，且三个页面首屏都调。候选只来自实际上报数据，
-     * 新图片入库时由 {@link #insertImageFile} / {@link #insertDefectBoxes} 主动失效，
+     * 新图片入库时由 {@link #invalidateFilterOptionsIfNeeded} 判断：只有出现缓存里没有的
+     * 缺陷类型/分辨率才失效（现场 1.2 万张/天，每张都失效会让 5min TTL 形同虚设），
      * 未命中失效路径时最多延迟 5 分钟，只影响下拉候选，不影响任何统计口径。
      */
     private final TtlCache<String, Map<String, Object>> filterOptionsCache =
             new TtlCache<>(5 * 60 * 1000L, 4);
     private static final String FILTER_OPTIONS_KEY = "all";
+
+    /**
+     * 冷缓存单飞锁（2026-12-08 现场复核）：缓存过期的瞬间若有 N 个并发请求，
+     * 原实现会让 N 个请求同时跑两次全表 JOIN + COUNT DISTINCT —— 实测 10 并发全部 2.2–2.6s。
+     * 这里只让第一个请求重算，其余等它写完缓存后直接命中。
+     */
+    private final Object filterOptionsLoadLock = new Object();
 
     /**
      * 2026-11-25 现场诊断 O-1：设备重传幂等跳过的日志降噪计数器（按相机）。
@@ -220,6 +246,8 @@ public class DefectImageServiceImpl implements IDefectImageService {
             MultipartFile file = fileMap.get(fileNameKey(imageMeta.getFileName()));
             SavedImage saved = null;
             Long imageId = null;
+            // 2026-12-08：本次尝试的上报状态，供外层记流水 / 避免重复上报异常事件
+            UploadAttempt attempt = new UploadAttempt();
 
             try {
                 if (file == null || file.isEmpty()) {
@@ -282,7 +310,7 @@ public class DefectImageServiceImpl implements IDefectImageService {
                     continue;
                 }
 
-                saved = saveFile(file, cameraId, uploadTime);
+                saved = saveFile(file, cameraId, uploadTime, attempt);
                 LocalDateTime captureTime = parseTime(imageMeta.getCaptureTime(), uploadTime);
                 DefectCounts counts = countDefects(imageMeta.getDefects());
 
@@ -303,6 +331,9 @@ public class DefectImageServiceImpl implements IDefectImageService {
                     latestCaptureTime = captureTime;
                     latestImageUrl = saved.imageUrl;
                 }
+                // 2026-12-08：成功也要记流水 —— 失败率的分母是「尝试数」，只记失败会让失败率恒为 100%
+                logUploadAttempt(cameraId, imageMeta.getFileName(), uploadTime, true, null, null, batchNo,
+                        file == null ? null : file.getSize());
             } catch (Exception e) {
                 log.warn("缺陷图片处理失败: {}", imageMeta.getFileName(), e);
                 cleanupFailedImage(batchId, imageId, saved);
@@ -314,6 +345,16 @@ public class DefectImageServiceImpl implements IDefectImageService {
                 fileResult.setHandlingAdvice(failure.advice);
                 failureMessages.add(imageMeta.getFileName() + ": " + e.getMessage());
                 failCount++;
+
+                // 2026-12-08：saveFile 内部已上报过内容解析失败（带隔离样本信息），
+                // 这里只对「没走到 saveFile 就失败」的分支补报，避免同一张图产生两条事件。
+                Long eventId = attempt.eventId;
+                if (!attempt.reported) {
+                    eventId = reportGenericUploadFailure(cameraId, imageMeta.getFileName(),
+                            failure, e, file);
+                }
+                logUploadAttempt(cameraId, imageMeta.getFileName(), uploadTime, false,
+                        failure.code, eventId, batchNo, file == null ? null : file.getSize());
             }
             result.getResults().add(fileResult);
         }
@@ -557,8 +598,107 @@ public class DefectImageServiceImpl implements IDefectImageService {
         }
     }
 
-    private void validateImageFile(MultipartFile file) {
-        String original = cleanOriginalFileName(file.getOriginalFilename());
+    /**
+     * 校验失败文件的去向：<b>优先移入隔离区保留证据</b>，隔离不可用时才删除。
+     *
+     * <p>★ 2026-12-08（现场排查 P0）：原实现无条件 {@code Files.deleteIfExists}，
+     * 导致现场 14 天 4174 次「扩展名 .jpg 但 ImageIO 解不出」的失败样本<b>全部被销毁</b>，
+     * 研发无法判断是「相机输出格式不被 JDK8 ImageIO 支持」还是「传输截断」。
+     * 现在交给 {@link DefectImageQuarantine} 移入隔离目录并写 sidecar（含魔数、截断判据、
+     * 是否可被浏览器渲染），下次失败即可直接定性。
+     *
+     * <p>隔离失败时仍会删除，避免失败文件无限堆积 —— 隔离是「取证增强」，
+     * 不能反过来把磁盘撑满（磁盘满会让上传与 DB 写入一起失败，是更严重的故障）。
+     *
+     * <p>★ 2026-12-08 追加：同时把结论上报异常告警中心（{@code sys_exception_event}），
+     * {@code detail_json} 里带魔数/截断判据/隔离路径，{@code ref_path} 指向隔离样本 ——
+     * 这样前端「图片上报异常」tab 能直接看到并预览，而不是只留一条 journald 日志。
+     *
+     * @return 已上报的异常事件 ID（未上报返回 {@code null}）
+     */
+    private Long quarantineOrDelete(Path target, String original, String cameraId,
+                                    String reason, String errorMessage) {
+        DefectImageQuarantine.QuarantineRecord rec = null;
+        if (defectImageQuarantine != null && defectImageQuarantine.isEnabled()) {
+            rec = defectImageQuarantine.quarantine(target, original, cameraId, reason, errorMessage);
+            if (rec != null) {
+                return reportImageException(cameraId, original, reason, errorMessage, rec);
+            }
+        }
+        try {
+            Files.deleteIfExists(target);
+        } catch (IOException delEx) {
+            log.warn("删除校验失败文件失败: {} {}", target, delEx.getMessage());
+        }
+        // 隔离不可用时样本仍被销毁 —— 照样要上报，否则这次失败在异常中心里彻底不可见
+        return reportImageException(cameraId, original, reason, errorMessage, null);
+    }
+
+    /**
+     * 上报一条图片异常事件到异常告警中心。
+     *
+     * <p><b>去重键</b>用 {@code camera:<code>} —— 同一台相机同一类问题合并成一条并累加
+     * {@code occurrence_count}，不会因为一天几百次失败把列表刷爆。
+     *
+     * <p>{@code severity} 的取舍：内容解析失败在<b>持续发生</b>时才是 HIGH
+     * （说明相机或传输链路有问题），单次偶发只是 WARNING。这里统一给 HIGH ——
+     * 现场实测这类失败会成片爆发，且当前完全没有监控，宁可敏感也不要漏。
+     *
+     * @param rec 隔离记录（样本已被销毁时为 {@code null}）
+     * @return 事件 ID；端口未装配或写入失败返回 {@code null}
+     */
+    private Long reportImageException(String cameraId, String original, String reason,
+                                      String errorMessage, DefectImageQuarantine.QuarantineRecord rec) {
+        if (exceptionEventPort == null) {
+            return null;
+        }
+        try {
+            Map<String, Object> detail = new LinkedHashMap<>();
+            detail.put("fileName", original);
+            if (rec != null) {
+                detail.put("detectedFormat", rec.detectedFormat);
+                detail.put("truncated", rec.truncated);
+                detail.put("browserRenderable", rec.browserRenderable);
+                detail.put("jdk8Decodable", rec.jdk8Decodable);
+                detail.put("headHex", rec.headHex);
+                detail.put("tailHex", rec.tailHex);
+                detail.put("fileSize", rec.fileSize);
+                detail.put("declaredExtension", rec.declaredExtension);
+                detail.put("quarantinePath", rec.relativePath);
+            } else {
+                // 样本已销毁：明确标出来，避免研发以为「有样本可看」而白等
+                detail.put("sampleRetained", false);
+            }
+            detail.put("errorMessage", errorMessage);
+
+            String title = "图片校验失败：" + original;
+            String message = "相机 " + cameraId + " 上传的 " + original + " 未通过校验（" + reason + "）"
+                    + (rec == null ? "，样本已销毁" : "，样本已隔离至 " + rec.relativePath)
+                    + "。原因：" + errorMessage;
+            String advice = rec != null && rec.truncated
+                    ? "样本尾部缺少结束标记，判定为传输截断：请检查相机网络/网线、交换机端口与上传超时设置。"
+                    : "请从设备端重新导出原始图片后上传；如仍失败，检查相机输出格式是否为标准 JPEG/PNG。";
+
+            return exceptionEventPort.report(
+                    com.wms.shared.exception.ExceptionCategory.IMAGE,
+                    reason,
+                    com.wms.shared.exception.ExceptionSeverity.HIGH,
+                    "camera:" + cameraId,
+                    title,
+                    message,
+                    detail,
+                    advice,
+                    cameraId,
+                    rec == null ? null : rec.relativePath);
+        } catch (Exception e) {
+            // 旁路失败绝不影响上传主流程
+            log.warn("上报图片异常事件失败（不影响上传）: camera={} file={} err={}",
+                    cameraId, original, e.getMessage());
+            return null;
+        }
+    }
+
+    private void validateImageFile(MultipartFile file) {        String original = cleanOriginalFileName(file.getOriginalFilename());
         String ext = extension(original);
         if (!IMAGE_EXTENSIONS.contains(ext)) {
             throw new IllegalArgumentException("不支持的图片格式: " + ext);
@@ -597,7 +737,67 @@ public class DefectImageServiceImpl implements IDefectImageService {
                 "请检查认证 Header、设备编号、metadata JSON、文件完整性和服务端上传目录权限。");
     }
 
-    private SavedImage saveFile(MultipartFile file, String cameraId, LocalDateTime uploadTime) throws IOException {
+    /**
+     * 记录一次上传尝试（成功或失败）。
+     *
+     * <p>★ 成功也必须记：失败率的分母是「尝试数」。只记失败会让失败率恒等于 100%，
+     * 监控立刻失去意义 —— 这正是原实现「失败连一行都没有」导致失败率无从计算的根本原因。
+     *
+     * <p>幂等跳过的重传图<b>不记</b>流水：它既不是新的成功也不是失败，
+     * 记进去会把分母撑大、把真实失败率稀释掉。
+     */
+    private void logUploadAttempt(String cameraId, String fileName, LocalDateTime uploadTime,
+                                  boolean success, String errorCode, Long eventId,
+                                  String batchNo, Long fileSize) {
+        if (uploadLogRepository == null) {
+            return;
+        }
+        uploadLogRepository.log(cameraId, fileName, uploadTime, success, errorCode, eventId, batchNo, fileSize);
+    }
+
+    /**
+     * 上报「没走到 saveFile 就失败」的异常（文件名不匹配、格式不支持、DB 写入失败等）。
+     *
+     * <p>与 {@link #reportImageException} 的分工：那个在 saveFile 内部调用，
+     * 手上有隔离样本与魔数结论；这个在外层兜底，只有异常信息。
+     * 靠 {@code attempt.reported} 保证同一张图不会两条事件。
+     */
+    private Long reportGenericUploadFailure(String cameraId, String fileName, UploadFailure failure,
+                                            Exception e, MultipartFile file) {
+        if (exceptionEventPort == null) {
+            return null;
+        }
+        try {
+            Map<String, Object> detail = new LinkedHashMap<>();
+            detail.put("fileName", fileName);
+            detail.put("errorCode", failure.code);
+            detail.put("exception", e.getClass().getName());
+            detail.put("errorMessage", e.getMessage());
+            if (file != null) {
+                detail.put("fileSize", file.getSize());
+                detail.put("contentType", file.getContentType());
+            }
+            return exceptionEventPort.report(
+                    com.wms.shared.exception.ExceptionCategory.IMAGE,
+                    failure.code,
+                    com.wms.shared.exception.ExceptionSeverity.WARNING,
+                    "camera:" + cameraId,
+                    "图片上传失败：" + fileName,
+                    "相机 " + cameraId + " 上传 " + fileName + " 失败：" + failure.reason
+                            + "。原因：" + e.getMessage(),
+                    detail,
+                    failure.advice,
+                    cameraId,
+                    null);
+        } catch (Exception reportEx) {
+            log.warn("上报上传失败事件出错（不影响上传）: camera={} file={} err={}",
+                    cameraId, fileName, reportEx.getMessage());
+            return null;
+        }
+    }
+
+    private SavedImage saveFile(MultipartFile file, String cameraId, LocalDateTime uploadTime,
+                                UploadAttempt attempt) throws IOException {
         String original = cleanOriginalFileName(file.getOriginalFilename());
         String ext = extension(original);
         String day = uploadTime.format(DAY_FORMATTER);
@@ -627,11 +827,15 @@ public class DefectImageServiceImpl implements IDefectImageService {
                 throw new IOException("图片尺寸过小，疑似无效占位图: " + width + "x" + height);
             }
         } catch (IOException e) {
-            Files.deleteIfExists(target);
+            // 事件已在此处上报，attempt 记住 eventId，外层只记流水、不重复上报
+            attempt.eventId = quarantineOrDelete(target, original, cameraId, "IMAGE_CONTENT_INVALID", e.getMessage());
+            attempt.reported = true;
             throw e;
         } catch (Exception e) {
-            Files.deleteIfExists(target);
-            throw new IOException("图片内容解析失败: " + original, e);
+            IOException wrapped = new IOException("图片内容解析失败: " + original, e);
+            attempt.eventId = quarantineOrDelete(target, original, cameraId, "IMAGE_CONTENT_INVALID", e.toString());
+            attempt.reported = true;
+            throw wrapped;
         }
 
         SavedImage saved = new SavedImage();
@@ -667,12 +871,16 @@ public class DefectImageServiceImpl implements IDefectImageService {
                                   DefectImageUploadMetadataDTO.ImageMetadata imageMeta,
                                   SavedImage saved, LocalDateTime captureTime, LocalDateTime uploadTime,
                                   DefectCounts counts) {
-        return txTemplate().execute(status -> {
-            Long imageId = insertImageFile(batchId, cameraId, cameraName, imageMeta, saved, captureTime, uploadTime, counts);
-            insertDefectBoxes(batchId, imageId, imageMeta.getDefects());
+        Long imageId = txTemplate().execute(status -> {
+            Long inserted = insertImageFile(batchId, cameraId, cameraName, imageMeta, saved, captureTime, uploadTime, counts);
+            insertDefectBoxes(batchId, inserted, imageMeta.getDefects());
             insertLegacyCameraImage(cameraName, saved, captureTime);
-            return imageId;
+            return inserted;
         });
+        // 2026-12-08 性能：提交后只按「是否出现新候选值」决定是否失效，
+        // 避免每张图都击穿 5min 缓存（现场实测页面首调 1.34–1.63s）。
+        invalidateFilterOptionsIfNeeded(saved.width, saved.height, imageMeta.getDefects());
+        return imageId;
     }
 
     /** 懒建 TransactionTemplate（避免字段注入顺序问题） */
@@ -698,8 +906,6 @@ public class DefectImageServiceImpl implements IDefectImageService {
                 imageMeta.getFileName(), saved.originalFileName, saved.absolutePath, saved.imageUrl,
                 captureTime, uploadTime, saved.fileSize, saved.width, saved.height,
                 counts.total, counts.high, counts.medium, counts.low);
-        // P0-3：新分辨率可能出现 → 让筛选候选下次重算
-        filterOptionsCache.invalidate(FILTER_OPTIONS_KEY);
         return imageId;
     }
 
@@ -717,8 +923,6 @@ public class DefectImageServiceImpl implements IDefectImageService {
                     nvl(defect.getHeight()),
                     nvl(defect.getArea()));
         }
-        // P0-3：新缺陷类型可能出现 → 让筛选候选下次重算
-        filterOptionsCache.invalidate(FILTER_OPTIONS_KEY);
     }
 
     private void insertLegacyCameraImage(String cameraName, SavedImage saved, LocalDateTime captureTime) {
@@ -1204,14 +1408,84 @@ public class DefectImageServiceImpl implements IDefectImageService {
         }
     }
 
+    /**
+     * 单张图的上报状态（2026-12-08）。
+     *
+     * <p>存在的唯一理由：{@code saveFile} 内部失败时已经上报过一条带隔离样本信息的
+     * 异常事件，外层 catch 需要知道「这条已经报过了」，否则同一张图会产生两条事件
+     * （一条有魔数结论、一条只有异常字符串），异常中心会被重复记录污染。
+     */
+    private static class UploadAttempt {
+        /** saveFile 内部已上报的事件 ID（未上报为 null） */
+        Long eventId;
+        /** saveFile 内部是否已上报过异常事件 */
+        boolean reported;
+    }
+
+    /**
+     * 上传提交后决定是否让筛选候选缓存失效（2026-12-08 性能修复）。
+     *
+     * <p>原实现每入库一张图就在 insertImageFile / insertDefectBoxes 各失效一次，
+     * 现场 1.2 万张/天（8–14 点每小时 880–3300 张）→ 5min TTL 几乎永远命中不了，
+     * 页面首调 filter-options 实测 1.34–1.63s。下拉候选只是弱一致数据：
+     * 只有真的出现缓存里没有的类型/分辨率才需要立刻重算，已知值靠 TTL 自然过期。
+     *
+     * <p>检查发生在事务提交之后；缓存未加载过时直接返回（下次加载本就是全量）。
+     * 包级可见供测试直接验证失效条件。
+     */
+    void invalidateFilterOptionsIfNeeded(Integer width, Integer height,
+                                          List<DefectImageUploadMetadataDTO.DefectMetadata> defects) {
+        Map<String, Object> cached = filterOptionsCache.get(FILTER_OPTIONS_KEY);
+        if (cached == null) return;
+
+        if (width != null && height != null && width > 0 && height > 0) {
+            String resolution = width + "x" + height;
+            if (!cachedOptionValues(cached, "resolutions", "resolution").contains(resolution)) {
+                filterOptionsCache.invalidate(FILTER_OPTIONS_KEY);
+                return;
+            }
+        }
+        if (defects != null) {
+            Set<String> knownTypes = cachedOptionValues(cached, "defectTypes", "defectType");
+            for (DefectImageUploadMetadataDTO.DefectMetadata defect : defects) {
+                if (defect == null) continue;
+                // 与 insertDefectBoxes 同一归一化口径，避免空类型反复触发无谓失效
+                String type = firstNotBlank(defect.getType(), "UNKNOWN");
+                if (!knownTypes.contains(type)) {
+                    filterOptionsCache.invalidate(FILTER_OPTIONS_KEY);
+                    return;
+                }
+            }
+        }
+    }
+
+    /** 从缓存的候选列表里抽出某一字符串字段的值集合（缓存值只读） */
+    private static Set<String> cachedOptionValues(Map<String, Object> cached, String listKey, String valueKey) {
+        Set<String> values = new HashSet<>();
+        Object raw = cached.get(listKey);
+        if (!(raw instanceof List)) return values;
+        for (Object item : (List<?>) raw) {
+            if (item instanceof Map) {
+                Object value = ((Map<?, ?>) item).get(valueKey);
+                if (value != null) values.add(String.valueOf(value));
+            }
+        }
+        return values;
+    }
+
     @Override
     public Map<String, Object> listFilterOptions() {
         Map<String, Object> cached = filterOptionsCache.get(FILTER_OPTIONS_KEY);
         if (cached != null) return cached;
-        Map<String, Object> options = new LinkedHashMap<>();
-        options.put("defectTypes", defectImageRepository.listDefectTypeOptions());
-        options.put("resolutions", defectImageRepository.listResolutionOptions());
-        filterOptionsCache.put(FILTER_OPTIONS_KEY, options);
-        return options;
+        synchronized (filterOptionsLoadLock) {
+            // 双重检查：等锁期间可能已有线程填好缓存
+            cached = filterOptionsCache.get(FILTER_OPTIONS_KEY);
+            if (cached != null) return cached;
+            Map<String, Object> options = new LinkedHashMap<>();
+            options.put("defectTypes", defectImageRepository.listDefectTypeOptions());
+            options.put("resolutions", defectImageRepository.listResolutionOptions());
+            filterOptionsCache.put(FILTER_OPTIONS_KEY, options);
+            return options;
+        }
     }
 }
