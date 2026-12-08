@@ -69,6 +69,12 @@
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 9h18M8 3v4M16 3v4"/><rect x="7" y="12" width="4" height="4" rx="1"/></svg>
         统计日报
       </router-link>
+      <!-- 异常告警中心（2026-12-08 新增）：服务器/相机/图片上报三类异常统一入口。
+           所有登录用户可见（现场工人也要能看异常），解决操作在页面内按 ADMIN 权限控制 -->
+      <router-link to="/exceptions" class="tb-item" active-class="active">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>
+        异常中心
+      </router-link>
       <!-- 服务器监控（2026-11-02 新增）：所有登录用户可见，故不加 v-if="isAdmin" -->
       <router-link to="/server-monitor" class="tb-item" active-class="active">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/><path d="M6 11l3-3 2 2 4-4 3 3"/></svg>

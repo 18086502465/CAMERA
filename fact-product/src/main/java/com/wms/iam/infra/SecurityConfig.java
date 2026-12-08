@@ -155,7 +155,11 @@ public class SecurityConfig {
                     // 与 /server-monitor 同理：页面本身要能直接打开/刷新，
                     // 真正的数据与上传走 /api/license/**，仍受登录 + ADMIN 保护。
                     "/system/license",
-                    "/system/license/**"
+                    "/system/license/**",
+                    // 异常告警中心（2026-12-08 新增）：与 /server-monitor 同理，
+                    // 页面本身要能直接打开/刷新；数据请求走 /api/v1/exceptions/**，仍受鉴权保护。
+                    "/exceptions",
+                    "/exceptions/**"
                 ).permitAll()
                 // ---- 认证相关 ----
                 // /api/auth/register 保留匿名：注册角色已固定为普通用户(0)，
@@ -267,6 +271,22 @@ public class SecurityConfig {
                 .antMatchers("/api/config-import/**").hasRole("ADMIN")
 
                 // ==============================================================
+                // 异常告警中心（2026-12-08 新增）
+                // ==============================================================
+                // 读（列表/摘要/详情/类型分布/上传失败率）登录即可 —— 现场工人也要能看异常；
+                // 写（resolve / resolve-batch）ADMIN —— 任意登录用户都能抹掉故障证据
+                // 是 2026-11-25 评审 H5 已修过一次的坑，靠 @PreAuthorize 双保险。
+                .antMatchers(HttpMethod.POST,
+                    "/api/v1/exceptions/*/resolve",
+                    "/api/v1/exceptions/resolve-batch",
+                    // 2026-12-08 规则入表：改阈值/静默窗口/启停只给管理员
+                    "/api/v1/alert-rules/*/toggle"
+                ).hasRole("ADMIN")
+                .antMatchers(HttpMethod.PUT,
+                    "/api/v1/alert-rules/**"
+                ).hasRole("ADMIN")
+
+                // ==============================================================
                 // 其余业务查询 —— 登录即可（ROLE_USER 与 ROLE_ADMIN 都可以）
                 // ==============================================================
                 // 看板、统计、缺陷记录、图片记录、相机列表、组织架构下拉、
@@ -295,7 +315,16 @@ public class SecurityConfig {
                     "/api/v1/defect-images/camera-summaries",
                     // 2026-11-14：图像记录页下拉选项（缺陷类型/分辨率），只读聚合查询
                     "/api/v1/defect-images/filter-options",
-                    "/api/v1/camera/images/**"
+                    "/api/v1/camera/images/**",
+                    // 2026-12-08：异常告警中心（读）+ 图片上传失败率监控
+                    "/api/v1/exceptions",
+                    "/api/v1/exceptions/summary",
+                    "/api/v1/exceptions/type-distribution",
+                    "/api/v1/exceptions/*",
+                    "/api/v1/upload-rate/**",
+                    // 2026-12-08：告警规则读取（写操作见上面的 ADMIN 段）
+                    "/api/v1/alert-rules",
+                    "/api/v1/alert-rules/**"
                 ).authenticated()
 
                 // 其余一律要求登录

@@ -738,7 +738,9 @@ echo "  匿名访问管理端点（期望全部 401/403）："
 ANON_ADMIN_ALL_OK=true
 for p in /api/v1/system/settings /api/v1/config/products /api/v1/config/defect-types \
          /api/v1/config/camera-defect-mappings /api/v1/analytics/metadata \
-         /api/user /api/logs/operation /api/config-import/template; do
+         /api/user /api/logs/operation /api/config-import/template \
+         /api/v1/exceptions /api/v1/exceptions/summary /api/v1/upload-rate/window \
+         /api/v1/alert-rules /api/v1/alert-rules/status; do
   c=$(http_code "${BASE_URL}${p}")
   if [[ "$c" == "403" || "$c" == "401" ]]; then
     printf "    \033[0;32m✓\033[0m %-42s HTTP %s\n" "${p}" "${c}"
@@ -747,7 +749,7 @@ for p in /api/v1/system/settings /api/v1/config/products /api/v1/config/defect-t
     ANON_ADMIN_ALL_OK=false
   fi
 done
-check "匿名不得访问管理端点" "$ANON_ADMIN_ALL_OK" "8 个管理端点"
+check "匿名不得访问管理端点" "$ANON_ADMIN_ALL_OK" "13 个管理端点（含 2026-12-08 新增异常中心与告警规则）"
 
 # 匿名不得执行写操作（2026-10-31 新增）
 ANON_WRITE_CODE=$(http_code -X PUT -H "Content-Type: application/json" \
@@ -755,6 +757,32 @@ ANON_WRITE_CODE=$(http_code -X PUT -H "Content-Type: application/json" \
   "${BASE_URL}/api/v1/system/settings")
 check "匿名不得写系统设置" "$([[ "$ANON_WRITE_CODE" == "403" || "$ANON_WRITE_CODE" == "401" ]] && echo true || echo false)" \
       "匿名 PUT HTTP ${ANON_WRITE_CODE}（期望 401/403）"
+
+# 匿名不得把异常标记为已解决（2026-12-08 新增）
+# 背景：2026-11-25 评审 H5 已经修过一次「任意登录用户都能抹掉运维故障证据」。
+# 异常中心是新表新端点，必须同样确认写操作被挡下，否则等于重新开一个后门。
+ANON_RESOLVE_CODE=$(http_code -X POST -H "Content-Type: application/json" \
+  -d '{"comment":"verify-probe"}' \
+  "${BASE_URL}/api/v1/exceptions/1/resolve")
+check "匿名不得标记异常已解决" \
+      "$([[ "$ANON_RESOLVE_CODE" == "403" || "$ANON_RESOLVE_CODE" == "401" ]] && echo true || echo false)" \
+      "匿名 POST HTTP ${ANON_RESOLVE_CODE}（期望 401/403）"
+
+# 匿名不得改告警规则（2026-12-08 规则入表新增）
+# 规则能关掉告警：普通用户/匿名若能改阈值或静默窗口，等于把监控主权交出去。
+ANON_RULE_CODE=$(http_code -X PUT -H "Content-Type: application/json" \
+  -d '{"thresholdJson":{"timeoutMinutes":999}}' \
+  "${BASE_URL}/api/v1/alert-rules/camera.heartbeat-timeout")
+check "匿名不得修改告警规则" \
+      "$([[ "$ANON_RULE_CODE" == "403" || "$ANON_RULE_CODE" == "401" ]] && echo true || echo false)" \
+      "匿名 PUT HTTP ${ANON_RULE_CODE}（期望 401/403）"
+
+# 匿名不得下载隔离样本（2026-12-08 新增）
+# 隔离样本是设备端原始字节（可能含任意内容），必须 ADMIN 才能取。
+ANON_SAMPLE_CODE=$(http_code "${BASE_URL}/api/v1/defect-images/quarantine/file?path=probe")
+check "匿名不得下载隔离样本" \
+      "$([[ "$ANON_SAMPLE_CODE" == "403" || "$ANON_SAMPLE_CODE" == "401" ]] && echo true || echo false)" \
+      "匿名 GET HTTP ${ANON_SAMPLE_CODE}（期望 401/403）"
 
 # --- 7. 冻结设备接口 ---------------------------------------------------------
 echo

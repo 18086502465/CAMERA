@@ -302,15 +302,20 @@ REQUIRED_SQL=(
   05_camera_type_migration.sql
   06_index_tuning.sql
   07_daily_report.sql
+  # 2026-12-08 异常告警中心：sys_exception_event + defect_image_upload_log。
+  # 幂等 CREATE TABLE IF NOT EXISTS，可安全重复执行；01→05 仍只用全新建库流程。
+  08_exception_event.sql
+  # 2026-12-08 P0 告警：sys_alert_rule + is_silenced 列 + 初始化规则（幂等）。
+  09_alert_rules.sql
 )
 log "⑥ 复制建库脚本"
 install -m 0644 "${BACKEND_DIR}/src/main/resources/sql/deploy/"*.sql "${STAGE_DIR}/sql/"
 for _sql in "${REQUIRED_SQL[@]}"; do
-  [[ -f "${STAGE_DIR}/sql/${_sql}" ]] || die "建库脚本缺少 ${_sql}（应为 ${#REQUIRED_SQL[@]} 份，01→05 建库 + 06/07 幂等补丁）"
+  [[ -f "${STAGE_DIR}/sql/${_sql}" ]] || die "建库脚本缺少 ${_sql}（应为 ${#REQUIRED_SQL[@]} 份，01→05 建库 + 06/07/08/09 幂等补丁）"
 done
 SQL_COUNT=$(find "${STAGE_DIR}/sql" -name "*.sql" | wc -l | tr -d ' ')
 [[ "$SQL_COUNT" -eq "${#REQUIRED_SQL[@]}" ]] || die "建库脚本应为 ${#REQUIRED_SQL[@]} 个，实际 ${SQL_COUNT} 个"
-ok "建库脚本 ${SQL_COUNT} 个（01→05 建库 + 06/07 补丁）"
+ok "建库脚本 ${SQL_COUNT} 个（01→05 建库 + 06/07/08/09 补丁）"
 
 log "⑦ 复制 Linux 部署脚本与 systemd unit"
 install -m 0755 "${LINUX_DIR}/scripts/"*.sh "${STAGE_DIR}/scripts/"
@@ -463,17 +468,25 @@ SH_MODE_PERM="${SH_MODE: -9}"
 if [[ "$SH_MODE_PERM" != "rwxr-xr-x" ]]; then
   die "scripts/install.sh 权限是 ${SH_MODE}（权限位 ${SH_MODE_PERM}），应为 rwxr-xr-x —— 解压后无法执行"
 fi
+# ★ 2026-12-08 修复：下面三处断言原先都是 `tar -tzf | grep -q ...`。
+#   grep -q 命中后立刻退出 → tar 写管道收到 SIGPIPE(141) → 在 `set -o pipefail` 下
+#   整条管道返回非 0。后果有两个，且都是静默的反向误判：
+#     ① 「模板必须存在」断言明明命中却报缺，构建卡在最后一步；
+#     ② 「签发工具不得进包」断言命中时管道非 0 → if 条件为假 → 真有签发工具也不报错。
+#   改成先把目录清单读进变量，再用 grep -c（读满整段输入，不触发 SIGPIPE）。
+TAR_ENTRIES=$(tar -tzf "$TARBALL")
 # LIC-08 打包断言（2026-11-21）：包内绝不允许出现签发工具与默认密钥推导脚本。
 # 上面 rm 只防「已复制」这一条路；这里是终检，防止将来有人加新的复制逻辑绕过。
-if tar -tzf "$TARBALL" | grep -qE 'gen_license|issue_license'; then
-  die "产物包含授权签发工具（gen_license/issue_license）—— 签发工具属厂商资产，绝不进客户交付包"
-fi
+LIC_TOOL_COUNT=$(printf '%s\n' "$TAR_ENTRIES" | grep -cE 'gen_license|issue_license' || true)
+[[ "$LIC_TOOL_COUNT" -eq 0 ]] \
+  || die "产物包含授权签发工具（gen_license/issue_license）—— 签发工具属厂商资产，绝不进客户交付包"
 # 自检：口令模板必须在包里（交付人员据此生成 offline.env）；真实口令文件 offline.env 绝不能进包
-tar -tzf "$TARBALL" | grep -q 'config/offline.env.example' \
+EXAMPLE_COUNT=$(printf '%s\n' "$TAR_ENTRIES" | grep -c 'config/offline.env.example' || true)
+[[ "$EXAMPLE_COUNT" -ge 1 ]] \
   || die "产物缺 config/offline.env.example —— 交付人员无法生成离线口令文件"
-if tar -tzf "$TARBALL" | grep -qE 'config/offline\.env$'; then
-  die "产物包含真实口令文件 config/offline.env —— 请把填好的口令文件移出发布目录后再打包"
-fi
+REAL_ENV_COUNT=$(printf '%s\n' "$TAR_ENTRIES" | grep -cE 'config/offline\.env$' || true)
+[[ "$REAL_ENV_COUNT" -eq 0 ]] \
+  || die "产物包含真实口令文件 config/offline.env —— 请把填好的口令文件移出发布目录后再打包"
 # 离线包自检：声明离线就必须 deb + 清单齐全
 if [[ "$OFFLINE_PACKED" -eq 1 ]]; then
   tar -tzf "$TARBALL" | grep -q 'offline/manifest.sha256' \

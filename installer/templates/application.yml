@@ -100,6 +100,24 @@ app:
   # 排查问题时可临时改成高频（如 "0 * * * * ?" 每分钟）验证清理链路，验证完改回。
   cleanup:
     cron: "0 0 2 * * ?"
+    # 操作日志保留条数（2026-12-08）。原「删 6 个月前」策略在写入速率下永远等不到门槛，
+    # 按条数保留才能把表容量钉死。配 0 或负数 = 本轮不清理。
+    operation-log-keep-rows: 50000
+    # 图片上传流水保留天数（2026-12-08 决策：7 天）。失败率巡检窗口只需 60 分钟。
+    # 配 0 或负数 = 本轮不清理。由 UploadLogCleanupTask 执行（defect 域，不跨域）。
+    upload-log-retain-days: 7
+    # 上传流水清理时间：每日 02:40，错开 02:00 数据清理与 02:30 图片归档。
+    upload-log-cron: "0 40 2 * * ?"
+  # 告警规则与 P0 巡检（2026-12-08）：阈值读 sys_alert_rule，yml 只存节奏与兜底。
+  alert-rule:
+    cache-ttl-minutes: 5
+  alert:
+    heartbeat-watch:
+      cron: "0 */1 * * * ?"
+    data-stall:
+      cron: "0 */10 * * * ?"
+    token-missing:
+      cron: "0 0 3 * * ?"
 
 upload:
   path: ${app.home}/data/uploads
@@ -152,6 +170,28 @@ defect-image:
     #   留空则回落到 ${app.home}/data/uploads/defect-images/。
     #   ★ 目录名里的 defect-images 不可改：Java 读图白名单按 "/defect-images/" 过滤。
     dir: /main/app/data/images/defect-images/
+  # ---- 校验失败样本隔离区（2026-12-08 现场排查 P0）----
+  #   原实现在 ImageIO 返回 null 时直接删除已落盘文件，失败样本全部被销毁、无法取证。
+  #   现在失败样本移入隔离目录并写 sidecar（含魔数、截断判据、浏览器可渲染性）。
+  quarantine:
+    enabled: true
+    # 留空 = 取 upload.dir 的兄弟目录 <upload.dir>-quarantine（现场即 images/defect-images-quarantine）。
+    #   ★ 不能放在 upload.dir 内部：/api/v1/defect-images/file/** 是 permitAll，
+    #     隔离样本是设备端原始字节，落进去等于对全网免鉴权暴露。
+    dir: ""
+    # 保留天数。写入时低频触发清理（每小时至多一次），不需要额外 cron。
+    retain-days: 14
+  # ---- 上传失败率监控（2026-12-08 新增）----
+  #   每次尝试（含成功）都写 defect_image_upload_log，UploadFailureRateTask 按滑动窗口
+  #   算失败率并上报异常告警中心。没有这张流水表，失败率在旧库结构下根本算不出来。
+  upload-rate:
+    window-minutes: 60
+    # 现场正常实测约 0.34%，5% 有足够安全边际。
+    threshold-percent: 5
+    # 样本量下限：窗口内 3 张失败 1 张就是 33%，小样本会天天误报。
+    min-samples: 20
+    # 每 10 分钟巡检：失败率是「正在发生的数据丢失」，早发现能少丢几千张图。
+    cron: "0 */10 * * * ?"
 
 analytics:
   # 产线统计图片通道「单遍内存聚合」开关（性能优化 2026-11-21）。

@@ -51,6 +51,14 @@ const routes = [
         component: () => import('../views/anomaly/AnomalyList.vue'),
         meta: { title: '异常告警' }
       },
+      // 异常告警中心（2026-12-08 新增）：服务器/相机/图片上报三类异常统一入口。
+      // 读新表 sys_exception_event，与旧 anomaly 页（读 fact_anomaly_alert）第一期并存。
+      {
+        path: 'exceptions',
+        name: 'ExceptionCenter',
+        component: () => import('../views/exception/ExceptionCenter.vue'),
+        meta: { title: '异常告警中心' }
+      },
       // 统计报表
       {
         path: 'stats/overview',

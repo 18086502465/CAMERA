@@ -63,6 +63,9 @@ public class CameraStatusServiceImpl implements ICameraStatusService {
     /** v3 H-4：告警去重节流（同相机同类型 30 分钟内只落 1 条） */
     @Autowired
     private CameraAlertThrottle alertThrottle;
+    /** 2026-12-08：未建档设备持续上报告警（被拒 1 小时 3 次以上）。旁路能力，缺失不得阻断心跳 */
+    @Autowired(required = false)
+    private UnconfiguredDeviceTracker unconfiguredDeviceTracker;
 
     private final Map<String, CameraStatusCache> statusCache = new ConcurrentHashMap<>();
 
@@ -129,6 +132,10 @@ public class CameraStatusServiceImpl implements ICameraStatusService {
             }
 
             saveCameraStatus(dto, deviceId);
+            // 心跳成功说明设备已建档：若之前报过 DEVICE_NOT_CONFIGURED，在此自动解除
+            if (unconfiguredDeviceTracker != null) {
+                unconfiguredDeviceTracker.onAccepted(deviceId);
+            }
             checkAndAlert(dto, deviceId);
             recordHeartbeatHistory(dto, deviceId);
             return buildResponse();
@@ -146,6 +153,11 @@ public class CameraStatusServiceImpl implements ICameraStatusService {
             //   key 前缀带场景名，避免与其它 LogThrottle 用途互相压制。
             if (LogThrottle.allow("heartbeat-invalid:" + deviceId, HEARTBEAT_LOG_THROTTLE_MS)) {
                 log.warn("参数校验失败: {}", e.getMessage());
+            }
+            // 未建档是持续性问题，不能只留一条节流的 WARN 日志（现场 2 台设备状态全丢无人知）。
+            // 计数与去重在 Tracker 内部完成，不会把心跳热路径压垮。
+            if (e instanceof CameraNotConfiguredException && unconfiguredDeviceTracker != null) {
+                unconfiguredDeviceTracker.onRejected(deviceId);
             }
             throw e;
         } catch (Exception e) {
