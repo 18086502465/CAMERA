@@ -44,6 +44,13 @@
 # ==============================================================================
 set -uo pipefail
 
+# emit 必须先于任何校验逻辑定义：THRESHOLD 校验失败时要靠它留痕（2026-12-08）。
+emit() {
+  local msg="[$(date '+%F %T')] $*"
+  logger -t camera-detection "$msg" 2>/dev/null || true
+  echo "$msg" >> "$ALERT_FILE" 2>/dev/null || true
+}
+
 THRESHOLD="${THRESHOLD:-85}"
 ALERT_FILE="${ALERT_FILE:-/main/app/logs/disk-alert.log}"
 # ★ 2026-11-04：加入 "/" —— JAR 备份（app/*.bak-*）与发布包都落在 / 分区，
@@ -55,6 +62,31 @@ BACKUP_MAX_AGE_H="${BACKUP_MAX_AGE_H:-26}"
 DB_NAME="${DB_NAME:-wms-new}"
 DB_HOST="${DB_HOST:-127.0.0.1}"
 
+# --- THRESHOLD 合法性校验（2026-12-08 新增）-----------------------------------
+# 背景：现场出现过一条「/main 使用率 3% 超过阈值 1%」的 DISK_USAGE_HIGH 告警
+#   （alert_id=218，2026-11-13 08:11:46），从未恢复、一直挂在告警页最上面。
+#   根因是部署当天手动带 THRESHOLD=1 跑了一次脚本 —— 1% 意味着「几乎必然告警」，
+#   这条告警既不反映风险、又挤掉了真正需要看的东西，而且**永远不会自愈**。
+#
+# 现在两道防线：
+#   1. 非法值（空/非数字/越界）直接降级为默认 85，并明确 emit，不静默；
+#   2. 低于 MIN_SANE_THRESHOLD 的值视为误配 —— 拒绝采用、降级为默认并 emit，
+#      因为「水位 > 1%」这种条件只会制造噪声，不可能有任何运维价值。
+MIN_SANE_THRESHOLD="${MIN_SANE_THRESHOLD:-50}"
+case "$THRESHOLD" in
+  ''|*[!0-9]*)
+    emit "WARN: THRESHOLD='${THRESHOLD}' 不是有效整数，已降级为默认 85"
+    THRESHOLD=85
+    ;;
+esac
+if [ "$THRESHOLD" -lt 1 ] || [ "$THRESHOLD" -gt 99 ]; then
+  emit "WARN: THRESHOLD=${THRESHOLD}% 越界（有效范围 1-99），已降级为默认 85"
+  THRESHOLD=85
+elif [ "$THRESHOLD" -lt "$MIN_SANE_THRESHOLD" ]; then
+  emit "WARN: THRESHOLD=${THRESHOLD}% 低于合理下限 ${MIN_SANE_THRESHOLD}%（疑似误配），已降级为默认 85"
+  THRESHOLD=85
+fi
+
 # cron 环境没有已导出的变量，靠自己读（640 root:root）
 if [[ -z "${MYSQL_PASSWORD:-}" && -r /etc/default/camera-detection ]]; then
   # shellcheck disable=SC1091
@@ -62,12 +94,6 @@ if [[ -z "${MYSQL_PASSWORD:-}" && -r /etc/default/camera-detection ]]; then
 fi
 
 RC=0
-
-emit() {
-  local msg="[$(date '+%F %T')] $*"
-  logger -t camera-detection "$msg" 2>/dev/null || true
-  echo "$msg" >> "$ALERT_FILE" 2>/dev/null || true
-}
 
 # 写告警：同类型未恢复则只更新，避免 30 分钟一条刷屏
 #
@@ -101,6 +127,29 @@ alert_once() {
   fi
 }
 
+# 解除告警：条件恢复正常后调用（2026-12-08 新增）。
+#
+# 与 alert_once 对称 —— 没有解除路径的告警等于「一次性快照」，条件早已消失也仍然挂着。
+# 现场实测的 DISK_USAGE_HIGH 僵尸告警（alert_id=218）就是典型：
+# 阈值误配为 1% → 触发 → 再也没人/没代码把它关掉。
+#
+# 只关「同类型 + 未解决 + message 含指定前缀」的告警，前缀由调用方按分区/对象构造，
+# 保证不会误关其它仍在超阈值的对象。
+resolve_alert() {
+  local type="$1" prefix="$2" esc_p affected
+  [[ -n "${MYSQL_PASSWORD:-}" ]] || return 0
+  esc_p=$(printf '%s' "$prefix" | sed "s/'/''/g; s/\\\\/\\\\\\\\/g; s/%/%%/g")
+  affected=$(MYSQL_PWD="$MYSQL_PASSWORD" mysql -h"$DB_HOST" -u"${DB_USER:-root}" -N -B -D "$DB_NAME" -e "
+      UPDATE fact_anomaly_alert
+         SET is_resolved=1, update_time=NOW()
+       WHERE alert_type='$type' AND is_resolved=0
+         AND alert_message LIKE CONCAT('${esc_p}', '%');
+      SELECT ROW_COUNT();" 2>/dev/null | tail -1)
+  if [ -n "${affected:-}" ] && [ "$affected" != "0" ]; then
+    emit "INFO: 已自动解除告警 [$type] 前缀='${prefix}' 影响行数=${affected}"
+  fi
+}
+
 # --- 1. 磁盘水位 ----------------------------------------------------------------
 for MOUNT in $MOUNTS; do
   [ -d "$MOUNT" ] || continue
@@ -115,6 +164,14 @@ for MOUNT in $MOUNTS; do
     emit "$MSG"
     alert_once "DISK_USAGE_HIGH" "HIGH" "磁盘水位超阈值：${MOUNT} ${USE}%" "$MSG"
     RC=1
+  else
+    # ★ 2026-12-08：水位正常时把该分区已存在的未恢复告警置为已解决。
+    #   为什么必须有：原脚本只有「告警」没有「解除」，一旦触发就永久挂在告警页。
+    #   现场那条「使用率 3% 超过阈值 1%」（alert_id=218，2026-11-13）就是这么来的 ——
+    #   阈值被误配 → 必然触发 → 永不恢复 → 一直占据告警页首位，反而淹没真实风险。
+    #   按 MOUNT 精确匹配（alert_message 形如「磁盘告警: /main 使用率 …」），
+    #   避免把其它分区仍处于超阈值的告警误关掉。
+    resolve_alert "DISK_USAGE_HIGH" "磁盘告警: ${MOUNT} "
   fi
 done
 

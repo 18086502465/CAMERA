@@ -57,6 +57,9 @@ public class DataCleanupTask {
     /** 图片清理每批行数 */
     private static final int IMAGE_BATCH_SIZE = 1000;
 
+    /** 操作日志清理每批行数（一次删 26 万行是长事务，会占住 undo 与行锁） */
+    private static final int OPLOG_BATCH_SIZE = 5000;
+
     @Autowired
     private CameraImageMapper cameraImageMapper;
 
@@ -71,6 +74,15 @@ public class DataCleanupTask {
 
     @Autowired
     private PlatformTransactionManager transactionManager;
+
+    /**
+     * 操作日志保留条数（2026-12-08）。
+     *
+     * <p>配置项 {@code app.cleanup.operation-log-keep-rows}，默认 50000。
+     * 改成 0 或负数视为「本轮不清理」，避免误配把日志清空。
+     */
+    @org.springframework.beans.factory.annotation.Value("${app.cleanup.operation-log-keep-rows:50000}")
+    private int keepOperationLogRows;
 
     /**
      * 数据清理定时任务。
@@ -89,7 +101,7 @@ public class DataCleanupTask {
         LocalDate now = LocalDate.now();
         runStep("camera_images 清理", () -> cleanupExpiredImages(now.minusDays(30)));
         runStep("30min聚合归档", () -> archiveAndCleanupProductionData(now.minusMonths(3)));
-        runStep("操作日志清理", () -> cleanupOperationLogs(now.minusMonths(6)));
+        runStep("操作日志清理", () -> cleanupOperationLogs(keepOperationLogRows));
     }
 
     /** 单步执行包装：任何一步失败只跳过该步并留 ERROR 痕迹，不连累其余步骤 */
@@ -174,13 +186,74 @@ public class DataCleanupTask {
         });
     }
 
-    /** 操作日志清理（>6 个月），单事务 */
-    private void cleanupOperationLogs(LocalDate deadline) {
-        Date deadlineDate = Date.from(deadline.atTime(LocalTime.MAX).atZone(ZoneId.systemDefault()).toInstant());
-        LambdaQueryWrapper<SysOperationLog> wrapper = new LambdaQueryWrapper<>();
-        wrapper.le(SysOperationLog::getOperationTime, deadlineDate);
-        Integer deleted = tx().execute(status -> sysOperationLogMapper.delete(wrapper));
-        log.info("[数据清理] 操作日志清理完成: {} 行", deleted == null ? 0 : deleted);
+    /**
+     * 操作日志清理：<b>保留最近 N 条</b>（默认 50000），按条数而不是按时间。
+     *
+     * <p>★ 2026-12-08 改为按条数保留。原实现是「删掉 6 个月前的」，看起来没问题，
+     * 但现场实测 <b>31.7 万行只覆盖 2026-11-07 ~ 12-08 共 32 天</b>（11 月 22.8 万行、
+     * 12 月 8.9 万行）—— 一个月就写 22 万行，6 个月的门槛<b>永远等不到</b>，
+     * 清理任务每天 02:00 跑一次却一行都没删掉，表只会无限膨胀（44.6MB 且在涨）。
+     *
+     * <p>按条数保留的好处是<b>容量可预期</b>：不管日志写多快，库里的量恒定在 5 万行左右，
+     * 与写入速率解耦。代价是高频时期覆盖的时间窗会变短 —— 这正是「保留最近 5 万条」
+     * 的字面含义，需要更长的历史时应该走归档而不是让主表撑着。
+     *
+     * <p>实现要点：
+     * <ul>
+     *   <li>先按主键倒序取第 N 条的 {@code log_id} 作为水位线，再删「小于水位线」的行 ——
+     *       不要用 {@code NOT IN (SELECT ... LIMIT)}，MySQL 不支持在子查询里用 LIMIT
+     *       直接这么写会报错，且全表扫描成本高。</li>
+     *   <li>分批删除（{@value #OPLOG_BATCH_SIZE} 行/批）：一次删 26 万行是长事务，
+     *       会长时间占着 undo 与行锁，影响白天业务。</li>
+     *   <li>用 {@code log_id} 而不是 {@code operation_time} 做水位：主键有序、索引天然可用，
+     *       避免「同一秒多行」造成的边界误差。</li>
+     * </ul>
+     */
+    private void cleanupOperationLogs(int keepRows) {
+        if (keepRows <= 0) {
+            // 显式配 0/负数 = 本轮不清理。绝不能把它当成「保留 0 条」把日志清空。
+            log.info("[数据清理] app.cleanup.operation-log-keep-rows={} 非正数，本轮跳过操作日志清理", keepRows);
+            return;
+        }
+        int keep = keepRows;
+
+        // 1) 取第 keep 条的 log_id 作为水位线（按主键倒序，命中 PRIMARY）
+        LambdaQueryWrapper<SysOperationLog> boundaryQuery = new LambdaQueryWrapper<>();
+        boundaryQuery.select(SysOperationLog::getLogId)
+                     .orderByDesc(SysOperationLog::getLogId)
+                     .last("LIMIT 1 OFFSET " + (keep - 1));
+        List<SysOperationLog> boundary = sysOperationLogMapper.selectList(boundaryQuery);
+        if (boundary.isEmpty()) {
+            log.info("[数据清理] 操作日志 {} 行以内，无需清理（保留最近 {} 条）", keep, keep);
+            return;
+        }
+        Long watermark = boundary.get(0).getLogId();
+
+        // 2) 分批删除水位线以下的行
+        int totalRows = 0;
+        while (true) {
+            LambdaQueryWrapper<SysOperationLog> delQuery = new LambdaQueryWrapper<>();
+            delQuery.select(SysOperationLog::getLogId)
+                    .lt(SysOperationLog::getLogId, watermark)
+                    .last("LIMIT " + OPLOG_BATCH_SIZE);
+            List<SysOperationLog> batch = sysOperationLogMapper.selectList(delQuery);
+            if (batch.isEmpty()) {
+                break;
+            }
+            List<Long> ids = batch.stream().map(SysOperationLog::getLogId).collect(Collectors.toList());
+            Integer deleted = tx().execute(status -> sysOperationLogMapper.deleteBatchIds(ids));
+            if (deleted == null || deleted == 0) {
+                // 同一批删不动还继续循环就是死循环：中止本轮，交给下一轮
+                log.error("[数据清理] 操作日志批次删除 0 行（{} 行候选），中止本轮", ids.size());
+                break;
+            }
+            totalRows += deleted;
+            if (batch.size() < OPLOG_BATCH_SIZE) {
+                break;
+            }
+        }
+        log.info("[数据清理] 操作日志清理完成: 删除 {} 行，保留最近 {} 条（水位 log_id={}）",
+                totalRows, keep, watermark);
     }
 
     private String calculateEndTime(LocalDate bucketDate, Integer bucketIndex) {
