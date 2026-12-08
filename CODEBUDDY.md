@@ -75,6 +75,9 @@ sudo env VERIFY_PASSWORD='xxx' MYSQL_PASSWORD='xxx' bash /main/app/dist/scripts/
 sudo env VERIFY_PASSWORD='xxx' MYSQL_PASSWORD='xxx' bash /main/app/dist/scripts/verify.sh --delivery  # 交付验收：常规项 + 4 项授权断言（共 49 项）
 ```
 
+> `verify.sh` 里静态去重有 **50 个唯一检查名**（46 常规 + 4 项 `交付·`），其中 `目录 ${d}` / `TCP ${PORT}` 是循环或变量项，
+> 实际通过数随现场目录数浮动 —— **文档里的 45 / 49 是现场实测值，不是脚本里的字面计数**，对不上时以 `PASS`/`FAIL` 汇总行为准。
+
 `build-release.sh` 是唯一被认可的打包入口 —— 它做的三件事手工很容易漏：清空 `dist/assets`、把前端产物同步进 `static/`、保留历史 chunk 版本。
 
 **无外网新机器的离线一键部署**（2026-11-23 交付体系新增）：联网 Ubuntu 22.04/amd64 母机上
@@ -86,12 +89,41 @@ sudo env VERIFY_PASSWORD='xxx' MYSQL_PASSWORD='xxx' bash /main/app/dist/scripts/
 口令不进命令行（从 `/etc/default` 取或 600 临时文件给 `sudo -S`）。6 种部署场景与决策树见
 `docs/产品交付与部署场景说明.md`。
 
+> ⚠️ **离线包对现有现场机器不可用（2026-12-08 实测确认）**：`fetch-offline-deps.sh` 强制校验
+> `VERSION_CODENAME=jammy`，deb 与发行版强绑定（libc/glibc）。而**现场 `10.2.77.72` 是
+> Ubuntu 24.04.5 LTS（noble）** —— 22.04 的 deb 装不上。要给这台机器做离线部署，必须
+> 在联网的 24.04 母机上重新生成（脚本当前会 `die`，需先放宽 codename 校验），
+> 或直接走在线 `apt`（现场 `openjdk-8-jdk` 来自 **Ubuntu 24.04 官方源** `8u514-b01~us1-0ubuntu1~24.04.1`，
+> 不是 `deploy.sh` 注释里说的 Adoptium —— 代码本身没问题：它先试 `apt-cache show openjdk-8-jdk`，
+> 官方源有就直接装，只有真没有才退 Adoptium；**注释与文档的表述才是过时的**）。
+
 > ⚠️ **改脚本模板 ≠ 改现场**：已经在跑的那台机器上 `/etc/cron.d/*` 不会跟着模板更新。
 > 涉及 cron / systemd 单元的改动，必须**同时重写现场文件**再重启，否则跑的还是旧副本
 > （现场踩过：磁盘巡检一直监控的是系统盘；见速查 §十八）。
 >
 > ⚠️ 增量模式依赖**同目录**的 `jar_manifest.py` —— 发布包只复制 `*.sh` 时它从未进包，
 > 增量部署会静默失败（速查 §15.1）。
+
+### 现场机器实测基线（2026-12-08，只读排查采集）
+
+**文档里凡是写死版本号的地方，以这一节为准。** 这台机器是当前唯一在跑的生产现场，
+脚本模板、CI 与文档中的假设都曾按 22.04 写，与它并不一致。
+
+| 项 | 现场实际 | 备注 |
+|---|---|---|
+| 主机 | `Hik-Vision`，**Ubuntu 24.04.5 LTS（noble）**，内核 6.8.0-149，amd64 | 脚本/文档多处写 22.04 |
+| JDK | **8u514**（`openjdk-8-jdk 8u514-b01~us1-0ubuntu1~24.04.1`，Ubuntu 24.04 **官方源**） | `deploy.sh` 注释说 24.04 走 Adoptium，实际官方源就有，代码先试官方 |
+| MySQL | **8.0.46**-0ubuntu0.24.04.5 | — |
+| 服务 | `camera-detection`，`User=cdsys`，`RequiresMountsFor=/main`，`ReadWritePaths=/main/app` | — |
+| JVM | `-Xms1024m -Xmx3986m`，G1，`-XX:MaxMetaspaceSize=256m` | 内存 15.9G |
+| 磁盘 | `/main` 8%（36G/500G）、`/var` 37%、`/` 10% | `/main` 是数据盘挂载点 |
+| 图片落盘 | **`/main/app/data/images/defect-images/`** | 由**外部配置** `/main/app/dist/config/application.yml` 覆盖；jar 内默认是 `${app.home}/data/uploads/defect-images/`，现场该目录**不存在** |
+| 授权 | `LIC-20261123-001`，VALID，到期 **2029-11-12** | — |
+| 相机 | `dim_camera` 39 台（35 有效 + 4 已逻辑删除），`camera_status` 39 行 | — |
+| 定时任务 | `/etc/cron.d/`：`check-disk-usage`（每 30 分，`MOUNTS="/ /main"`）、`cleanup-defect-images`（03:30，730 天）、`cleanup-test-camera-images`（每小时 :15） | 均已正确监控 `/main` |
+
+> ★ **`upload.dir` 现场值与 jar 内默认值不同** —— 排查图片问题时先看
+> `/main/app/dist/config/application.yml`，不要按 jar 内的 `${app.home}/data/uploads/...` 去现场找目录（那里只有一个空的 `images/`）。
 
 ### 建库
 
@@ -144,7 +176,7 @@ com.wms
 
 ### ArchUnit 三条铁律（`com.wms.arch.ArchitectureTest`）
 
-1. 跨域只走 `app` 层，业务域不得依赖**其他域**的 `infra`（Repository/Mapper 各域私有）。现存 **13 处**冻结在 `FROZEN_CROSS_DOMAIN`，**只许清零，不许新增**。注意 `ArchitectureTest` 类注释里写的"存量 5 处"是旧值，**以 `FROZEN_CROSS_DOMAIN` 集合里实际行数为准**（改完顺手改注释）。
+1. 跨域只走 `app` 层，业务域不得依赖**其他域**的 `infra`（Repository/Mapper 各域私有）。现存 **13 处**冻结在 `FROZEN_CROSS_DOMAIN`，**只许清零，不许新增**。`ArchitectureTest` 类注释已同步为"存量 13 处"（2026-12-08 核对）；改动冻结集后**以集合里实际行数为准**，并顺手改注释。
 2. `shared` 不得反向依赖业务域。
 3. `domain/model` 不得依赖 `api`/`app`/`infra`。
 
@@ -289,6 +321,15 @@ regenerate(ADMIN) / export。失败落 `DAILY_REPORT_FAILED` 告警，成功自�
 | `POST /api/v1/defect-images/upload` | **只校验 `Authorization` 以 `Bearer ` 开头，从不比对令牌** |
 
 第三行是**已知安全缺口**（现场 4.4 万张图走这条通道）：任何非空 Bearer 串 + 合法 `X-Device-Id` 即可写图片、写缺陷框、污染统计与良率口径。修法与回归见 `docs/相机设备接口协议.md` §8.3 缺口 1；修复前不得对外暴露 8091。另注意默认 `camera.token.strict=false`，未配令牌的相机会被放行并只记 WARN——「没报错」不等于「鉴权已生效」。新增管理端点必须同改三处：`SecurityConfig` 路径规则、Controller `@PreAuthorize`、`verify.sh` 回归项。
+
+### 告警体系（2026-12-08 起）
+
+统一事件表 `sys_exception_event`，**五域** `SERVER / CAMERA / IMAGE / BUSINESS / SECURITY`（枚举 / DDL 注释 / 前端 tab / 测试断言四处必须同步）。改动前先读 `docs/平台告警体系规划与设计.md` 与 `docs/踩坑速查.md` §二十九。
+
+- **铁律**：新增告警先问「被监控对象不说话时谁来报」。判定依赖对象自身上报的（心跳、上传），必须配服务端独立巡检；告警写库吞 `DataAccessException` 只记 WARN，必须另落本地文件/journal。
+- **阈值真源**：`sys_alert_rule`（`09_alert_rules.sql` 初始化），yml 里的旧值仅兜底。现场改阈值走异常中心规则面板，不改代码。静默期事件照常入库，`is_silenced=1`，列表显示「静默中」。
+- **已接 P0**：心跳离线（5 分钟，扫 `camera_status`）、数据断流（同时段基线 10%，样本 < 30 不判）、未建档设备（1 小时被拒 3 次）、令牌缺失（每日汇总）。失败率巡检阈值也已改为读规则表。
+- 新增 SQL 补丁必须同步 `build-release.sh` 的 `REQUIRED_SQL`（当前 01→09 共 9 份）；新增配置键必须同步 `installer/templates/application.yml`。
 
 ## 前端架构
 
