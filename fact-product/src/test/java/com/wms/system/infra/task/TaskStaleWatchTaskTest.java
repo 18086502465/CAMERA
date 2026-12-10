@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 定时任务失联巡检测试（2026-12-10，P1-2 / H6）。
  *
  * <p>冻结三件事：① 关键任务超过 2×周期未更新心跳必须报 TASK_STALE（SERVER 域）；
- * ② 从未运行过的任务也报（lastRunAt=null）；③ 心跳恢复后自动解除。
+ * ② 从未运行过的任务在启动宽限过后也报（lastRunAt=null）；③ 心跳恢复后自动解除。
  * 另外验证规则停用、短周期任务用 10 分钟兜底阈值防抖动。
  *
  * <p>RecordingEventPort 模拟真实端口语义：同 sourceKey 重复 report 去重（只记一次），
@@ -49,6 +49,8 @@ class TaskStaleWatchTaskTest {
         }
         enabled = true;
         ReflectionTestUtils.setField(task, "exceptionEventPort", eventPort);
+        // 默认模拟「已跑很久的进程」：否则新加的启动宽限会让「从未上报」类断言永远不报警
+        ReflectionTestUtils.setField(task, "startedAt", LocalDateTime.now().minusDays(3));
         ReflectionTestUtils.setField(task, "heartbeatPort", new TaskHeartbeatPort() {
             @Override
             public void touch(String taskKey) {
@@ -106,6 +108,22 @@ class TaskStaleWatchTaskTest {
     }
 
     @Test
+    @DisplayName("刚启动且任务尚未跑首轮 → 宽限不报（否则每次重启刷一堆假告警）")
+    void freshStartupIsTolerated() {
+        // 现场实例：部署后 10:27 重启，10:30 巡检就把 5 个「还没到点」的任务全报成失联，
+        // 其中日级任务要挂到次日 —— 这类噪声会直接把告警可信度耗光。
+        ReflectionTestUtils.setField(task, "startedAt", LocalDateTime.now());
+        heartbeats.clear();
+        task.check();
+        assertTrue(eventPort.reported.isEmpty(), "启动宽限内不该把「还没跑过」当成失联");
+
+        // 运行超过最长阈值（日级任务 2880 分钟）仍无心跳 → 这才是真失联
+        ReflectionTestUtils.setField(task, "startedAt", LocalDateTime.now().minusMinutes(2881));
+        task.check();
+        assertEquals(TaskStaleWatchTask.EXPECTED_MINUTES.size(), eventPort.reported.size());
+    }
+
+    @Test
     @DisplayName("心跳新鲜 → 不告警；失联后恢复 → 自动解除一次")
     void freshHeartbeatsNoAlertAndRecover() {
         task.check();
@@ -137,6 +155,19 @@ class TaskStaleWatchTaskTest {
         heartbeats.put("device.heartbeat-watch", LocalDateTime.now().minusMinutes(7));
         task.check();
         assertTrue(eventPort.reported.isEmpty(), "10 分钟兜底阈值不该把 7 分钟前判为失联");
+    }
+
+    @Test
+    @DisplayName("启动宽限期内的旧失联告警要被解除，不能挂着 OPEN 没人收尾")
+    void gracePeriodClearsLegacyAlerts() {
+        ReflectionTestUtils.setField(task, "startedAt", LocalDateTime.now());
+        heartbeats.clear();
+        // 模拟重启前留下的活跃事件
+        eventPort.activeKeys.add("task:device.token-missing");
+        task.check();
+        assertTrue(eventPort.reported.isEmpty(), "宽限期内不该新增告警");
+        assertEquals(1, eventPort.recovered);
+        assertEquals("task:device.token-missing", eventPort.recoveredKey);
     }
 
     private static final class RecordingEventPort implements ExceptionEventPort {

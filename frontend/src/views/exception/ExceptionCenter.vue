@@ -612,10 +612,14 @@ const EVENT_TYPE_LABELS = {
   LICENSE_EXPIRED: '授权到期',
   SERVICE_RESTART: '服务异常重启',
   MYSQL_SLOW_QUERY: '数据库慢查询',
+  // 2026-12-10 告警二期 P1 新增（此前漏登记 → 列表里显示英文原始码）
+  SLOW_QUERY: '数据库慢查询',
+  TASK_STALE: '定时任务失联',
   // BUSINESS：业务与数据质量（规划接入）
   DATA_STALL: '数据断流',
   OUTPUT_DROP: '产量骤降',
   TEST_CAMERA_IN_PROD: '测试相机混入产线',
+  TEST_CAMERA_IN_PRODUCTION: '测试相机混入产线',
   QUALITY_RATE_ABNORMAL: '良品率异常',
   // SECURITY：安全与合规（规划接入）
   TOKEN_MISSING: '设备令牌缺失',
@@ -822,6 +826,19 @@ const samplePreviewUrl = computed(() => {
 })
 
 // ---------- 格式化 ----------
+// ★ 2026-12-10 部署后浏览器冒烟发现：「告警规则」表的「归属域」列一直在抛
+//   `categoryText is not a function` —— 模板里调了，脚本里从来没定义过，
+//   于是该列整列为空、控制台每渲染一行报一次错，而页面本身不白屏，谁都没发现。
+//   五域短标签与上方 tabs 保持一致（tabs 里带「异常」后缀，表格列窄，用短名）。
+const CATEGORY_LABELS = {
+  SERVER: '服务器',
+  CAMERA: '相机',
+  IMAGE: '图片上报',
+  BUSINESS: '业务与数据',
+  SECURITY: '安全与合规'
+}
+const categoryText = (c) => CATEGORY_LABELS[c] || c || '-'
+
 const severityText = (s) => {
   const m = { CRITICAL: '致命', HIGH: '高危', WARNING: '警告', INFO: '提示' }
   return m[s] || s || '-'

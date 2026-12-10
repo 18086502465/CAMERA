@@ -11,6 +11,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -61,6 +62,20 @@ public class TaskStaleWatchTask {
     @Autowired(required = false)
     private AlertRuleService ruleService;
 
+    /**
+     * 应用启动时刻 —— 只用于「从未上报」的宽限判定。
+     *
+     * <p>★ 2026-12-10 首次上线现场即暴露：部署/重启后，日级任务（令牌缺失 03:00、
+     * 日报物化 00:05）要等十几个小时才会跑第一轮，此前表里根本没有它的行。
+     * 若把「没有行」直接判成失联，重启一次就刷 5 条 HIGH 假告警，其中两条要挂一整天。
+     * 这不叫监控，叫噪声 —— 噪声多了就没人看告警了，等于把监控废掉。
+     *
+     * <p>所以：没有心跳行时，只有<b>运行时长已超过该任务的失联阈值</b>才报。
+     * 这不是放宽标准 —— 一个日级任务在跑满两个周期前，本来就没法区分
+     * 「坏了」和「还没到点」。
+     */
+    LocalDateTime startedAt = LocalDateTime.now();
+
     @Scheduled(cron = "${app.alert.task-stale.cron:0 */10 * * * ?}")
     public void check() {
         if (heartbeatPort == null || exceptionEventPort == null) {
@@ -74,12 +89,25 @@ public class TaskStaleWatchTask {
         try {
             Map<String, LocalDateTime> heartbeats = heartbeatPort.loadAll();
             LocalDateTime now = LocalDateTime.now();
+            long uptimeMinutes = Math.max(0, Duration.between(startedAt, now).toMinutes());
             boolean silenced = ruleService != null && ruleService.isSilenced(RULE_KEY);
             for (Map.Entry<String, Integer> e : EXPECTED_MINUTES.entrySet()) {
                 String taskKey = e.getKey();
                 int period = Math.max(1, e.getValue());
                 int thresholdMinutes = Math.max(MIN_THRESHOLD_MINUTES, period * 2);
                 LocalDateTime last = heartbeats.get(taskKey);
+                if (last == null && uptimeMinutes < thresholdMinutes) {
+                    // 宽限期内不做判定 —— 但**要给旧告警收尾**：否则重启前留下的
+                    // 「从未上报」事件会一直挂着 OPEN，而巡检又不再给它结论，
+                    // 变成没人能解释的历史包袱（页面显示失联，实际只是还没到点）。
+                    int n = exceptionEventPort.markRecovered(sourceKey(taskKey), EVENT_TYPE);
+                    if (n > 0) {
+                        log.info("[任务巡检] {} 处于启动宽限期，解除重启前的失联告警", taskKey);
+                    }
+                    log.debug("[任务巡检] {} 尚未上报，运行 {} 分钟未到阈值 {} 分钟，宽限不报",
+                            taskKey, uptimeMinutes, thresholdMinutes);
+                    continue;
+                }
                 if (last == null || last.isBefore(now.minusMinutes(thresholdMinutes))) {
                     report(taskKey, period, thresholdMinutes, last, silenced);
                 } else {

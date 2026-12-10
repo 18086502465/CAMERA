@@ -854,6 +854,42 @@ else
         "HTTP ${PROBE_BU}（期望 4xx=端点存活且不写库）"
 fi
 
+# --- 7b. 告警二期 P1 数据面（2026-12-10）-------------------------------------
+# 这三条都对应「应用自己建、自己写」的东西：建表靠 SQL/SchemaInitializer，写心跳靠任务入口。
+# 它们**没有 HTTP 面可探**，只能查库 —— 但正是「任务静默停摆无人感知」的唯一证据。
+# 背景：10_task_heartbeat.sql 10_task_heartbeat 表 + 11_event_ack.sql 认领字段 +
+#   12_alert_rules_p1.sql 两条新规则，任一没上线都会让 P1 三项能力静默失效。
+echo
+echo "${C_HEAD}[7b] 告警二期 P1 数据面${C_OFF}"
+
+# ① 心跳表有记录。刚重启时首轮调度可能还没跑（心跳最快的任务周期 1 分钟），
+#    最多等 90 秒；等不到就是真没跑（@Scheduled 未生效 / 表建在别的库）。
+HB_ROWS="$(db_query "SELECT COUNT(*) FROM sys_task_heartbeat;" || echo "")"
+if [[ -z "$HB_ROWS" || "$HB_ROWS" == "0" ]]; then
+  for _ in $(seq 1 18); do
+    sleep 5
+    HB_ROWS="$(db_query "SELECT COUNT(*) FROM sys_task_heartbeat;" || echo "0")"
+    [[ -n "$HB_ROWS" && "$HB_ROWS" != "0" ]] && break
+  done
+fi
+check "任务心跳已上报" "$([[ -n "$HB_ROWS" && "$HB_ROWS" != "0" ]] && echo true || echo false)" \
+      "sys_task_heartbeat 行数=${HB_ROWS:-读取失败}（0=所有 @Scheduled 任务都没写心跳，失联巡检等于瞎的）"
+
+# ② 1 分钟周期任务的心跳必须新鲜（10 分钟内），否则说明它自己先停摆了
+HB_FRESH="$(db_query "SELECT COUNT(*) FROM sys_task_heartbeat WHERE task_key='device.heartbeat-watch' AND last_run_at >= DATE_SUB(NOW(), INTERVAL 10 MINUTE);" || echo "")"
+check "相机心跳巡检心跳新鲜" "$([[ "$HB_FRESH" == "1" ]] && echo true || echo false)" \
+      "device.heartbeat-watch 10 分钟内更新=${HB_FRESH:-读取失败}"
+
+# ③ 认领字段（P1-8）：两列都在才算上线
+ACK_COLS="$(db_query "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='sys_exception_event' AND column_name IN ('acknowledged_by','acknowledged_at');" || echo "")"
+check "异常认领字段已建" "$([[ "$ACK_COLS" == "2" ]] && echo true || echo false)" \
+      "sys_exception_event 的 acknowledged_* 列=${ACK_COLS:-读取失败}/2（缺列时认领按钮会 500）"
+
+# ④ P1 三条规则齐全（规则缺行不报错，但规则页上看不到、改不动）
+P1_RULES="$(db_query "SELECT COUNT(*) FROM sys_alert_rule WHERE rule_key IN ('system.task-stale','system.slow-query','business.test-camera-production');" || echo "")"
+check "P1 告警规则齐全" "$([[ "$P1_RULES" == "3" ]] && echo true || echo false)" \
+      "system.task-stale / system.slow-query / business.test-camera-production = ${P1_RULES:-读取失败}/3"
+
 # --- 8. 图片超量快速拒绝 -----------------------------------------------------
 OVER_CODE=$(http_code -X POST -H "X-Image-Count: 101" \
   -H "X-Device-Id: ${DEV_CAMERA_CODE}" -H "Authorization: Bearer dev-token" \

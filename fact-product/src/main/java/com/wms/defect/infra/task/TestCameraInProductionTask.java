@@ -1,5 +1,6 @@
 package com.wms.defect.infra.task;
 
+import com.wms.shared.exception.AlertRuleService;
 import com.wms.shared.exception.ExceptionCategory;
 import com.wms.shared.exception.ExceptionEventPort;
 import com.wms.shared.exception.ExceptionSeverity;
@@ -34,6 +35,8 @@ public class TestCameraInProductionTask {
 
     static final String EVENT_TYPE = "TEST_CAMERA_IN_PRODUCTION";
     static final String SOURCE_KEY = "test-camera:global";
+    /** 规则键：与 sys_alert_rule（12_alert_rules_p1.sql）登记的值必须一致，否则规则页改不动它。 */
+    static final String RULE_KEY = "business.test-camera-production";
     private static final String SQL =
             "SELECT d.camera_code, COUNT(*) AS cnt "
                     + "FROM defect_image_file f JOIN dim_camera d ON d.camera_code = f.camera_id "
@@ -47,9 +50,12 @@ public class TestCameraInProductionTask {
     @Autowired(required = false)
     private ExceptionEventPort exceptionEventPort;
 
+    @Autowired(required = false)
+    private AlertRuleService ruleService;
+
     @Scheduled(cron = "${app.alert.test-camera.cron:0 30 7 * * ?}")
     public void check() {
-        if (exceptionEventPort == null) {
+        if (exceptionEventPort == null || (ruleService != null && !ruleService.isEnabled(RULE_KEY))) {
             return;
         }
         try {
@@ -72,10 +78,13 @@ public class TestCameraInProductionTask {
             detail.put("cameraCount", rows.size());
             detail.put("cameras", names.toString());
 
+            ExceptionSeverity sev = ruleService == null
+                    ? ExceptionSeverity.WARNING
+                    : ruleService.severityOf(RULE_KEY, ExceptionSeverity.WARNING);
             exceptionEventPort.report(
                     ExceptionCategory.BUSINESS,
                     EVENT_TYPE,
-                    ExceptionSeverity.WARNING,
+                    sev,
                     SOURCE_KEY,
                     "TEST 相机混入产线（" + rows.size() + " 台）",
                     "近 24 小时有 " + rows.size() + " 台 camera_type=TEST 的相机仍在上报图片："

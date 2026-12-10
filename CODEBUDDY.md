@@ -329,7 +329,7 @@ regenerate(ADMIN) / export。失败落 `DAILY_REPORT_FAILED` 告警，成功自�
 - **铁律**：新增告警先问「被监控对象不说话时谁来报」。判定依赖对象自身上报的（心跳、上传），必须配服务端独立巡检；告警写库吞 `DataAccessException` 只记 WARN，必须另落本地文件/journal。
 - **阈值真源**：`sys_alert_rule`（`09_alert_rules.sql` 初始化），yml 里的旧值仅兜底。现场改阈值走异常中心规则面板，不改代码。静默期事件照常入库，`is_silenced=1`，列表显示「静默中」。
 - **已接 P0**：心跳离线（5 分钟，扫 `camera_status`）、数据断流（同时段基线 10%，样本 < 30 不判）、未建档设备（1 小时被拒 3 次）、令牌缺失（每日汇总）。失败率巡检阈值也已改为读规则表。
-- 新增 SQL 补丁必须同步 `build-release.sh` 的 `REQUIRED_SQL`（当前 01→09 共 9 份）；新增配置键必须同步 `installer/templates/application.yml`。
+- 新增 SQL 补丁必须同步 `build-release.sh` 的 `REQUIRED_SQL`（当前 01→12 共 12 份）；新增配置键必须同步 `installer/templates/application.yml`。
 
 ## 前端架构
 

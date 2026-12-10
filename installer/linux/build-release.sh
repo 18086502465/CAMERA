@@ -38,6 +38,30 @@ die() { printf '\033[1;31m错误：\033[0m %s\n' "$*" >&2; exit 1; }
 
 cd "$ROOT_DIR"
 
+# --- ⓿a 发版 JDK 固定校验 -----------------------------------------------------
+# ★ 2026-12-10 实测：本构建机默认 java/javac 是 17，而这里调 `mvn` 时不带 JAVA_HOME，
+# 于是产物被 javac 17 -target 8 编译 —— 字节码 major 同为 52、能正常运行，但常量池顺序
+# 与 javac 8 完全不同，**每个 .class 的 CRC 都会变**。后果有两层：
+#   1) 「增量部署前逐条 CRC 比对」这条铁律直接失效（12-10 实测 407 个 classes 报 317 个 DIFF，
+#      实际只改了 20 来个，差异无法判读）；
+#   2) 一次把全站 classes 换成另一套编译器的产物，爆炸半径远超预期。
+# CI 用 JDK 8、现场跑 JDK 8，发版也必须用 JDK 8 —— 这里硬拦，确需例外时显式放行。
+JAVA_VER="$(mvn -v 2>/dev/null | sed -n 's/.*Java version: \([^,]*\).*/\1/p' | head -1)"
+case "$JAVA_VER" in
+  1.8*|8*) ok "构建 JDK：${JAVA_VER}" ;;
+  *)
+    if [[ "${BUILD_ALLOW_JDK9:-0}" == "1" ]]; then
+      log "⚠ Maven 使用的 Java 为 ${JAVA_VER:-未知}（非 1.8），已按 BUILD_ALLOW_JDK9=1 放行 —— 产物无法与现场 jar 做 CRC 比对"
+    else
+      die "Maven 当前使用 Java ${JAVA_VER:-未知}，发版必须用 JDK 8。
+  原因：javac 9+ 即便 -target 8 也会重排常量池，导致每个 class 的 CRC 都变，
+        「增量部署前全量 classes 比对」失效，且一次换掉全站字节码。
+  解决：JAVA_HOME='/c/Program Files/Java/jdk1.8.0_333' bash installer/linux/build-release.sh $*
+  确需用高版本 JDK 构建时，显式加 BUILD_ALLOW_JDK9=1。"
+    fi
+    ;;
+esac
+
 # --- ⓿ 构建前清扫 -------------------------------------------------------------
 # 这些目录/文件全是**中断遗留**，不清会持续吃磁盘（2026-11-12 实测累计 183MB），
 # 更要命的是排障时会被当成疑点 —— 曾把 parts/ 的 base64 分片误判成"包损坏"。
@@ -311,15 +335,17 @@ REQUIRED_SQL=(
   10_task_heartbeat.sql
   # 2026-12-10 P1-8：异常事件认领字段 acknowledged_by/at（幂等动态 ALTER）。
   11_event_ack.sql
+  # 2026-12-10 P1：慢查询巡检 / TEST 相机混入产线两条规则登记（幂等）。
+  12_alert_rules_p1.sql
 )
 log "⑥ 复制建库脚本"
 install -m 0644 "${BACKEND_DIR}/src/main/resources/sql/deploy/"*.sql "${STAGE_DIR}/sql/"
 for _sql in "${REQUIRED_SQL[@]}"; do
-  [[ -f "${STAGE_DIR}/sql/${_sql}" ]] || die "建库脚本缺少 ${_sql}（应为 ${#REQUIRED_SQL[@]} 份，01→05 建库 + 06→11 幂等补丁）"
+  [[ -f "${STAGE_DIR}/sql/${_sql}" ]] || die "建库脚本缺少 ${_sql}（应为 ${#REQUIRED_SQL[@]} 份，01→05 建库 + 06→12 幂等补丁）"
 done
 SQL_COUNT=$(find "${STAGE_DIR}/sql" -name "*.sql" | wc -l | tr -d ' ')
 [[ "$SQL_COUNT" -eq "${#REQUIRED_SQL[@]}" ]] || die "建库脚本应为 ${#REQUIRED_SQL[@]} 个，实际 ${SQL_COUNT} 个"
-ok "建库脚本 ${SQL_COUNT} 个（01→05 建库 + 06→11 补丁）"
+ok "建库脚本 ${SQL_COUNT} 个（01→05 建库 + 06→12 补丁）"
 
 log "⑦ 复制 Linux 部署脚本与 systemd unit"
 install -m 0755 "${LINUX_DIR}/scripts/"*.sh "${STAGE_DIR}/scripts/"

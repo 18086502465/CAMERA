@@ -1,5 +1,6 @@
 package com.wms.defect.infra.task;
 
+import com.wms.shared.exception.AlertRuleService;
 import com.wms.shared.exception.ExceptionCategory;
 import com.wms.shared.exception.ExceptionEventPort;
 import com.wms.shared.exception.ExceptionSeverity;
@@ -65,6 +66,35 @@ class TestCameraInProductionTaskTest {
         task.check();
         assertEquals(1, port.recovered.get());
         assertEquals("test-camera:global", port.recoveredKey);
+    }
+
+    @Test
+    @DisplayName("规则停用（business.test-camera-production.enabled=0）→ 不告警也不解除")
+    void skipsWhenRuleDisabled() {
+        rows.add(row("DB0161700", 17822));
+        ReflectionTestUtils.setField(task, "ruleService", new AlertRuleService() {
+            @Override
+            public boolean isEnabled(String ruleKey) {
+                return false;
+            }
+        });
+        task.check();
+        assertTrue(port.reported.isEmpty());
+        assertEquals(0, port.recovered.get());
+    }
+
+    @Test
+    @DisplayName("规则级别改 HIGH → 告警按规则级别上报")
+    void honoursRuleSeverity() {
+        rows.add(row("DB0161700", 17822));
+        ReflectionTestUtils.setField(task, "ruleService", new AlertRuleService() {
+            @Override
+            public ExceptionSeverity severityOf(String ruleKey, ExceptionSeverity fallback) {
+                return ExceptionSeverity.HIGH;
+            }
+        });
+        task.check();
+        assertEquals(ExceptionSeverity.HIGH, port.reported.get(0).get("severity"));
     }
 
     private static Map<String, Object> row(String code, int cnt) {
