@@ -2,8 +2,10 @@ package com.wms.analytics.infra.task;
 
 import com.wms.analytics.infra.repository.AnomalyAlertRepository;
 import com.wms.analytics.infra.repository.DailyReportRepository;
+import com.wms.shared.task.TaskHeartbeatPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -35,6 +37,10 @@ public class DailyReportGenerationTask {
     private final AnomalyAlertRepository anomalyAlertRepository;
     private final TransactionTemplate transactionTemplate;
 
+    /** 任务心跳（P1-2）：旁路，缺失不影响本任务 */
+    @Autowired(required = false)
+    private TaskHeartbeatPort taskHeartbeatPort;
+
     public DailyReportGenerationTask(DailyReportRepository dailyReportRepository,
                                      AnomalyAlertRepository anomalyAlertRepository,
                                      PlatformTransactionManager transactionManager) {
@@ -46,6 +52,9 @@ public class DailyReportGenerationTask {
     /** 每日 00:05 物化前一天（错开 01:00 备份 / 02:00 清理 / 02:30 归档） */
     @Scheduled(cron = "${app.daily-report.cron:0 5 0 * * ?}")
     public void scheduledGenerate() {
+        if (taskHeartbeatPort != null) {
+            taskHeartbeatPort.touch("analytics.daily-report");
+        }
         boolean ok = generateFor(LocalDate.now().minusDays(1), true);
         if (ok) {
             log.info("[产线日报] 昨日快照生成完成");

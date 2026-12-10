@@ -2,11 +2,17 @@ package com.wms.analytics.app.listener;
 
 import com.wms.analytics.infra.repository.AnomalyAlertRepository;
 import com.wms.shared.common.event.LicenseAlertEvent;
+import com.wms.shared.exception.ExceptionCategory;
+import com.wms.shared.exception.ExceptionEventPort;
+import com.wms.shared.exception.ExceptionSeverity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * 授权状态告警监听器（2026-11-23 决策 #7 / LIC-12）。
@@ -28,11 +34,17 @@ public class LicenseAlertListener {
 
     /** 告警类型 —— 必须同步 FactAnomalyAlertController.OPS_ALERT_TYPES */
     public static final String ALERT_TYPE = "LICENSE_EXPIRED";
+    /** 新表去重键 —— 旧表固定 0/0，新表沿用同一口径（授权是服务器级，无相机维度） */
+    public static final String SOURCE_KEY = "license:server";
 
     private static final Logger log = LoggerFactory.getLogger(LicenseAlertListener.class);
 
     @Autowired
     private AnomalyAlertRepository anomalyAlertRepository;
+
+    /** 新表写入端口（2026-12-10 P1-6）：旧表写异常中心看不到，双写新表 */
+    @Autowired(required = false)
+    private ExceptionEventPort exceptionEventPort;
 
     @EventListener
     public void onLicenseAlert(LicenseAlertEvent event) {
@@ -43,6 +55,7 @@ public class LicenseAlertListener {
                     anomalyAlertRepository.resolveCameraAlert(id, "AUTO_RECOVER");
                     log.info("授权恢复正常，已自动关闭 {} 告警: id={}", ALERT_TYPE, id);
                 }
+                reportNewTableRecovered();
                 return;
             }
 
@@ -59,9 +72,54 @@ public class LicenseAlertListener {
                     .append("若合同约定 readonly/block 需在服务器配置 expired-mode，续期请联系供应商重新签发授权。");
 
             anomalyAlertRepository.insertCameraAlert(0, 0, ALERT_TYPE, "HIGH", title, message.toString());
+            reportNewTable(event, status, title, message.toString());
         } catch (Exception e) {
             // 告警本身失败不能掩盖原始巡检日志（已在 LicenseCheckTask 落盘）
             log.warn("写入 {} 告警失败: {}", ALERT_TYPE, e.getMessage());
+        }
+    }
+
+    /**
+     * 双写新表 sys_exception_event（P1-6）。
+     *
+     * <p>异常中心（{@code /v1/exceptions}）只读新表，授权告警此前只写旧表
+     * {@code fact_anomaly_alert} → 新中心的 SERVER 域永远看不到授权到期。
+     * 这里补一次写入；端口内部吞异常，写失败只记 WARN，绝不影响旧表主流程。
+     */
+    private void reportNewTable(LicenseAlertEvent event, String status, String title, String message) {
+        if (exceptionEventPort == null) {
+            return;
+        }
+        try {
+            Map<String, Object> detail = new LinkedHashMap<>();
+            detail.put("status", status);
+            detail.put("expireAt", event.getExpireAt());
+            detail.put("daysLeft", event.getDaysLeft());
+            exceptionEventPort.report(
+                    ExceptionCategory.SERVER,
+                    ALERT_TYPE,
+                    ExceptionSeverity.HIGH,
+                    SOURCE_KEY,
+                    title,
+                    message,
+                    detail,
+                    "到「服务器授权」页核对授权文件与机器码；到期续期请联系供应商重新签发。",
+                    null,
+                    null);
+        } catch (Exception e) {
+            log.warn("双写新表 {} 告警失败（不影响旧表）: {}", ALERT_TYPE, e.getMessage());
+        }
+    }
+
+    /** 恢复时同步解除新表事件（与旧表 resolve 配对） */
+    private void reportNewTableRecovered() {
+        if (exceptionEventPort == null) {
+            return;
+        }
+        try {
+            exceptionEventPort.markRecovered(SOURCE_KEY, ALERT_TYPE);
+        } catch (Exception e) {
+            log.warn("解除新表 {} 告警失败（不影响旧表）: {}", ALERT_TYPE, e.getMessage());
         }
     }
 

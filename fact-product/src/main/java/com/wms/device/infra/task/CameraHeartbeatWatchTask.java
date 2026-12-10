@@ -4,6 +4,7 @@ import com.wms.shared.exception.ExceptionCategory;
 import com.wms.shared.exception.ExceptionEventPort;
 import com.wms.shared.exception.ExceptionSeverity;
 import com.wms.shared.exception.AlertRuleService;
+import com.wms.shared.task.TaskHeartbeatPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -59,12 +60,19 @@ public class CameraHeartbeatWatchTask {
     @Autowired
     private AlertRuleService ruleService;
 
+    /** 任务心跳（P1-2）：独立巡检任务失联；旁路，缺失不影响本任务 */
+    @Autowired(required = false)
+    private TaskHeartbeatPort taskHeartbeatPort;
+
     /** 已上报离线的相机编码；心跳恢复时从此集合移除并解除事件 */
     private final Set<String> reported = ConcurrentHashMap.newKeySet();
     private volatile boolean restoredFromDb = false;
 
     @Scheduled(cron = "${app.alert.heartbeat-watch.cron:0 */1 * * * ?}")
     public void check() {
+        if (taskHeartbeatPort != null) {
+            taskHeartbeatPort.touch("device.heartbeat-watch");
+        }
         if (exceptionEventPort == null || !ruleService.isEnabled(RULE_KEY)) {
             return;
         }

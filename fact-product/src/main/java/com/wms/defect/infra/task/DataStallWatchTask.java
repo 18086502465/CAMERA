@@ -4,6 +4,7 @@ import com.wms.shared.exception.AlertRuleService;
 import com.wms.shared.exception.ExceptionCategory;
 import com.wms.shared.exception.ExceptionEventPort;
 import com.wms.shared.exception.ExceptionSeverity;
+import com.wms.shared.task.TaskHeartbeatPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -75,11 +76,18 @@ public class DataStallWatchTask {
     @Autowired
     private AlertRuleService ruleService;
 
+    /** 任务心跳（P1-2）：旁路，缺失不影响本任务 */
+    @Autowired(required = false)
+    private TaskHeartbeatPort taskHeartbeatPort;
+
     /** 已报过的相机+事件类型，状态翻转时才写库 */
     private final Set<String> reported = ConcurrentHashMap.newKeySet();
 
     @Scheduled(cron = "${app.alert.data-stall.cron:0 */10 * * * ?}")
     public void check() {
+        if (taskHeartbeatPort != null) {
+            taskHeartbeatPort.touch("defect.data-stall");
+        }
         if (exceptionEventPort == null
                 || (!ruleService.isEnabled(RULE_STALL) && !ruleService.isEnabled(RULE_DROP))) {
             return;

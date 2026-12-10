@@ -2,6 +2,7 @@ package com.wms.system.infra.task;
 
 import com.wms.shared.common.event.LicenseAlertEvent;
 import com.wms.shared.license.LicenseState;
+import com.wms.shared.task.TaskHeartbeatPort;
 import com.wms.system.app.LicenseService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,6 +31,10 @@ public class LicenseCheckTask {
     @Autowired
     private ApplicationEventPublisher eventPublisher;
 
+    /** 任务心跳（P1-2）：旁路，缺失不影响本任务 */
+    @Autowired(required = false)
+    private TaskHeartbeatPort taskHeartbeatPort;
+
     /** 上次记录的状态，用于抑制重复日志与重复告警。 */
     private volatile String lastLogged;
 
@@ -39,6 +44,9 @@ public class LicenseCheckTask {
     /** 每小时 05 分执行（错开 02:00 数据清理与 03:30 图片清理）。 */
     @Scheduled(cron = "0 5 * * * ?")
     public void check() {
+        if (taskHeartbeatPort != null) {
+            taskHeartbeatPort.touch("system.license-check");
+        }
         try {
             LicenseState s = licenseService.getState();
             String now = s.getStatus().name();

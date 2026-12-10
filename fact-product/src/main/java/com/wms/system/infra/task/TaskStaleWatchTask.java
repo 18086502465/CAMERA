@@ -1,0 +1,136 @@
+package com.wms.system.infra.task;
+
+import com.wms.shared.exception.AlertRuleService;
+import com.wms.shared.exception.ExceptionCategory;
+import com.wms.shared.exception.ExceptionEventPort;
+import com.wms.shared.exception.ExceptionSeverity;
+import com.wms.shared.task.TaskHeartbeatPort;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+
+import java.time.LocalDateTime;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * 定时任务失联巡检（2026-12-10 P1-2，体系规划 H6）。
+ *
+ * <p><b>补的洞</b>：现场踩过「改脚本模板不改现场 cron，磁盘巡检一直监控错分区」——
+ * 任务静默停摆无人感知。各关键任务入口 {@code touch} 写 {@code sys_task_heartbeat}，
+ * 本任务独立扫表：超过 <b>2 × 预期周期</b> 未更新 → {@code TASK_STALE}（SERVER 域）。
+ * 心跳恢复（下次执行 touch）后自动解除。
+ *
+ * <p><b>为什么 2×周期</b>：cron 有秒级抖动、任务本身可能跑几分钟，
+ * 用 2 倍阈值避免偶发延迟误报。最小 10 分钟兜底，防止短周期任务抖动刷屏。
+ *
+ * <p><b>注册表</b>：{@link #EXPECTED_MINUTES} 是「失联了要紧」的关键任务白名单，
+ * 不在此表的任务即便 touch 了也不巡检（避免低频归档任务误报）。
+ */
+@Component
+public class TaskStaleWatchTask {
+
+    private static final Logger log = LoggerFactory.getLogger(TaskStaleWatchTask.class);
+
+    static final String RULE_KEY = "system.task-stale";
+    static final String EVENT_TYPE = "TASK_STALE";
+    static final int MIN_THRESHOLD_MINUTES = 10;
+
+    /** 关键任务 → 预期执行周期（分钟）。失联阈值 = max(2×周期, 10 分钟)。 */
+    static final Map<String, Integer> EXPECTED_MINUTES;
+    static {
+        Map<String, Integer> m = new LinkedHashMap<>();
+        m.put("device.heartbeat-watch", 1);      // 心跳离线巡检：每分钟
+        m.put("defect.data-stall", 10);          // 数据断流巡检：每 10 分钟
+        m.put("defect.upload-failure-rate", 10); // 上传失败率：每 10 分钟
+        m.put("system.license-check", 60);       // 授权巡检：每小时
+        m.put("device.token-missing", 1440);     // 令牌缺失汇总：每天 03:00
+        m.put("analytics.daily-report", 1440);   // 日报物化：每天 00:05
+        EXPECTED_MINUTES = Collections.unmodifiableMap(m);
+    }
+
+    @Autowired(required = false)
+    private TaskHeartbeatPort heartbeatPort;
+
+    @Autowired(required = false)
+    private ExceptionEventPort exceptionEventPort;
+
+    @Autowired(required = false)
+    private AlertRuleService ruleService;
+
+    @Scheduled(cron = "${app.alert.task-stale.cron:0 */10 * * * ?}")
+    public void check() {
+        if (heartbeatPort == null || exceptionEventPort == null) {
+            return;
+        }
+        // 规则服务缺失时默认启用（任务失联是硬需求，不因规则表不可用而静默丢掉）
+        boolean enabled = ruleService == null || ruleService.isEnabled(RULE_KEY);
+        if (!enabled) {
+            return;
+        }
+        try {
+            Map<String, LocalDateTime> heartbeats = heartbeatPort.loadAll();
+            LocalDateTime now = LocalDateTime.now();
+            boolean silenced = ruleService != null && ruleService.isSilenced(RULE_KEY);
+            for (Map.Entry<String, Integer> e : EXPECTED_MINUTES.entrySet()) {
+                String taskKey = e.getKey();
+                int period = Math.max(1, e.getValue());
+                int thresholdMinutes = Math.max(MIN_THRESHOLD_MINUTES, period * 2);
+                LocalDateTime last = heartbeats.get(taskKey);
+                if (last == null || last.isBefore(now.minusMinutes(thresholdMinutes))) {
+                    report(taskKey, period, thresholdMinutes, last, silenced);
+                } else {
+                    int n = exceptionEventPort.markRecovered(sourceKey(taskKey), EVENT_TYPE);
+                    if (n > 0) {
+                        log.info("[任务巡检] {} 心跳恢复，自动解除失联告警", taskKey);
+                    }
+                }
+            }
+        } catch (Exception ex) {
+            log.error("[任务巡检] 执行出错: {}", ex.getMessage(), ex);
+        }
+    }
+
+    private void report(String taskKey, int period, int thresholdMinutes,
+                        LocalDateTime last, boolean silenced) {
+        ExceptionSeverity severity = (ruleService == null)
+                ? ExceptionSeverity.HIGH
+                : ruleService.severityOf(RULE_KEY, ExceptionSeverity.HIGH);
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("taskKey", taskKey);
+        detail.put("expectedPeriodMinutes", period);
+        detail.put("thresholdMinutes", thresholdMinutes);
+        detail.put("lastRunAt", last == null ? null : last.toString());
+
+        String msg = "定时任务 " + taskKey + " 已超过 " + thresholdMinutes
+                + " 分钟未更新心跳（预期每 " + period + " 分钟执行一次，最后执行 "
+                + (last == null ? "从未" : last) + "）。任务可能已停摆：检查应用 @Scheduled 是否启用、"
+                + "现场 cron 模板与实例是否一致（改模板≠改现场）、系统时间与负载。";
+
+        String action = (ruleService == null)
+                ? "检查任务是否被禁用、现场 cron 是否与模板一致；恢复后告警自动解除。"
+                : ruleService.suggestedActionOf(RULE_KEY,
+                        "检查任务是否被禁用、现场 cron 是否与模板一致；恢复后告警自动解除。");
+
+        exceptionEventPort.report(
+                ExceptionCategory.SERVER,
+                EVENT_TYPE,
+                severity,
+                sourceKey(taskKey),
+                "定时任务失联：" + taskKey,
+                msg,
+                detail,
+                action,
+                null,
+                null,
+                silenced);
+        log.warn("[任务巡检] 失联告警: {} 最后心跳={}", taskKey, last);
+    }
+
+    private static String sourceKey(String taskKey) {
+        return "task:" + taskKey;
+    }
+}
