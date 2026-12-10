@@ -130,9 +130,7 @@ public class CameraHeartbeatWatchTask {
                 CameraState s = new CameraState();
                 s.cameraCode = str(row.get("camera_code"));
                 s.cameraName = str(row.get("camera_name"));
-                Object hb = row.get("last_heartbeat_at");
-                s.lastHeartbeatAt = hb instanceof Timestamp
-                        ? ((Timestamp) hb).toLocalDateTime() : null;
+                s.lastHeartbeatAt = toLocalDateTime(row.get("last_heartbeat_at"));
                 s.lineId = toInt(row.get("line_id"));
                 s.workstationId = toInt(row.get("workstation_id"));
                 if (s.cameraCode != null) {
@@ -173,6 +171,50 @@ public class CameraHeartbeatWatchTask {
 
     private static String str(Object v) {
         return v == null ? null : String.valueOf(v);
+    }
+
+    /**
+     * 把 JDBC 取出的时间列统一转成 {@link LocalDateTime}。
+     *
+     * <p>★ 2026-12-09 现场事故：原实现只判 {@code instanceof Timestamp}，
+     * 而 MySQL Connector/J 8.0 的 {@code getObject()} 对 DATETIME 列返回
+     * {@code java.time.LocalDateTime}（不是 Timestamp）——条件恒为假，
+     * 所有相机的心跳都被读成 null，导致 19 台在线相机被整批误报「从未收到心跳」，
+     * 且心跳恢复后也无法自动解除（日志见 {@code [心跳巡检] 离线告警: xx 最后心跳=null}）。
+     *
+     * <p>这里按「实际可能出现的类型」逐个匹配，不再假设单一类型；
+     * 认不出来时返回 null 并留 WARN，避免再次静默错判。
+     */
+    static LocalDateTime toLocalDateTime(Object v) {
+        if (v == null) {
+            return null;
+        }
+        if (v instanceof LocalDateTime) {
+            return (LocalDateTime) v;
+        }
+        if (v instanceof Timestamp) {
+            return ((Timestamp) v).toLocalDateTime();
+        }
+        if (v instanceof java.sql.Date) {
+            return ((java.sql.Date) v).toLocalDate().atStartOfDay();
+        }
+        if (v instanceof java.util.Date) {
+            return new Timestamp(((java.util.Date) v).getTime()).toLocalDateTime();
+        }
+        if (v instanceof CharSequence) {
+            String s = v.toString().trim();
+            if (s.isEmpty()) {
+                return null;
+            }
+            try {
+                return LocalDateTime.parse(s.replace(' ', 'T'));
+            } catch (RuntimeException ignored) {
+                // 继续走下面的告警分支
+            }
+        }
+        log.warn("[心跳巡检] 无法识别的心跳时间类型: {}（值={}），按无心跳处理",
+                v.getClass().getName(), v);
+        return null;
     }
 
     private static Integer toInt(Object v) {

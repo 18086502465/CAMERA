@@ -142,10 +142,42 @@ class CameraHeartbeatWatchTaskTest {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("camera_code", code);
         row.put("camera_name", "相机-" + code);
-        row.put("last_heartbeat_at", heartbeat == null ? null : Timestamp.valueOf(heartbeat));
+        // ★ 2026-12-09 现场事故：MySQL Connector/J 8.0 的 getObject() 对 DATETIME
+        //   返回 LocalDateTime，而旧实现只判 Timestamp → 全部读成 null → 19 台在线相机
+        //   被误报「从未收到心跳」。这里刻意用真实驱动类型，避免测试再次掩盖该缺陷。
+        row.put("last_heartbeat_at", heartbeat);
         row.put("line_id", 1);
         row.put("workstation_id", 10);
         return row;
+    }
+
+    @Test
+    @DisplayName("★ 回归：驱动返回 LocalDateTime 时必须识别，不得当成 null 误报离线")
+    void localDateTimeHeartbeatIsRecognized() {
+        // 心跳新鲜，不应产生任何告警
+        states.add(state("DA9299040", LocalDateTime.now().minusSeconds(5)));
+        task.check();
+        assertEquals(0, port.reported.size(), "LocalDateTime 心跳被误读成 null 会误报离线");
+
+        // 心跳确实过期，应正常告警（证明不是靠「永远不报」蒙混过关）
+        states.clear();
+        states.add(state("DA9299040", LocalDateTime.now().minusMinutes(10)));
+        task.check();
+        assertEquals(1, port.reported.size());
+        assertEquals("camera:DA9299040", port.reported.get(0).get("sourceKey"));
+    }
+
+    @Test
+    @DisplayName("时间列类型兼容：LocalDateTime / Timestamp / java.util.Date / 字符串")
+    void toLocalDateTimeAcceptsCommonJdbcTypes() {
+        LocalDateTime base = LocalDateTime.of(2026, 12, 9, 8, 5, 25);
+        assertEquals(base, CameraHeartbeatWatchTask.toLocalDateTime(base));
+        assertEquals(base, CameraHeartbeatWatchTask.toLocalDateTime(Timestamp.valueOf(base)));
+        assertEquals(base, CameraHeartbeatWatchTask.toLocalDateTime(
+                new java.util.Date(Timestamp.valueOf(base).getTime())));
+        assertEquals(base, CameraHeartbeatWatchTask.toLocalDateTime("2026-12-09 08:05:25"));
+        assertEquals(null, CameraHeartbeatWatchTask.toLocalDateTime(null));
+        assertEquals(null, CameraHeartbeatWatchTask.toLocalDateTime(""));
     }
 
     private static final class RecordingPort implements ExceptionEventPort {
