@@ -188,6 +188,31 @@ public class ExceptionEventRepository implements ExceptionEventPort {
         }
     }
 
+    /**
+     * 认领事件（P1-8）：处理中三态的中间态。
+     *
+     * <p>只认领未解决事件（is_resolved=0），已解决的不改；
+     * 重复认领会刷新 acknowledged_by/at（改派他人也算认领）。
+     * 列由 {@code 11_event_ack.sql} 添加；未执行该补丁时 UPDATE 抛异常被吞、记 WARN，
+     * 不影响主流程（前端认领会返回 false 并提示）。
+     */
+    public boolean acknowledge(Long eventId, String by) {
+        if (eventId == null) {
+            return false;
+        }
+        try {
+            int n = jdbcTemplate.update(
+                    "UPDATE sys_exception_event SET acknowledged_by = ?, acknowledged_at = NOW() "
+                            + "WHERE event_id = ? AND is_resolved = 0",
+                    truncate(by, 100), eventId);
+            return n > 0;
+        } catch (DataAccessException e) {
+            log.warn("异常事件认领失败（11_event_ack.sql 是否已执行？）: eventId={} err={}",
+                    eventId, e.getMessage());
+            return false;
+        }
+    }
+
     // ==================== 查询 ====================
 
     /** 查未解决事件的 ID（ON DUPLICATE 命中后回查用）。 */
@@ -336,7 +361,8 @@ public class ExceptionEventRepository implements ExceptionEventPort {
     private static final String COLUMNS =
             "event_id, category, event_type, severity, source_key, occurrence_count, "
                     + "first_seen_at, last_seen_at, title, message, detail_json, suggested_action, "
-                    + "camera_code, ref_path, is_resolved, resolved_by, resolved_at, resolve_comment, is_silenced, "
+                    + "camera_code, ref_path, is_resolved, resolved_by, resolved_at, resolve_comment, "
+                    + "acknowledged_by, acknowledged_at, is_silenced, "
                     + "create_time, update_time";
 
     /**
@@ -374,6 +400,8 @@ public class ExceptionEventRepository implements ExceptionEventPort {
         e.setResolvedBy(rs.getString("resolved_by"));
         e.setResolvedAt(toLdt(rs.getTimestamp("resolved_at")));
         e.setResolveComment(rs.getString("resolve_comment"));
+        e.setAcknowledgedBy(rs.getString("acknowledged_by"));
+        e.setAcknowledgedAt(toLdt(rs.getTimestamp("acknowledged_at")));
         e.setSilenced(rs.getInt("is_silenced") == 1);
         e.setCreateTime(toLdt(rs.getTimestamp("create_time")));
         e.setUpdateTime(toLdt(rs.getTimestamp("update_time")));

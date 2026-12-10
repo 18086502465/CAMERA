@@ -307,15 +307,19 @@ REQUIRED_SQL=(
   08_exception_event.sql
   # 2026-12-08 P0 告警：sys_alert_rule + is_silenced 列 + 初始化规则（幂等）。
   09_alert_rules.sql
+  # 2026-12-10 P1-2：定时任务心跳表 + TASK_STALE 规则（幂等）。
+  10_task_heartbeat.sql
+  # 2026-12-10 P1-8：异常事件认领字段 acknowledged_by/at（幂等动态 ALTER）。
+  11_event_ack.sql
 )
 log "⑥ 复制建库脚本"
 install -m 0644 "${BACKEND_DIR}/src/main/resources/sql/deploy/"*.sql "${STAGE_DIR}/sql/"
 for _sql in "${REQUIRED_SQL[@]}"; do
-  [[ -f "${STAGE_DIR}/sql/${_sql}" ]] || die "建库脚本缺少 ${_sql}（应为 ${#REQUIRED_SQL[@]} 份，01→05 建库 + 06/07/08/09 幂等补丁）"
+  [[ -f "${STAGE_DIR}/sql/${_sql}" ]] || die "建库脚本缺少 ${_sql}（应为 ${#REQUIRED_SQL[@]} 份，01→05 建库 + 06→11 幂等补丁）"
 done
 SQL_COUNT=$(find "${STAGE_DIR}/sql" -name "*.sql" | wc -l | tr -d ' ')
 [[ "$SQL_COUNT" -eq "${#REQUIRED_SQL[@]}" ]] || die "建库脚本应为 ${#REQUIRED_SQL[@]} 个，实际 ${SQL_COUNT} 个"
-ok "建库脚本 ${SQL_COUNT} 个（01→05 建库 + 06/07/08/09 补丁）"
+ok "建库脚本 ${SQL_COUNT} 个（01→05 建库 + 06→11 补丁）"
 
 log "⑦ 复制 Linux 部署脚本与 systemd unit"
 install -m 0755 "${LINUX_DIR}/scripts/"*.sh "${STAGE_DIR}/scripts/"

@@ -130,6 +130,11 @@ public class ExceptionEventService {
         return repository.resolve(eventId, by, comment);
     }
 
+    /** 认领事件（P1-8 三态：未解决 → 处理中）。 */
+    public boolean acknowledge(Long eventId, String by) {
+        return repository.acknowledge(eventId, by);
+    }
+
     /**
      * 批量标记已解决。
      *

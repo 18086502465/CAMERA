@@ -142,6 +142,22 @@ public class ExceptionEventController {
     }
 
     /**
+     * 认领事件（P1-8 三态中间态，写操作，ADMIN）。
+     *
+     * <p>认领后事件进入「处理中」，状态列显示认领人；未解决才能认领。
+     */
+    @PostMapping("/{id}/acknowledge")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ResultVO<String>> acknowledge(@PathVariable("id") Long id) {
+        boolean ok = service.acknowledge(id, currentUser());
+        if (!ok) {
+            return ResponseEntity.status(404)
+                    .body(ResultVO.fail(404, "异常事件不存在或已解决: " + id, null));
+        }
+        return ResponseEntity.ok(ResultVO.success("已认领"));
+    }
+
+    /**
      * 批量标记已解决（写操作，ADMIN）。
      *
      * <p>ids 为空或超过 200 条返回 400 —— 与「多选 ID>50→400」同一条纪律：

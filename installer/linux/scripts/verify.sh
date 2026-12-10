@@ -768,6 +768,13 @@ check "匿名不得标记异常已解决" \
       "$([[ "$ANON_RESOLVE_CODE" == "403" || "$ANON_RESOLVE_CODE" == "401" ]] && echo true || echo false)" \
       "匿名 POST HTTP ${ANON_RESOLVE_CODE}（期望 401/403）"
 
+# 匿名不得认领异常（2026-12-10 P1-8 认领三态新增）
+ANON_ACK_CODE=$(http_code -X POST \
+  "${BASE_URL}/api/v1/exceptions/1/acknowledge")
+check "匿名不得认领异常" \
+      "$([[ "$ANON_ACK_CODE" == "403" || "$ANON_ACK_CODE" == "401" ]] && echo true || echo false)" \
+      "匿名 POST HTTP ${ANON_ACK_CODE}（期望 401/403）"
+
 # 匿名不得改告警规则（2026-12-08 规则入表新增）
 # 规则能关掉告警：普通用户/匿名若能改阈值或静默窗口，等于把监控主权交出去。
 ANON_RULE_CODE=$(http_code -X PUT -H "Content-Type: application/json" \

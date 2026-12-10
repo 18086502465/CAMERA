@@ -43,6 +43,11 @@ export function getExceptionDetail(id) {
   return request.get(`/v1/exceptions/${id}`)
 }
 
+/** 认领事件（ADMIN）：未解决 → 处理中，状态列显示认领人（P1-8 三态） */
+export function acknowledgeException(id) {
+  return request.post(`/v1/exceptions/${id}/acknowledge`)
+}
+
 /** 标记已解决（ADMIN）。data: {comment} */
 export function resolveException(id, data) {
   return request.post(`/v1/exceptions/${id}/resolve`, data)

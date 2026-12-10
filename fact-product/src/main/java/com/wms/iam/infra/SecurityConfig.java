@@ -278,6 +278,7 @@ public class SecurityConfig {
                 // 是 2026-11-25 评审 H5 已修过一次的坑，靠 @PreAuthorize 双保险。
                 .antMatchers(HttpMethod.POST,
                     "/api/v1/exceptions/*/resolve",
+                    "/api/v1/exceptions/*/acknowledge",
                     "/api/v1/exceptions/resolve-batch",
                     // 2026-12-08 规则入表：改阈值/静默窗口/启停只给管理员
                     "/api/v1/alert-rules/*/toggle"

@@ -29,6 +29,17 @@ DB_PORT="${DB_PORT:-3306}"
 DB_USER="${DB_USER:-root}"
 DB_PASS="${MYSQL_PASSWORD:-}"
 KEEP_FULL_DAYS="${KEEP_FULL_DAYS:-14}"
+
+# --- 备份可恢复性校验（2026-12-10 P1-3，体系规划 H5）----------------------------
+# 现状只做 zstd -t（压缩流完整），但「压缩完整 ≠ 能恢复」：dump 内容损坏、表结构
+# 缺失等只有在真正导入时才暴露。每周一次把最近全量恢复到临时库，核对关键表存在
+# 且有数据——失败即告警。默认每周一执行；RESTORE_CHECK_ENABLED=0 可关（低配机器）。
+RESTORE_CHECK_ENABLED="${RESTORE_CHECK_ENABLED:-1}"
+RESTORE_CHECK_WEEKDAY="${RESTORE_CHECK_WEEKDAY:-1}"   # 1=周一（date +%u）
+RESTORE_CHECK_DB="${RESTORE_CHECK_DB:-wms_restore_check}"  # 临时库名，用完即删
+# 必须存在且有行的关键表（缺任一张即判恢复失败）
+RESTORE_CHECK_TABLES="${RESTORE_CHECK_TABLES:-dim_camera,camera_status,sys_exception_event}"
+
 # 磁盘水位上限（百分比），超过则跳过本次备份，避免把磁盘写满
 MAX_DISK_USE="${MAX_DISK_USE:-85}"
 # 是否同步到跨盘副本（目录存在才同步）
@@ -89,7 +100,10 @@ die() { log "ERROR: $*"; exit 1; }
 # 之前只写 journal：清理失败会写告警而备份不写，备份静默停摆数月都不会有人发现。
 # 注意：告警写不进去不能阻塞主流程 —— 很可能正是数据库有问题才导致备份失败。
 alert() {
-  local level="$1" title="$2" message="$3" esc_title esc
+  local level="$1" title="$2" message="$3"
+  # 第 4 参数可选 alert_type，默认 BACKUP_FAILED；P1-3 恢复校验沿用 BACKUP_FAILED
+  # 不再新增类型，避免 Java 侧 OPS_ALERT_TYPES 联动
+  local alert_type="${4:-BACKUP_FAILED}" esc_title esc
   esc_title=$(printf "%s" "$title" | sed "s/'/''/g")
   esc=$(printf "%s" "$message" | sed "s/'/''/g")
   if ! command -v mysql >/dev/null 2>&1; then
@@ -100,12 +114,78 @@ alert() {
   if MYSQL_PWD="$DB_PASS" mysql -h"$DB_HOST" -u"$DB_USER" -N -B -D "$DB_NAME" \
       -e "INSERT INTO fact_anomaly_alert(line_id, workstation_id, detection_id, alert_type, alert_level,
             alert_title, alert_message, message, detect_time, is_resolved, create_time, update_time)
-          VALUES(0, 0, NULL, 'BACKUP_FAILED', '$level',
+          VALUES(0, 0, NULL, '${alert_type}', '$level',
             '$esc_title', '$esc', '$esc', NOW(), 0, NOW(), NOW())" >/dev/null 2>&1; then
     log "已写入告警：[$level] $title"
   else
     log "WARN: 告警写入失败（不影响备份结果）：[$level] $title"
   fi
+}
+
+# --- 备份可恢复性校验（2026-12-10 P1-3 / H5）------------------------------------
+# 每周一次把最近全量恢复到临时库，核对关键表存在且有数据。
+# 「zstd -t 通过」只证明压缩流没坏，不证明 dump 内容能导入、表结构完整 ——
+# 现场曾出现备份文件完好但 dumped SQL 缺表的情况，只有真恢复才能发现。
+# 失败写 BACKUP_FAILED 告警（alert 第 4 参数沿用默认类型，不新增告警类型）。
+restore_check() {
+  local archive="$1"
+  [[ "${RESTORE_CHECK_ENABLED:-1}" == "1" ]] || return 0
+  # 只在指定星期执行（每周一次，避免每次备份都恢复大文件拖慢备份窗口）
+  [[ "$(date +%u)" == "${RESTORE_CHECK_WEEKDAY:-1}" ]] || return 0
+  command -v mysql >/dev/null 2>&1 || { log "WARN: 恢复校验跳过（mysql 客户端不可用）"; return 0; }
+
+  local tmpdb="${RESTORE_CHECK_DB}"
+  local cleanup_done=0
+  cleanup() {
+    if [[ "$cleanup_done" == "0" ]]; then
+      MYSQL_PWD="$DB_PASS" mysql -h"$DB_HOST" -u"$DB_USER" -e "DROP DATABASE IF EXISTS \`${tmpdb}\`" >/dev/null 2>&1 || true
+      cleanup_done=1
+    fi
+  }
+  # 只用信号 trap 兜底（RETURN trap 会在 cleanup 子函数返回时递归触发，故不用）
+  trap cleanup INT TERM
+
+  log "恢复校验开始：${archive} -> 临时库 ${tmpdb}"
+  # 先删残留（上次异常中断可能留下），再建空库
+  cleanup_done=0
+  cleanup
+  cleanup_done=0
+  if ! MYSQL_PWD="$DB_PASS" mysql -h"$DB_HOST" -u"$DB_USER" -e "CREATE DATABASE \`${tmpdb}\` CHARACTER SET utf8mb4" >/dev/null 2>&1; then
+    alert "MEDIUM" "备份恢复校验失败：无法创建临时库" \
+          "恢复校验需要 CREATE DATABASE 权限（${tmpdb}）。当前账号无权限，校验跳过；备份本身正常。详见 ${LOG_FILE}。"
+    return 0
+  fi
+
+  local rc=0
+  # 解压直灌临时库；--set-gtid-purged=OFF 等 dump 里已带。stderr 屏蔽口令无关信息。
+  if ! zstd -dc "$archive" 2>/dev/null | MYSQL_PWD="$DB_PASS" mysql -h"$DB_HOST" -u"$DB_USER" "$tmpdb" >/dev/null 2>&1; then
+    rc=1
+  fi
+  if [[ "$rc" == "0" ]]; then
+    # 逐表核对：表存在且至少 1 行（空表可能是正常的，但关键表全空说明导入失败）
+    local table total
+    IFS=',' read -ra tables <<< "${RESTORE_CHECK_TABLES}"
+    for table in "${tables[@]}"; do
+      total=$(MYSQL_PWD="$DB_PASS" mysql -h"$DB_HOST" -u"$DB_USER" -N -B -D "$tmpdb" \
+          -e "SELECT COUNT(*) FROM \`${table}\`" 2>/dev/null)
+      if [[ -z "$total" || "$total" == "0" ]]; then
+        log "WARN: 恢复校验：关键表 ${table} 不存在或为空（count=${total:-查询失败}）"
+        rc=1
+      fi
+    done
+  fi
+
+  cleanup
+  trap - INT TERM
+
+  if [[ "$rc" != "0" ]]; then
+    alert "HIGH" "备份恢复校验失败：全量备份不可恢复" \
+          "最新全量备份 ${archive} 恢复到临时库失败或关键表缺失/为空。备份文件虽通过 zstd 校验，但无法真正恢复 —— 请立即人工验证并重新备份。详见 ${LOG_FILE}。"
+    log "ERROR: 恢复校验失败：${archive}"
+    return 1
+  fi
+  log "恢复校验通过：${archive} 关键表齐全且有数据"
+  return 0
 }
 
 # --- binlog 增量备份 ------------------------------------------------------------
@@ -382,6 +462,9 @@ if ! zstd -t "$OUT" >/dev/null 2>&1; then
   die "压缩文件校验失败，已删除"
 fi
 sha256sum "$OUT" > "${OUT}.sha256"
+
+# P1-3：每周一次恢复到临时库验证可恢复性（失败仅告警，不删除已生成的健康备份）
+restore_check "$OUT" || true
 
 ELAPSED=$(( $(date +%s) - START ))
 SIZE=$(du -h "$OUT" | cut -f1)

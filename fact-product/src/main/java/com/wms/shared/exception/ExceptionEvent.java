@@ -44,6 +44,10 @@ public class ExceptionEvent {
     private String resolvedBy;
     private java.time.LocalDateTime resolvedAt;
     private String resolveComment;
+    /** 认领人（P1-8 三态：未解决 → 处理中 → 已解决） */
+    private String acknowledgedBy;
+    /** 认领时间 */
+    private java.time.LocalDateTime acknowledgedAt;
     /** 静默窗口内产生：照常入库，页面标记「静默中」，不算漏报 */
     private boolean silenced;
 
@@ -194,6 +198,22 @@ public class ExceptionEvent {
         this.resolveComment = resolveComment;
     }
 
+    public String getAcknowledgedBy() {
+        return acknowledgedBy;
+    }
+
+    public void setAcknowledgedBy(String acknowledgedBy) {
+        this.acknowledgedBy = acknowledgedBy;
+    }
+
+    public java.time.LocalDateTime getAcknowledgedAt() {
+        return acknowledgedAt;
+    }
+
+    public void setAcknowledgedAt(java.time.LocalDateTime acknowledgedAt) {
+        this.acknowledgedAt = acknowledgedAt;
+    }
+
     public boolean isSilenced() {
         return silenced;
     }
@@ -239,6 +259,11 @@ public class ExceptionEvent {
         m.put("resolvedBy", resolvedBy);
         m.put("resolvedAt", resolvedAt == null ? null : resolvedAt.toString());
         m.put("resolveComment", resolveComment);
+        m.put("acknowledgedBy", acknowledgedBy);
+        m.put("acknowledgedAt", acknowledgedAt == null ? null : acknowledgedAt.toString());
+        // 三态：未解决 / 处理中 / 已解决（前端据此显示状态列，无需自己推）
+        m.put("status", isResolved != null && isResolved == 1 ? "RESOLVED"
+                : (acknowledgedAt != null ? "ACKNOWLEDGED" : "OPEN"));
         m.put("silenced", silenced);
         m.put("createTime", createTime == null ? null : createTime.toString());
         m.put("updateTime", updateTime == null ? null : updateTime.toString());

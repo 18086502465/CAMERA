@@ -259,8 +259,8 @@
         <el-table-column label="状态" width="122" align="center">
           <template #default="{ row }">
             <div class="status-cell">
-              <el-tag :type="row.isResolved ? 'success' : 'danger'" size="small">
-                {{ row.isResolved ? '已解决' : '未解决' }}
+              <el-tag :type="statusTagType(row)" size="small">
+                {{ statusText(row) }}
               </el-tag>
               <!-- 静默期照常入库，标记出来避免被误读成「监控没发现」 -->
               <el-tag v-if="row.silenced && !row.isResolved" type="info" size="small" effect="plain">
@@ -275,9 +275,18 @@
             <div class="time-sub">首次 {{ formatTime(row.firstSeenAt) }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="126" align="center" fixed="right">
+        <el-table-column label="操作" width="180" align="center" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" size="small" @click="handleDetail(row)">详情</el-button>
+            <el-button
+              v-if="isAdmin && !row.isResolved && eventStatus(row) === 'OPEN'"
+              link
+              type="warning"
+              size="small"
+              @click="handleAcknowledge(row)"
+            >
+              认领
+            </el-button>
             <el-button
               v-if="isAdmin && !row.isResolved"
               link
@@ -386,8 +395,8 @@
             {{ severityText(detailData.severity) }}
           </el-tag>
           <strong>{{ detailData.title || eventTypeLabel(detailData.eventType) }}</strong>
-          <el-tag :type="detailData.isResolved ? 'success' : 'danger'" size="small">
-            {{ detailData.isResolved ? '已解决' : '未解决' }}
+          <el-tag :type="statusTagType(detailData)" size="small">
+            {{ statusText(detailData) }}
           </el-tag>
         </div>
 
@@ -397,6 +406,9 @@
           <el-descriptions-item label="累计次数">{{ detailData.occurrenceCount }}</el-descriptions-item>
           <el-descriptions-item label="首次发生">{{ formatTime(detailData.firstSeenAt) }}</el-descriptions-item>
           <el-descriptions-item label="最近发生">{{ formatTime(detailData.lastSeenAt) }}</el-descriptions-item>
+          <el-descriptions-item v-if="detailData.acknowledgedBy" label="认领人">
+            {{ detailData.acknowledgedBy }}<span v-if="detailData.acknowledgedAt" class="time-sub">（{{ formatTime(detailData.acknowledgedAt) }}）</span>
+          </el-descriptions-item>
           <el-descriptions-item v-if="detailData.isResolved" label="处理人">
             {{ detailData.resolvedBy || '-' }}
           </el-descriptions-item>
@@ -450,6 +462,13 @@
           <span v-if="!isAdmin" class="batch-tip">标记已解决需管理员权限</span>
           <template v-else>
             <el-button @click="detailVisible = false">关闭</el-button>
+            <el-button
+              v-if="detailData && !detailData.isResolved && eventStatus(detailData) === 'OPEN'"
+              type="warning"
+              @click="handleAcknowledge(detailData)"
+            >
+              认领
+            </el-button>
             <el-button
               v-if="detailData && !detailData.isResolved"
               type="primary"
@@ -533,6 +552,7 @@ import {
   getExceptionSummary,
   getExceptionTypeDistribution,
   getExceptionDetail,
+  acknowledgeException,
   resolveException,
   resolveExceptionBatch,
   getUploadRateWindow,
@@ -812,6 +832,16 @@ const severityTagType = (s) => {
   if (s === 'WARNING') return 'warning'
   return 'info'
 }
+
+// P1-8 三态：未解决 / 处理中 / 已解决（后端 toMap().status 已算好，兼容旧数据按 isResolved/acknowledgedAt 兜底）
+const eventStatus = (row) => {
+  if (!row) return 'OPEN'
+  if (row.status) return row.status
+  if (row.isResolved) return 'RESOLVED'
+  return row.acknowledgedAt ? 'ACKNOWLEDGED' : 'OPEN'
+}
+const statusText = (row) => ({ OPEN: '未解决', ACKNOWLEDGED: '处理中', RESOLVED: '已解决' })[eventStatus(row)] || '未解决'
+const statusTagType = (row) => ({ OPEN: 'danger', ACKNOWLEDGED: 'warning', RESOLVED: 'success' })[eventStatus(row)] || 'info'
 
 const eventTypeLabel = (t) => EVENT_TYPE_LABELS[t] || t || '-'
 
@@ -1120,6 +1150,18 @@ const handleDetail = async (row) => {
     detailVisible.value = true
   } catch (e) {
     ElMessage.error(e.friendlyMessage || '加载详情失败')
+  }
+}
+
+// P1-8 认领：未解决 → 处理中，认领人取当前登录用户（后端 currentUser）
+const handleAcknowledge = async (row) => {
+  if (!row || row.isResolved) return
+  try {
+    await acknowledgeException(row.eventId)
+    ElMessage.success('已认领，状态更新为处理中')
+    loadAll(true)
+  } catch (e) {
+    ElMessage.error(e.friendlyMessage || '认领失败（需要管理员权限）')
   }
 }
 
