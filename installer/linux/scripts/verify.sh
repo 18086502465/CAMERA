@@ -789,6 +789,16 @@ check "匿名不得认领异常" \
       "$([[ "$ANON_ACK_CODE" == "403" || "$ANON_ACK_CODE" == "401" ]] && echo true || echo false)" \
       "匿名 POST HTTP ${ANON_ACK_CODE}（期望 401/403）"
 
+# 匿名不得写品牌（2026-12-11 品牌 CRUD 补齐）
+# 品牌写端点原先是空壳 404，补齐后必须确认 ADMIN 规则真实生效，
+# 否则等于新开一个「匿名可改主数据」的后门。
+ANON_BRAND_CODE=$(http_code -X POST -H "Content-Type: application/json" \
+  -d '{"brandName":"VERIFY_PROBE","brandCode":"VERIFY_PROBE"}' \
+  "${BASE_URL}/api/dim-product-brand")
+check "匿名不得写品牌" \
+      "$([[ "$ANON_BRAND_CODE" == "403" || "$ANON_BRAND_CODE" == "401" ]] && echo true || echo false)" \
+      "匿名 POST HTTP ${ANON_BRAND_CODE}（期望 401/403）"
+
 # 匿名不得改告警规则（2026-12-08 规则入表新增）
 # 规则能关掉告警：普通用户/匿名若能改阈值或静默窗口，等于把监控主权交出去。
 ANON_RULE_CODE=$(http_code -X PUT -H "Content-Type: application/json" \

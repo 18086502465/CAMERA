@@ -34,22 +34,9 @@
       empty-text="暂无数据"
       style="width: 100%"
     >
-      <el-table-column prop="id" label="ID" width="80" align="center" />
+      <el-table-column prop="brandId" label="ID" width="80" align="center" />
       <el-table-column prop="brandName" label="品牌名称" min-width="150" />
       <el-table-column prop="brandCode" label="品牌编码" width="120" align="center" />
-      <el-table-column prop="sortOrder" label="排序" width="80" align="center" />
-      <el-table-column prop="isSystem" label="系统内置" width="100" align="center">
-        <template #default="{ row }">
-          <el-tag :type="row.isSystem ? 'warning' : 'info'" size="small">
-            {{ row.isSystem ? '是' : '否' }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="创建时间" width="160" align="center">
-        <template #default="{ row }">
-          {{ formatTime(row.createTime) }}
-        </template>
-      </el-table-column>
       <el-table-column label="操作" width="160" align="center" fixed="right">
         <template #default="{ row }">
           <el-button type="primary" link size="small" @click="handleEdit(row)">
@@ -60,26 +47,12 @@
             link 
             size="small" 
             @click="handleDelete(row)"
-            :disabled="row.isSystem"
           >
             删除
           </el-button>
         </template>
       </el-table-column>
     </el-table>
-
-    <!-- 分页 -->
-    <div class="pagination-wrapper">
-      <el-pagination
-        v-model:current-page="pagination.page"
-        v-model:page-size="pagination.size"
-        :page-sizes="[10, 20, 50, 100]"
-        :total="pagination.total"
-        layout="total, sizes, prev, pager, next, jumper"
-        @size-change="handleSizeChange"
-        @current-change="handlePageChange"
-      />
-    </div>
 
     <!-- 新增/编辑对话框 -->
     <el-dialog
@@ -100,9 +73,6 @@
         </el-form-item>
         <el-form-item label="品牌编码" prop="brandCode">
           <el-input v-model="form.brandCode" placeholder="请输入品牌编码" />
-        </el-form-item>
-        <el-form-item label="排序" prop="sortOrder">
-          <el-input-number v-model="form.sortOrder" :min="0" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -131,16 +101,13 @@ const isEdit = ref(false)
 const currentId = ref(null)
 const formRef = ref(null)
 
-const pagination = reactive({
-  page: 1,
-  size: 10,
-  total: 0
-})
+// 品牌后端只有 brand_id/code/name 三字段且一次返回全量；
+// 搜索为前端本地过滤，不做假分页（原 sortOrder/isSystem/createTime 列均无对应字段，已移除）。
+const allBrands = ref([])
 
 const form = reactive({
   brandName: '',
-  brandCode: '',
-  sortOrder: 0
+  brandCode: ''
 })
 
 const rules = {
@@ -148,16 +115,21 @@ const rules = {
   brandCode: [{ required: true, message: '请输入品牌编码', trigger: 'blur' }]
 }
 
+const applyFilter = () => {
+  const kw = searchKeyword.value.trim().toLowerCase()
+  tableData.value = !kw ? allBrands.value
+    : allBrands.value.filter(b =>
+        (b.brandName || '').toLowerCase().includes(kw) ||
+        (b.brandCode || '').toLowerCase().includes(kw))
+}
+
 const loadData = async () => {
   loading.value = true
   try {
-    const res = await getBrandList({
-      page: pagination.page,
-      size: pagination.size,
-      keyword: searchKeyword.value
-    })
-    tableData.value = res.data.data.records || res.data.data || []
-    pagination.total = res.data.data.total || 0
+    const res = await getBrandList()
+    const list = res.data?.data || res.data || []
+    allBrands.value = Array.isArray(list) ? list : (list.records || [])
+    applyFilter()
   } catch (e) {
     ElMessage.error('加载数据失败')
   } finally {
@@ -166,8 +138,7 @@ const loadData = async () => {
 }
 
 const handleSearch = () => {
-  pagination.page = 1
-  loadData()
+  applyFilter()
 }
 
 const handleCreate = () => {
@@ -179,28 +150,22 @@ const handleCreate = () => {
 const handleEdit = (row) => {
   isEdit.value = true
   dialogTitle.value = '编辑品牌'
-  currentId.value = row.id
+  currentId.value = row.brandId
   Object.assign(form, {
     brandName: row.brandName,
-    brandCode: row.brandCode,
-    sortOrder: row.sortOrder
+    brandCode: row.brandCode
   })
   dialogVisible.value = true
 }
 
 const handleDelete = async (row) => {
-  if (row.isSystem) {
-    ElMessage.warning('系统内置数据不能删除')
-    return
-  }
-  
   try {
     await ElMessageBox.confirm(`确定删除品牌"${row.brandName}"吗？`, '提示', {
       confirmButtonText: '确定',
       cancelButtonText: '取消',
       type: 'warning'
     })
-    await deleteBrand(row.id)
+    await deleteBrand(row.brandId)
     ElMessage.success('删除成功')
     loadData()
   } catch (e) {
@@ -232,29 +197,12 @@ const handleSubmit = async () => {
   }
 }
 
-const handleSizeChange = (val) => {
-  pagination.size = val
-  pagination.page = 1
-  loadData()
-}
-
-const handlePageChange = (val) => {
-  pagination.page = val
-  loadData()
-}
-
 const resetForm = () => {
   Object.assign(form, {
     brandName: '',
-    brandCode: '',
-    sortOrder: 0
+    brandCode: ''
   })
   formRef.value?.resetFields()
-}
-
-const formatTime = (time) => {
-  if (!time) return '-'
-  return new Date(time).toLocaleString('zh-CN')
 }
 
 onMounted(() => {
@@ -285,12 +233,6 @@ onMounted(() => {
 
 .filter-bar {
   margin-bottom: 16px;
-}
-
-.pagination-wrapper {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 16px;
 }
 </style>
 

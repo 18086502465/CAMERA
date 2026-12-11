@@ -156,6 +156,19 @@ public class MasterDataRepository {
         return result;
     }
 
+    // ==================== 品牌 ====================
+
+    /**
+     * 品牌被事实表引用数（product_detection_history / fact_production_30min）。
+     *
+     * <p>2026-12-11 品牌 CRUD 补齐：删除前检查，已被引用的品牌不允许删除，
+     * 否则历史检测记录的 brand_id 会悬空。
+     */
+    public int countUsageByBrand(Integer brandId) {
+        return count("SELECT (SELECT COUNT(*) FROM product_detection_history WHERE brand_id = ?) "
+                + "+ (SELECT COUNT(*) FROM fact_production_30min WHERE brand_id = ?)", brandId, brandId);
+    }
+
     /**
      * 依赖计数兜底：查询异常时返回 0（与原 Controller 内私有 count() 语义一致 ——
      * 依赖检查失败不应阻断删除流程）。

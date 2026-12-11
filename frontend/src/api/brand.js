@@ -2,16 +2,13 @@ import request from '../utils/request'
 
 // 产品品牌管理 API
 //
-// ⚠️ 路径说明（2026-10-28 架构评审修正）：
-//   后端的品牌**只读**接口在 StatsController：GET /api/stats/brands（返回全部品牌列表）。
-//   品牌的增删改**后端尚未实现** —— DimProductBrandController 只有
-//   @RequestMapping("/dim-product-brand") 这个类级路径，没有任何方法级 Mapping，
-//   FinalConfigController 也没提供 brand 端点。
-//   因此下面 getBrandDetail / createBrand / updateBrand / deleteBrand
-//   指向 /dim-product-brand/**，调用会返回 404 —— 这是**已知的后端缺口**，
-//   不是前端路径写错。补齐后端控制器后即可直接使用，无需再改前端。
+// 路径说明（2026-12-11 更新）：
+//   getBrandList / getAllBrands 走 StatsController.getBrands（GET /api/stats/brands，一次返回全部）。
+//   getBrandDetail / createBrand / updateBrand / deleteBrand 走 DimProductBrandController
+//   （/api/dim-product-brand/**）—— 后端 CRUD 已于 2026-12-11 补齐，写操作需 ADMIN。
+//   品牌表只有 brand_id / brand_code / brand_name 三字段，无分页/排序/系统内置/创建时间。
 
-// 获取品牌列表（后端实现：StatsController.getBrands）
+// 获取品牌列表（后端实现：StatsController.getBrands，返回全部）
 export function getBrandList(params) {
   return request({
     url: '/stats/brands',
@@ -20,7 +17,7 @@ export function getBrandList(params) {
   })
 }
 
-// 获取品牌详情（后端未实现）
+// 获取品牌详情（DimProductBrandController，2026-12-11 补齐）
 export function getBrandDetail(id) {
   return request({
     url: `/dim-product-brand/${id}`,
@@ -28,7 +25,7 @@ export function getBrandDetail(id) {
   })
 }
 
-// 创建品牌（后端未实现）
+// 创建品牌（ADMIN，2026-12-11 补齐）
 export function createBrand(data) {
   return request({
     url: '/dim-product-brand',
@@ -37,7 +34,7 @@ export function createBrand(data) {
   })
 }
 
-// 更新品牌（后端未实现）
+// 更新品牌（ADMIN，2026-12-11 补齐）
 export function updateBrand(id, data) {
   return request({
     url: `/dim-product-brand/${id}`,
@@ -46,7 +43,7 @@ export function updateBrand(id, data) {
   })
 }
 
-// 删除品牌（后端未实现）
+// 删除品牌（ADMIN，2026-12-11 补齐；被检测记录引用时后端拒绝）
 export function deleteBrand(id) {
   return request({
     url: `/dim-product-brand/${id}`,
