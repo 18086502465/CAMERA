@@ -92,7 +92,10 @@ const handleLogin = async () => {
     if (target && isSafeRedirect(target)) {
       router.replace(target)
     } else {
-      router.replace('/camera-status')
+      // 2026-12-11 页签配置化：首页优先落在「第一个可见页签」，
+      // 管理员把相机状态隐藏掉后，登录不应再被硬送到一个没入口的页面。
+      const first = userStore.pageTabs && userStore.pageTabs[0]
+      router.replace(first ? first.routePath : '/camera-status')
     }
   } catch (e) {
     errorMsg.value = e.response?.data?.message || '登录失败，请检查用户名和密码'

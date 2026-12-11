@@ -2,6 +2,26 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { getToken } from '../utils/auth'
 import { useUserStore } from '../stores/user'
 import { handleResourceLoadError } from '../utils/resource-version'
+import { readStoredTabs } from '../utils/page-tabs'
+
+/**
+ * 站点根路径的落点（2026-12-11 页签配置化）。
+ *
+ * 原先是硬编码 redirect: '/camera-status'。页签可由 sys_page_tab 配置隐藏后，
+ * 若管理员藏掉了「相机状态」，访问 / 就会落到一个导航里没有入口的页面。
+ * 这里改为优先取本地缓存里的第一个可见页签；缓存缺失时再回退旧行为，
+ * 保证任何情况下都不会因为读不到配置而导航失败。
+ */
+function firstVisibleTabPath() {
+  try {
+    const stored = readStoredTabs()
+    const first = stored && stored.tabs && stored.tabs[0]
+    if (first && first.routePath) return first.routePath
+  } catch {
+    // 忽略：读取缓存失败按默认处理
+  }
+  return '/camera-status'
+}
 
 const routes = [
   {
@@ -19,7 +39,7 @@ const routes = [
   {
     path: '/',
     component: () => import('../components/Layout.vue'),
-    redirect: '/camera-status',
+    redirect: () => firstVisibleTabPath(),
     children: [
       {
         path: 'camera-status',
@@ -224,9 +244,9 @@ router.beforeEach((to, from, next) => {
   const token = getToken()
   const isPublic = to.meta.public
 
-  // 已登录访问登录/注册页 → 跳转首页
+  // 已登录访问登录/注册页 → 跳转首页（首页 = 第一个可见页签）
   if (token && (to.path === '/login' || to.path === '/register')) {
-    next('/camera-status')
+    next(firstVisibleTabPath())
     return
   }
 
@@ -246,7 +266,7 @@ router.beforeEach((to, from, next) => {
   if (to.meta.requiresAdmin) {
     const user = JSON.parse(localStorage.getItem('camera_user') || '{}')
     if (!(user.role === 1 || user.role === 'ADMIN')) {
-      next('/camera-status')
+      next(firstVisibleTabPath())
       return
     }
   }

@@ -51,41 +51,24 @@
       </div>
       </header>
 
+      <!-- 顶部页签：由 sys_page_tab 表驱动（2026-12-11 配置化）
+           改库 → 重新登录生效；表未初始化时回退 utils/page-tabs.js 的内置默认。
+           icon 走白名单常量 SVG（v-html 的内容不来自数据库，只来自常量映射），
+           页签名称用插值渲染（Vue 自动转义），避免脏配置造成 XSS。 -->
       <nav class="tb">
-      <router-link to="/camera-status" class="tb-item" active-class="active">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 10l4.5-2.5v9L15 14"/><rect x="3" y="6" width="12" height="12" rx="2"/><circle cx="8" cy="12" r="1.5"/></svg>
-        相机状态
-      </router-link>
-      <router-link to="/stats/images" class="tb-item" active-class="active">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-        图像记录
-      </router-link>
-      <router-link to="/line-analytics" class="tb-item" active-class="active">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><rect x="7" y="12" width="3" height="5" rx="1"/><rect x="12" y="8" width="3" height="9" rx="1"/><rect x="17" y="5" width="3" height="12" rx="1"/></svg>
-        产线统计
-      </router-link>
-      <!-- 产线统计日报（2026-11-17 新增）：每天一份快照，按天查 -->
-      <router-link to="/daily-report" class="tb-item" active-class="active">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 9h18M8 3v4M16 3v4"/><rect x="7" y="12" width="4" height="4" rx="1"/></svg>
-        统计日报
-      </router-link>
-      <!-- 异常告警中心（2026-12-08 新增）：服务器/相机/图片上报三类异常统一入口。
-           所有登录用户可见（现场工人也要能看异常），解决操作在页面内按 ADMIN 权限控制 -->
-      <router-link to="/exceptions" class="tb-item" active-class="active">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>
-        异常中心
-      </router-link>
-      <!-- 服务器监控（2026-11-02 新增）：所有登录用户可见，故不加 v-if="isAdmin" -->
-      <router-link to="/server-monitor" class="tb-item" active-class="active">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/><path d="M6 11l3-3 2 2 4-4 3 3"/></svg>
-        服务器监控
-      </router-link>
-      <!-- 服务器授权（2026-11-12 新增）：同样所有登录用户可见（看剩余天数），
-           上传/重载入口在页面内按 isAdmin 控制 -->
-      <router-link to="/system/license" class="tb-item" active-class="active">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2L20 3M17 6l2 2M14 9l2 2"/></svg>
-        服务器授权
-      </router-link>
+        <router-link
+          v-for="tab in pageTabs"
+          :key="tab.tabKey"
+          :to="tab.routePath"
+          class="tb-item"
+          active-class="active"
+        >
+          <span class="tb-icon" v-html="tabIcon(tab.iconKey)"></span>
+          {{ tab.tabName }}
+        </router-link>
+        <span v-if="!pageTabs.length" class="tb-empty">
+          未配置任何页面页签，请联系管理员在 sys_page_tab 中开启
+        </span>
       </nav>
     </div>
 
@@ -101,9 +84,14 @@ import { useRouter } from 'vue-router'
 import { useUserStore } from '../stores/user'
 import { Refresh, Setting } from '@element-plus/icons-vue'
 import { getCascadeAll } from '../api/cascade'
+import { iconSvg } from '../utils/page-tabs'
 
 const router = useRouter()
 const userStore = useUserStore()
+
+/** 顶部页签（来自 store，登录时已拉取并缓存；null 表示还没加载过） */
+const pageTabs = computed(() => userStore.pageTabs || [])
+const tabIcon = (key) => iconSvg(key)
 
 const factories = ref([])
 const allLines = ref([])
@@ -160,6 +148,11 @@ const onConfigCascadeRefresh = () => loadCascade(true)
 
 onMounted(() => {
   loadCascade(true)
+  // 页签缓存缺失（正常登录会写；这里兜底「升级前就已登录」的老会话），
+  // 拉一次后即写入本地缓存 —— 之后刷新沿用缓存，不会每次刷页都请求后端。
+  if (!userStore.pageTabs) {
+    userStore.loadPageTabs()
+  }
   window.addEventListener('config-cascade-refresh', onConfigCascadeRefresh)
 })
 
@@ -262,6 +255,9 @@ const shiftClass = computed(() => {
 .tb-item { display: flex; align-items: center; gap: 8px; padding: 14px 28px; font-size: 15px; color: #737373; text-decoration: none; border-bottom: 3px solid transparent; transition: all .2s; white-space: nowrap; }
 .tb-item:hover { color: var(--color-primary); background: var(--color-bg-page); }
 .tb-item.active { color: var(--color-primary); border-bottom-color: var(--color-primary); font-weight: 600; }
+/* 配置化页签后 svg 由 v-html 注入，需要自己保证垂直居中与不参与收缩 */
+.tb-icon { display: inline-flex; align-items: center; flex: 0 0 auto; }
+.tb-empty { display: inline-flex; align-items: center; padding: 14px 6px; font-size: 13px; color: #a3a3a3; }
 .cnt { max-width: 1440px; margin: 0 auto; padding: 24px 20px; }
 /* 1635px 是原始布局的实际需求宽度，视口低于此值右侧必然被压 —— 提前收缩 */
 @media (max-width: 1680px) {

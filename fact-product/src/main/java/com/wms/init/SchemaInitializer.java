@@ -40,6 +40,10 @@ public class SchemaInitializer {
     @Autowired
     private SystemSettingsRepository systemSettingsRepository;
 
+    /** 2026-12-11 页面页签展示配置（sys_page_tab） */
+    @Autowired
+    private com.wms.system.infra.repository.PageTabRepository pageTabRepository;
+
     @Autowired
     private DefectImageRepository defectImageRepository;
 
@@ -72,6 +76,15 @@ public class SchemaInitializer {
             systemSettingsRepository.seedDefaultRetentionPolicies();
         } catch (Exception e) {
             log.error("[SchemaInitializer] system 域表结构/种子数据保证失败（服务继续启动，设置页请求时仍会重试）: {}",
+                    e.getMessage(), e);
+        }
+        // 2026-12-11 页面页签配置：独立 try，避免设置表的异常连带跳过页签初始化
+        // （页签表缺失时前端会回退内置默认页签，但那样现场的隐藏配置就全部失效）。
+        try {
+            pageTabRepository.ensureTable();
+            pageTabRepository.seedDefaults();
+        } catch (Exception e) {
+            log.error("[SchemaInitializer] 页面页签表初始化失败（前端将回退内置默认页签）: {}",
                     e.getMessage(), e);
         }
     }
