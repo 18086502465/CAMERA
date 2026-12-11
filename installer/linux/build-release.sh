@@ -344,15 +344,21 @@ REQUIRED_SQL=(
   # 2026-12-11 告警解除失效修复：合并重复行 + 唯一键改 (source_key,event_type)（幂等）。
   # ★ 会 DELETE 重复行，部署时必须先备份 sys_exception_event，详见脚本头部注释。
   15_exception_event_uk.sql
+  # 2026-12-11 统计对比预聚合：agg_stats_* 八张表 + sys_table_row_guard 行数红线
+  # 守卫配置 + stats_rollup_job 任务表（纯建表与配置，无 DELETE/DROP，幂等）。
+  16_stats_rollup.sql
+  # 2026-12-11 心跳小时聚合：agg_heartbeat_hour + 守卫配置一行（纯建表与配置，幂等）。
+  # ★ 必须排在 16 之后：它往 sys_table_row_guard 插配置行，而该表由 16 建。
+  17_heartbeat_hour.sql
 )
 log "⑥ 复制建库脚本"
 install -m 0644 "${BACKEND_DIR}/src/main/resources/sql/deploy/"*.sql "${STAGE_DIR}/sql/"
 for _sql in "${REQUIRED_SQL[@]}"; do
-  [[ -f "${STAGE_DIR}/sql/${_sql}" ]] || die "建库脚本缺少 ${_sql}（应为 ${#REQUIRED_SQL[@]} 份，01→05 建库 + 06→15 幂等补丁）"
+  [[ -f "${STAGE_DIR}/sql/${_sql}" ]] || die "建库脚本缺少 ${_sql}（应为 ${#REQUIRED_SQL[@]} 份，01→05 建库 + 06→17 幂等补丁）"
 done
 SQL_COUNT=$(find "${STAGE_DIR}/sql" -name "*.sql" | wc -l | tr -d ' ')
 [[ "$SQL_COUNT" -eq "${#REQUIRED_SQL[@]}" ]] || die "建库脚本应为 ${#REQUIRED_SQL[@]} 个，实际 ${SQL_COUNT} 个"
-ok "建库脚本 ${SQL_COUNT} 个（01→05 建库 + 06→15 补丁）"
+ok "建库脚本 ${SQL_COUNT} 个（01→05 建库 + 06→17 补丁）"
 
 log "⑦ 复制 Linux 部署脚本与 systemd unit"
 install -m 0755 "${LINUX_DIR}/scripts/"*.sh "${STAGE_DIR}/scripts/"
