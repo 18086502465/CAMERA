@@ -66,13 +66,16 @@ class PageTabRepositoryTest {
     }
 
     @Test
-    @DisplayName("seedDefaults 写入 7 个内置页签，按 sort_order 升序")
+    @DisplayName("seedDefaults 写入 8 个内置页签（含统计对比），按 sort_order 升序")
     void seedDefaultsCreatesSevenTabs() {
         repository.seedDefaults();
         List<Map<String, Object>> all = repository.listAll();
-        assertEquals(7, all.size());
+        assertEquals(8, all.size());
         assertEquals("camera-status", all.get(0).get("tabKey"));
-        assertEquals("system-license", all.get(6).get("tabKey"));
+        // 统计对比排在「统计日报」之后、「异常中心」之前（sort=45）
+        assertEquals("daily-report", all.get(3).get("tabKey"));
+        assertEquals("stats-compare", all.get(4).get("tabKey"));
+        assertEquals("system-license", all.get(7).get("tabKey"));
         assertTrue(repository.hasAnyRow());
         // 种子默认全部可见、所有角色可见
         for (Map<String, Object> row : all) {
@@ -90,7 +93,7 @@ class PageTabRepositoryTest {
         repository.seedDefaults();   // 模拟重启
 
         List<Map<String, Object>> all = repository.listAll();
-        assertEquals(7, all.size(), "重复 seed 不能插入重复行");
+        assertEquals(8, all.size(), "重复 seed 不能插入重复行");
         Map<String, Object> license = find(all, "system-license");
         assertEquals(0, ((Number) license.get("isVisible")).intValue(), "现场隐藏状态被种子冲掉了");
         assertEquals(1, ((Number) license.get("minRole")).intValue(), "现场 min_role 被种子冲掉了");
@@ -102,9 +105,9 @@ class PageTabRepositoryTest {
         repository.seedDefaults();
         repository.updateTab("server-monitor", null, null, null, null, null, 1);
 
-        assertEquals(6, repository.listVisibleForRole(false).size(), "普通用户应只看到 6 个");
-        assertEquals(7, repository.listVisibleForRole(true).size(), "管理员应看到全部 7 个");
-        assertEquals(7, repository.listAll().size(), "listAll 不看 min_role");
+        assertEquals(7, repository.listVisibleForRole(false).size(), "普通用户应只看到 7 个");
+        assertEquals(8, repository.listVisibleForRole(true).size(), "管理员应看到全部 8 个");
+        assertEquals(8, repository.listAll().size(), "listAll 不看 min_role");
     }
 
     @Test
@@ -113,11 +116,11 @@ class PageTabRepositoryTest {
         repository.seedDefaults();
         repository.updateTab("exceptions", 0, null, null, null, null, null);
 
-        assertEquals(6, repository.listVisibleForRole(true).size());
-        assertEquals(7, repository.listAll().size(), "隐藏后行必须还在（删除会导致无法恢复）");
+        assertEquals(7, repository.listVisibleForRole(true).size());
+        assertEquals(8, repository.listAll().size(), "隐藏后行必须还在（删除会导致无法恢复）");
 
         repository.updateTab("exceptions", 1, null, null, null, null, null);
-        assertEquals(7, repository.listVisibleForRole(true).size());
+        assertEquals(8, repository.listVisibleForRole(true).size());
     }
 
     @Test

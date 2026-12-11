@@ -683,6 +683,22 @@ if [[ -n "$TOKEN" ]]; then
     echo "        否则等 03:10 守卫裁剪 31 天前明细时，尚未聚合的那批历史会被永久删除${C_OFF}"
   fi
 
+  # 统计对比页签与查询接口（2026-12-11 新增）
+  # 页签行缺失 → 页面上根本没有入口，用户以为「功能没做」；
+  # 接口不可用 → 点了页签白屏。两件事都要查。
+  SC_TAB=$(printf '%s' "$PT_JSON" | grep -c '"stats-compare"' || true)
+  check "统计对比页签已配置" "$([[ "${SC_TAB:-0}" -gt 0 ]] && echo true || echo false)" \
+        "sys_page_tab 中 stats-compare 行数=${SC_TAB:-0}（应为 1，执行 18_stats_compare_tab.sql）"
+  SC_ANON=$(http_code "${BASE_URL}/api/v1/analytics/stats-compare/metadata")
+  check "统计对比接口（匿名应被拒）" "$([[ "$SC_ANON" == "403" || "$SC_ANON" == "401" ]] && echo true || echo false)" \
+        "匿名 HTTP ${SC_ANON}（期望 401/403）"
+  SC_JSON=$(curl -s -m 20 -H "Authorization: Bearer ${TOKEN}" \
+    "${BASE_URL}/api/v1/analytics/stats-compare/metadata" 2>/dev/null)
+  SC_WM=$(printf '%s' "$SC_JSON" | grep -oE '"quality":"[0-9-]*"' | head -1 | cut -d'"' -f4)
+  SC_TYPES=$(printf '%s' "$SC_JSON" | grep -o '"defectType"' | wc -l | tr -d ' ')
+  check "统计对比元数据可读" "$([[ "$SC_JSON" == *'"factories"'* ]] && echo true || echo false)" \
+        "质量水位=${SC_WM:-空}，范围内缺陷类型 ${SC_TYPES} 种"
+
   # 服务器授权（2026-11-12 新增）
   # 只断言「接口通 + 状态可解析」和「授权不是 INVALID」。
   # MISSING 视为通过：现场可能还没装授权，而默认策略 warn 本来就不阻断 ——

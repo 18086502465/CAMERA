@@ -174,6 +174,13 @@ const routes = [
         meta: { title: '图像记录' }
       },
       {
+        // 统计对比（2026-12-11）：读 agg_stats_* 预聚合表，越过水位回退明细
+        path: 'stats/compare',
+        name: 'StatsCompare',
+        component: () => import('../views/stats/StatsCompareView.vue'),
+        meta: { title: '统计对比' }
+      },
+      {
         path: 'line-analytics',
         name: 'LineAnalytics',
         component: () => import('../views/stats/LineAnalyticsView.vue'),

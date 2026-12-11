@@ -44,7 +44,7 @@ public class PageTabController {
 
     /** 图标白名单：必须与前端 {@code utils/page-tabs.js} 的 PAGE_TAB_ICONS 一致。 */
     private static final List<String> ICON_WHITELIST = Arrays.asList(
-            "camera", "image", "chart", "calendar", "alert", "server", "license");
+            "camera", "image", "chart", "calendar", "alert", "server", "license", "compare");
 
     @Autowired
     private PageTabRepository pageTabRepository;

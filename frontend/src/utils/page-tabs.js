@@ -26,6 +26,8 @@ export const PAGE_TAB_ICONS = {
   alert: '<path d="M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
   server: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/><path d="M6 11l3-3 2 2 4-4 3 3"/>',
   license: '<circle cx="8" cy="15" r="4"/><path d="M10.8 12.2L20 3M17 6l2 2M14 9l2 2"/>',
+  // 统计对比（2026-12-11）：左右两根柱 + 中间对比箭头，与 chart（单组柱）区分
+  compare: '<path d="M3 3v18h18"/><rect x="7" y="10" width="3" height="7" rx="1"/><rect x="14" y="6" width="3" height="11" rx="1"/><path d="M11 8h2M12 6.5v3"/>',
   // 兜底图标（库里出现未知 icon_key 时使用）
   unknown: '<circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/>'
 }
@@ -36,6 +38,7 @@ export const DEFAULT_PAGE_TABS = [
   { tabKey: 'stats-images', tabName: '图像记录', routePath: '/stats/images', iconKey: 'image', sortOrder: 20 },
   { tabKey: 'line-analytics', tabName: '产线统计', routePath: '/line-analytics', iconKey: 'chart', sortOrder: 30 },
   { tabKey: 'daily-report', tabName: '统计日报', routePath: '/daily-report', iconKey: 'calendar', sortOrder: 40 },
+  { tabKey: 'stats-compare', tabName: '统计对比', routePath: '/stats/compare', iconKey: 'compare', sortOrder: 45 },
   { tabKey: 'exceptions', tabName: '异常中心', routePath: '/exceptions', iconKey: 'alert', sortOrder: 50 },
   { tabKey: 'server-monitor', tabName: '服务器监控', routePath: '/server-monitor', iconKey: 'server', sortOrder: 60 },
   { tabKey: 'system-license', tabName: '服务器授权', routePath: '/system/license', iconKey: 'license', sortOrder: 70 }
