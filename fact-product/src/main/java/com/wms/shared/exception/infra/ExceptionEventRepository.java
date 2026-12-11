@@ -11,13 +11,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
-import org.springframework.jdbc.support.GeneratedKeyHolder;
-import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Repository;
 import org.springframework.util.StringUtils;
 
-import java.sql.PreparedStatement;
-import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -31,9 +27,15 @@ import java.util.Map;
  * 放任何一域都会让另外两域撞 ArchUnit 铁律①。shared 是共享内核，
  * 各域依赖它不违规（铁律②约束的是 shared 不得反向依赖业务域）。
  *
- * <p><b>去重</b>：靠唯一键 {@code uk_source_type_open (source_key, event_type, is_resolved)}
+ * <p><b>去重</b>：靠唯一键 {@code uk_source_type (source_key, event_type)}
  * + {@code INSERT ... ON DUPLICATE KEY UPDATE}。不用「SELECT 再 UPDATE」的理由见
  * {@link ExceptionEventPort} 类注释。
+ *
+ * <p><b>★ 2026-12-11 唯一键变更</b>：原键为 {@code (source_key, event_type, is_resolved)}，
+ * 允许「一条未解决 + 一条已解决」并存 —— 结果未解决行转已解决时必然撞历史已解决行，
+ * {@link #markRecovered} 永远返回 0，告警再也无法自动解除（现场 P0，10 台相机心跳已恢复
+ * 告警仍挂着）。改为每键一行后，复发时由 {@code report} 的 ON DUPLICATE 子句原地重新打开。
+ * 迁移见 {@code 15_exception_event_uk.sql}。
  *
  * <p><b>容错纪律</b>：所有写方法吞掉 {@code DataAccessException} 只记 WARN ——
  * 异常上报是旁路，绝不能因为写告警失败而让心跳 / 上传主流程失败。
@@ -82,15 +84,34 @@ public class ExceptionEventRepository implements ExceptionEventPort {
         String detailJson = toJson(detail);
         String sev = (severity == null ? ExceptionSeverity.WARNING : severity).name();
 
-        // ★ ON DUPLICATE KEY UPDATE 命中唯一键 uk_source_type_open 时：
-        //   occurrence_count 累加、last_seen_at 刷新、内容以最新一次为准。
-        //   注意 first_seen_at 不动 —— 它回答「这个问题持续多久了」。
+        // ★ 2026-12-11 修复（现场 P0）：唯一键由 (source_key, event_type, is_resolved)
+        //   改为 (source_key, event_type)（见 15_exception_event_uk.sql）。
+        //   旧键允许「一条未解决 + 一条已解决」并存，于是未解决行要转已解决时必然与历史
+        //   已解决行撞唯一键（Duplicate entry）→ markRecovered 返回 0 → 告警永远挂着，
+        //   且调用方是 `if (n > 0) log.info` 才打日志 → 整个失败过程完全静默。
+        //   现场实测：10 台相机心跳早已恢复，HEARTBEAT_TIMEOUT 却一直是未解决。
+        //
+        //   代价：不再保留「历史周期时间线」—— 同一事件源同一类型永远只有一行，
+        //   「修好又坏」时原地重新打开（见下方重置子句）。
+        //
+        // ★ 赋值顺序至关重要：MySQL 的 ON DUPLICATE KEY UPDATE 从左到右求值，后面的表达式
+        //   会看到前面已赋的新值。所以 first_seen_at / occurrence_count 必须排在
+        //   `is_resolved = 0` 之前，否则 IF(is_resolved = 1, ...) 永远为假、复发永不重置。
         String sql = "INSERT INTO sys_exception_event "
                 + "(category, event_type, severity, source_key, occurrence_count, first_seen_at, last_seen_at, "
                 + " title, message, detail_json, suggested_action, camera_code, ref_path, is_resolved, is_silenced) "
                 + "VALUES (?, ?, ?, ?, 1, NOW(), NOW(), ?, ?, ?, ?, ?, ?, 0, ?) "
                 + "ON DUPLICATE KEY UPDATE "
-                + " occurrence_count = occurrence_count + 1, "
+                // ---- 复发重置（必须在前，读的是本行更新前的 is_resolved）----
+                + " first_seen_at = IF(is_resolved = 1, NOW(), first_seen_at), "
+                + " occurrence_count = IF(is_resolved = 1, 1, occurrence_count + 1), "
+                + " is_resolved = 0, "
+                + " resolved_by = NULL, "
+                + " resolved_at = NULL, "
+                + " resolve_comment = NULL, "
+                + " acknowledged_by = NULL, "
+                + " acknowledged_at = NULL, "
+                // ---- 常规刷新 ----
                 + " last_seen_at = NOW(), "
                 + " severity = VALUES(severity), "
                 + " title = VALUES(title), "
@@ -100,28 +121,13 @@ public class ExceptionEventRepository implements ExceptionEventPort {
                 + " ref_path = COALESCE(VALUES(ref_path), ref_path), "
                 + " is_silenced = VALUES(is_silenced)";
         try {
-            KeyHolder keyHolder = new GeneratedKeyHolder();
-            jdbcTemplate.update(con -> {
-                PreparedStatement ps = con.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS);
-                ps.setString(1, category.name());
-                ps.setString(2, eventType);
-                ps.setString(3, sev);
-                ps.setString(4, safeSourceKey);
-                ps.setString(5, safeTitle);
-                ps.setString(6, safeMessage);
-                ps.setString(7, detailJson);
-                ps.setString(8, suggestedAction);
-                ps.setString(9, cameraCode);
-                ps.setString(10, refPath);
-                ps.setInt(11, silenced ? 1 : 0);
-                return ps;
-            }, keyHolder);
-
-            Number key = keyHolder.getKey();
-            if (key != null) {
-                return key.longValue();
-            }
-            // ON DUPLICATE KEY UPDATE 命中时 getKey() 可能为空：回查一次拿真实 event_id
+            jdbcTemplate.update(sql, category.name(), eventType, sev, safeSourceKey,
+                    safeTitle, safeMessage, detailJson, suggestedAction, cameraCode, refPath,
+                    silenced ? 1 : 0);
+            // ★ 2026-12-11：不再用 KeyHolder 取自增键。ON DUPLICATE KEY UPDATE 命中时
+            //   MySQL 会返回多个 GENERATED_KEY，keyHolder.getKey() 直接抛
+            //   InvalidDataAccessApiUsageException —— 现场 `legacy:313` 旧表投影写入失败的真因；
+            //   且 UPDATE 命中时拿到的键可能是已消耗的无效自增值。一律回查真实 event_id。
             return findOpenEventId(safeSourceKey, eventType);
         } catch (DataAccessException e) {
             log.warn("异常事件写入失败（不影响主流程）: category={} type={} source={} err={}",

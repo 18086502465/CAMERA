@@ -13,13 +13,20 @@ import java.util.Map;
  * <p><b>去重语义</b>（实现见 {@code ExceptionEventRepository}）：
  * <pre>
  * report(...)
- *   ├─ 命中 (source_key, event_type, is_resolved=0)
+ *   ├─ 命中 (source_key, event_type) 且该行未解决
  *   │    → occurrence_count+1、last_seen_at=NOW()、刷新 message/detail/severity
+ *   ├─ 命中但该行已解决（问题复发）
+ *   │    → 原地重新打开：is_resolved=0、清空 resolved_ 与 acknowledged_ 各列、
+ *   │      first_seen_at 与 occurrence_count 按新一轮重新计时
  *   └─ 未命中 → INSERT 新行
  * </pre>
  * 用唯一键 + {@code INSERT ... ON DUPLICATE KEY UPDATE} 实现，而不是
  * 「SELECT 再 UPDATE」—— 避免脚本里踩过的 {@code ROW_COUNT()} 语义坑
  * （它返回实际修改行数而非匹配行数）。
+ *
+ * <p><b>★ 2026-12-11 变更</b>：唯一键由 {@code (source_key, event_type, is_resolved)}
+ * 改为 {@code (source_key, event_type)}。旧键会让「未解决转已解决」撞历史已解决行，
+ * 导致 {@link #markRecovered} 永远失败、告警无法自动解除。代价是不再保留历史周期时间线。
  *
  * <p><b>所有方法都不允许抛异常</b>：异常上报是「旁路」，绝不能因为写告警失败
  * 而让心跳 / 上传主流程失败。实现内部吞掉 {@code DataAccessException} 并记 WARN。
