@@ -43,10 +43,13 @@ CREATE TABLE IF NOT EXISTS `sys_exception_event` (
   `create_time`      datetime     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `update_time`      datetime     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`event_id`),
-  -- 去重的唯一约束：同一对象 + 同一类型 + 未解决 → 只有一条，重复上报只累加 occurrence_count。
-  -- ★ 之所以把 is_resolved 放进唯一键：已解决的历史事件要能重新产生一条新的未解决事件，
-  --   否则「修好又坏」就只能改老记录，丢失时间线。
-  UNIQUE KEY `uk_source_type_open` (`source_key`, `event_type`, `is_resolved`),
+  -- 去重的唯一约束：同一对象 + 同一类型 → 只有一条，重复上报只累加 occurrence_count。
+  -- ★ 2026-12-11 变更：原先把 is_resolved 放进唯一键（三列键 uk_source_type_open），
+  --   允许「一条未解决 + 一条已解决」并存以保留「修好又坏」的时间线 —— 但未解决行转已解决时
+  --   必然撞历史已解决行，markRecovered 恒返回 0，告警永远无法自动解除（现场 P0）。
+  --   现改为两列键：复发时由应用层 report() 的 ON DUPLICATE 子句原地重新打开。
+  --   存量库由 15_exception_event_uk.sql 迁移（本表 IF NOT EXISTS，已存在的库不受影响）。
+  UNIQUE KEY `uk_source_type` (`source_key`, `event_type`),
   KEY `idx_category_time` (`category`, `last_seen_at`),
   KEY `idx_open_severity` (`is_resolved`, `severity`, `last_seen_at`),
   KEY `idx_camera` (`camera_code`),
