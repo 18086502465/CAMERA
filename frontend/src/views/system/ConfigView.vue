@@ -108,13 +108,14 @@
             <h2>{{ contextTitle }}</h2>
             <p>{{ contextDesc }}</p>
           </div>
-          <div class="header-actions">
+          <div v-if="activeMenu !== 'pageTabs'" class="header-actions">
             <el-button type="success" @click="openImportDialog">整体导入配置</el-button>
             <el-button @click="downloadImportTemplate">下载模板</el-button>
           </div>
         </div>
 
         <OperationLog v-if="activeMenu === 'operationLog'" />
+        <PageTabConfig v-else-if="activeMenu === 'pageTabs'" />
         <div v-else class="content-panel">
           <div v-if="isConfigContext" class="delivery-summary">
             <div class="summary-group">
@@ -311,13 +312,14 @@ import OperationLog from './OperationLog.vue'
 import BasePagination from '@/components/common/BasePagination.vue'
 import { DEFAULT_PAGE_SIZE_OPTIONS } from '@/shared/constants/pagination'
 import ConfigImportDialog from './config/ConfigImportDialog.vue'
+import PageTabConfig from './config/PageTabConfig.vue'
 import { useConfigRiskConfirm } from './config/useConfigRiskConfirm'
 
 const router = useRouter()
 const route = useRoute()
 // 从旧路由重定向进来时提示「已合并」，直接访问 /system/config 时为 null（不打扰）
 const redirectedFrom = ref(route.redirectedFrom ? route.redirectedFrom.fullPath : '')
-const menuKeys = ['factory', 'line', 'workstation', 'camera', 'user', 'operationLog']
+const menuKeys = ['factory', 'line', 'workstation', 'camera', 'user', 'pageTabs', 'operationLog']
 const configMenuKeys = ['factory', 'line', 'workstation', 'camera', 'user']
 const activeMenu = ref(menuKeys.includes(route.query.tab) ? route.query.tab : 'factory')
 const selectedTreeNode = ref({ key: 'root', type: 'root', id: null, label: '全部配置' })
@@ -442,9 +444,10 @@ const allNavItems = [
   { key: 'workstation', icon: '📍', label: '工位管理', shortLabel: '工位' },
   { key: 'camera', icon: '📷', label: '相机管理', shortLabel: '相机' },
   { key: 'user', icon: '👥', label: '用户管理', shortLabel: '用户' },
+  { key: 'pageTabs', icon: '签', label: '页面页签', shortLabel: '页签' },
   { key: 'operationLog', icon: '🧾', label: '操作记录', shortLabel: '操作记录' },
 ]
-const navItems = allNavItems.filter(n => ['user', 'operationLog'].includes(n.key))
+const navItems = allNavItems.filter(n => ['user', 'pageTabs', 'operationLog'].includes(n.key))
 const currentNav = computed(() => allNavItems.find(n => n.key === activeMenu.value) || allNavItems[0])
 const typeShortLabel = (type) => (allNavItems.find(n => n.key === type)?.shortLabel || '配置')
 
@@ -591,10 +594,12 @@ const configTreeData = computed(() => [{
 }])
 
 const contextTitle = computed(() => {
+  if (activeMenu.value === 'pageTabs') return '页面页签配置'
   if (selectedTreeNode.value.type === 'root') return '配置总览'
   return `${selectedTreeNode.value.label} · ${currentNav.value.label}`
 })
 const contextDesc = computed(() => {
+  if (activeMenu.value === 'pageTabs') return '开关顶部导航页签，调整名称、顺序与可见角色；保存后重新登录生效。'
   const type = selectedTreeNode.value.type
   if (type === 'root') return '按工厂、产线、工位、相机逐级配置，支持分页维护、导入导出和依赖风险确认。'
   if (type === 'factory') return '当前展示所选工厂下的产线，可新增或维护产线配置。'
@@ -605,7 +610,7 @@ const contextDesc = computed(() => {
 })
 const addTargetType = computed(() => {
   if (activeMenu.value === 'user') return 'user'
-  if (activeMenu.value === 'operationLog') return ''
+  if (activeMenu.value === 'operationLog' || activeMenu.value === 'pageTabs') return ''
   const type = selectedTreeNode.value.type
   if (type === 'root') return 'factory'
   if (type === 'factory') return 'line'
