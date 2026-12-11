@@ -204,15 +204,30 @@ public class StatsRollupTask {
             jobId = transactionTemplate.execute(status ->
                     rollupRepository.createJob("ROLLUP_30M", startDate, endDate, triggerSource));
 
-            LocalDateTime from = startDate.atStartOfDay();
-            LocalDateTime to = endDate.plusDays(1).atStartOfDay();
-
-            // ① 30 分钟层：从明细构建（唯一重扫明细的一步）
-            int q30 = rollupRepository.rebuildQuality30m(from, to);
-            int d30 = rollupRepository.rebuildDefect30m(from, to);
-
-            // ①b 心跳小时层：同样是扫明细，但产出的是**不可重建**的长期历史
-            int hb = rollupRepository.rebuildHeartbeatHour(from, to);
+            // ① 30 分钟层 + ①b 心跳小时层：都扫明细，**按日分块**执行。
+            //    ★ 2026-12-11 现场实测修正：原来整段区间一条 SQL 跑完，backfill 传整月时
+            //      单条 INSERT...SELECT 要 13.7 秒，超过连接 10 秒无响应即被断开的阈值
+            //      （Communications link failure / last packet 10,040 ms ago）——
+            //      整轮聚合失败，且心跳小时表会留下「删了一部分、写了一半」的残缺数据。
+            //      按日分块后单条 SQL 实测 1.23 秒，7 天是 11 秒（同样会断），
+            //      所以粒度必须是**单日**，不能是「几天一批」。
+            //    代价：每块多读 1 天算差分基准（读窗口向前多读 1 天），
+            //      30 天约多扫 30 天心跳 —— 实测单日 1.2 秒，可接受。
+            int q30 = 0;
+            int d30 = 0;
+            int hb = 0;
+            int chunks = 0;
+            LocalDate cursor = startDate;
+            while (!cursor.isAfter(endDate)) {
+                LocalDateTime chunkFrom = cursor.atStartOfDay();
+                LocalDateTime chunkTo = cursor.plusDays(1).atStartOfDay();
+                q30 += rollupRepository.rebuildQuality30m(chunkFrom, chunkTo);
+                d30 += rollupRepository.rebuildDefect30m(chunkFrom, chunkTo);
+                hb += rollupRepository.rebuildHeartbeatHour(chunkFrom, chunkTo);
+                chunks++;
+                cursor = cursor.plusDays(1);
+            }
+            stat.put("chunks", chunks);
 
             // ② 日 / 周 / 月：逐级上卷，不再碰明细
             int qDay = rollupRepository.rollupQualityDay(startDate, endDate);

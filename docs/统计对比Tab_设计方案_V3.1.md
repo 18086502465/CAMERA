@@ -345,15 +345,39 @@ V2.0 曾决定「复用现有 4 张表修数据源」。深度调研后**推翻*
 
 页面在历史月份会显示检测总数 0、NG率「—」。这不是 bug，是数据源本身的边界。
 
-#### 手动触发方式
+#### 手动触发方式（2026-12-11 新增管理端接口）
+
+原设计写的是「通过管理端接口触发，或临时把 cron 改成每分钟」—— 但**当时并没有这个接口**，
+只能改 cron + 重启服务，运维极易遗忘。2026-12-11 补齐了 `StatsRollupController`，
+路径 `/api/v1/analytics/stats-rollup`，**全部端点 ADMIN**（回补会整段 DELETE 重建
+聚合表并逐月扫明细，绝不能对普通登录用户开放）：
+
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| POST | `/backfill` | 一次性回补全部历史（主表逐月 + 归档月逐月）。**同步接口，耗时数分钟，超时给足 10 分钟** |
+| POST | `/run` | 手动跑一轮聚合，body 可选 `startDate`/`endDate`（缺省=昨天）。**单次区间上限 62 天**，超出拒绝 —— 历史回补必须走 `/backfill` 的逐月切分，不许一条 SQL 扫全表 |
+| POST | `/heartbeat-catch-up` | 只补心跳小时表（从水位下一小时补到 T-1）。紧急抢救入口：不必连带重建八张 `agg_stats_*` |
+| GET | `/status?limit=10` | 心跳小时表水位 `heartbeatWatermark`、明细最早时间 `heartbeatDetailEarliest`、最近任务记录 |
 
 ```bash
-# 部署后手动跑一次（否则等 02:45 只有 T-1 一天数据，月/季为空）
-# 通过管理端接口触发，或临时把 cron 改成每分钟验证后改回
+# 部署后立即执行（否则 03:10 守卫裁剪 31 天前明细时，未聚合的那批历史会被永久删除）
+TOKEN=$(curl -s -X POST http://127.0.0.1:8091/api/auth/login \
+  -H 'Content-Type: application/json' -d '{"username":"admin","password":"<口令>"}' \
+  | grep -oE '"token":"[^"]*"' | cut -d'"' -f4)
+
+curl -s -X POST -m 600 -H "Authorization: Bearer ${TOKEN}" \
+  http://127.0.0.1:8091/api/v1/analytics/stats-rollup/backfill
+
+# 验收水位
+curl -s -H "Authorization: Bearer ${TOKEN}" \
+  http://127.0.0.1:8091/api/v1/analytics/stats-rollup/status
 ```
 
+`/run` 与定时任务一样会**连带执行心跳小时表补漏**（`heartbeatCatchUp` 字段）——
+手动跑不该只补一半。`/status` 的水位查询失败不会 500，`recentJobs` 异常时返回空列表。
+
 验证点：`agg_stats_quality_day` 行数 > 0、`stats_rollup_job.status = SUCCESS`、
-`backfill` 返回的 `archiveOk` 等于归档月数。
+`backfill` 返回的 `archiveOk` 等于归档月数、`/status` 的 `heartbeatWatermark` 非空。
 
 ---
 

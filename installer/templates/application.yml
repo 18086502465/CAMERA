@@ -118,6 +118,31 @@ app:
       cron: "0 */10 * * * ?"
     token-missing:
       cron: "0 0 3 * * ?"
+  # ---- 统计对比预聚合（2026-12-11）----
+  #   产出 agg_stats_* 八张表（quality/defect × 30m/day/week/month）
+  #   与 agg_heartbeat_hour（心跳小时表），供「统计对比」Tab 六种粒度直接读小表。
+  #   ★ 02:45 必须排在 02:30 图片归档之后：归档会把 31 天前的明细搬进月表，
+  #     聚合若跑在归档前，读到的明细窗口与归档后不一致。
+  #   ★ 产出行数为 0 一律记 FAILED 并落 STATS_ROLLUP_FAILED 告警。
+  stats:
+    rollup:
+      cron: "0 45 2 * * ?"
+      # 滚动重算天数（含 T-1）。必须 > 1：心跳累计差分依赖「上一条心跳」，
+      # 相机补传或计数器修正会让昨天已算过的桶变化，只算 T-1 会留下永久偏差。
+      lookback-days: 3
+      # 心跳明细保留天数，**必须与 sys_table_row_guard 里 fact_camera_heartbeat 的
+      # retain_days 一致**。用于判断心跳小时表水位是否已落后到明细被裁掉之后 ——
+      # 一旦落后越过这条线，那段历史就永久补不回来，任务会落 STATS_ROLLUP_FAILED 告警。
+      heartbeat-detail-retain-days: 31
+  # ---- 表行数红线守卫（2026-12-11）----
+  #   软上限 100 万行只告警不删；硬上限 200 万行备份后裁剪最旧。明细保留期维持 31 天。
+  #   ★ 03:10：排在 02:45 统计聚合之后，确保聚合已读到完整明细。
+  guard:
+    row-limit:
+      cron: "0 10 3 * * ?"
+      # 单表单轮最多裁剪行数。一次删几十万行会长时间占住 undo 与行锁，
+      # 影响白天业务；剩余留给下一轮（每天跑，几天内自然收敛）。
+      max-trim-per-run: 200000
 
 upload:
   path: ${app.home}/data/uploads

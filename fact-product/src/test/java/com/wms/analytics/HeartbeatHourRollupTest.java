@@ -97,4 +97,43 @@ class HeartbeatHourRollupTest {
         assertTrue(i17 > 0, "REQUIRED_SQL 必须包含 17 号脚本");
         assertTrue(i16 < i17, "17 号脚本必须排在 16 之后 —— 它往 16 建的 sys_table_row_guard 插行");
     }
+
+    @Test
+    @DisplayName("明细层必须按日分块（整月单条 SQL 实测 13.7 秒，超过 10 秒断连阈值）")
+    void detailLayerMustChunkByDay() throws Exception {
+        String task = new String(Files.readAllBytes(Paths.get(
+                "src/main/java/com/wms/analytics/infra/task/StatsRollupTask.java")),
+                StandardCharsets.UTF_8);
+        assertTrue(task.contains("cursor.plusDays(1)"),
+                "明细层必须按日循环分块 —— 整段一条 SQL 会被连接 10 秒无响应阈值断开");
+        assertTrue(task.contains("rebuildHeartbeatHour(chunkFrom, chunkTo)"),
+                "心跳小时层也必须在分块内（它与 30m 层同属扫明细的重操作）");
+        // 现场实测：单日 1.23 秒、7 天 11.02 秒、整月 13.74 秒 —— 粒度只能是单日
+        assertFalse(task.contains("rebuildHeartbeatHour(from, to)"),
+                "不得整段调用：整月会超 10 秒阈值并留下写了一半的残缺数据");
+    }
+
+    @Test
+    @DisplayName("归档月区间不得直接强转 Timestamp（Connector/J 8 回 LocalDateTime）")
+    void archiveRangeMustNotCastTimestamp() throws Exception {
+        String java = new String(Files.readAllBytes(Paths.get(
+                "src/main/java/com/wms/analytics/infra/repository/StatsRollupRepository.java")),
+                StandardCharsets.UTF_8);
+        assertFalse(java.contains("(Timestamp) range.get(\"from\")"),
+                "queryForList 对 DATETIME 表达式回 LocalDateTime，直接强转必抛 ClassCastException");
+        assertTrue(java.contains("toTimestamp("),
+                "必须走统一的 toTimestamp() 兼容 Timestamp / LocalDateTime / java.util.Date");
+    }
+
+    @Test
+    @DisplayName("归档月合并写入不得让 JOIN 的 ON 与 ON DUPLICATE KEY UPDATE 相邻（Druid wall 会拦）")
+    void archiveUpsertMustNotChainTwoOnClauses() throws Exception {
+        String java = new String(Files.readAllBytes(Paths.get(
+                "src/main/java/com/wms/analytics/infra/repository/StatsRollupRepository.java")),
+                StandardCharsets.UTF_8);
+        assertFalse(java.contains("JOIN dim_camera c ON c.camera_code = img.cam_code\"\n                        + \" ON DUPLICATE KEY UPDATE"),
+                "两个 ON 相邻会被 Druid wall 判成 sql injection violation，整月归档回补在执行前就被拦下");
+        assertTrue(java.contains(") z\"\n                        + \" ON DUPLICATE KEY UPDATE"),
+                "必须把 JOIN 包进派生表 z，让 ON DUPLICATE KEY UPDATE 紧跟 FROM (...) z");
+    }
 }

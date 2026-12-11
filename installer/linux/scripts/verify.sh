@@ -530,8 +530,12 @@ _AGG_PW="$(_read_db_pw)"
 if [[ -z "$_AGG_PW" ]] || ! command -v mysql >/dev/null 2>&1; then
   check "统计聚合表" false "缺少数据库口令或 mysql 客户端，无法校验"
 else
+  # ★ 2026-12-11 现场实测修正：GROUP_CONCAT 在「一张都不缺」时返回 SQL NULL，
+  #   mysql -N -B 会把 NULL 打印成字面量 "NULL"，被下面的 `-n` 判成"有缺表"——
+  #   首次部署 11 张表全齐也报红，属校验脚本自身的假阳性。
+  #   用 IFNULL(...,'') 把"无缺表"落成空串；同时把字面量 NULL 兜底成空串。
   _AGG_MISSING="$(MYSQL_PWD="$_AGG_PW" mysql -h127.0.0.1 -uroot -D "${VERIFY_DB_NAME:-wms-new}" -N -B -e "
-    SELECT GROUP_CONCAT(t.n SEPARATOR ',') FROM (
+    SELECT IFNULL(GROUP_CONCAT(t.n SEPARATOR ','),'') FROM (
       SELECT 'agg_stats_quality_30m' n UNION ALL SELECT 'agg_stats_quality_day'
       UNION ALL SELECT 'agg_stats_quality_week' UNION ALL SELECT 'agg_stats_quality_month'
       UNION ALL SELECT 'agg_stats_defect_30m' UNION ALL SELECT 'agg_stats_defect_day'
@@ -543,6 +547,7 @@ else
       SELECT 1 FROM information_schema.TABLES
        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = t.n
     );" 2>/dev/null || echo "__QUERY_FAILED__")"
+  [[ "$_AGG_MISSING" == "NULL" ]] && _AGG_MISSING=""
 
   if [[ "$_AGG_MISSING" == "__QUERY_FAILED__" ]]; then
     check "统计聚合表" false "查询失败（数据库不可达或无权限）"
@@ -660,6 +665,23 @@ if [[ -n "$TOKEN" ]]; then
   PT_CFG=$(printf '%s' "$PT_JSON" | grep -oE '"configured":(true|false)' | head -1 | cut -d':' -f2)
   check "页签配置下发" "$([[ "$PT_COUNT" -gt 0 ]] && echo true || echo false)" \
         "可见页签 ${PT_COUNT} 个，configured=${PT_CFG:-未知}"
+
+  # 统计聚合运维接口（2026-12-11 新增）
+  # 回补会整段 DELETE 重建聚合表、且逐月扫明细 —— 必须 ADMIN。
+  # 匿名若能调用，等于把「清空并重建全部聚合表」开放给全网。
+  SR_ANON=$(http_code "${BASE_URL}/api/v1/analytics/stats-rollup/backfill")
+  check "统计聚合回补接口（匿名应被拒）" "$([[ "$SR_ANON" == "403" || "$SR_ANON" == "401" ]] && echo true || echo false)" \
+        "匿名 HTTP ${SR_ANON}（期望 401/403）"
+  SR_JSON=$(curl -s -m 10 -H "Authorization: Bearer ${TOKEN}" \
+    "${BASE_URL}/api/v1/analytics/stats-rollup/status" 2>/dev/null)
+  SR_WM=$(printf '%s' "$SR_JSON" | grep -oE '"heartbeatWatermark":"[^"]*"' | head -1 | cut -d'"' -f4)
+  SR_EARLIEST=$(printf '%s' "$SR_JSON" | grep -oE '"heartbeatDetailEarliest":"[^"]*"' | head -1 | cut -d'"' -f4)
+  check "统计聚合状态可读" "$([[ -n "$SR_WM" || "$SR_JSON" == *heartbeatWatermark* ]] && echo true || echo false)" \
+        "心跳小时表水位=${SR_WM:-空（尚未回补）}，明细最早=${SR_EARLIEST:-未知}"
+  if [[ -z "$SR_WM" || "$SR_WM" == "null" ]]; then
+    echo "  ${C_DIM}提示：心跳小时表为空 —— 立即调用 POST /api/v1/analytics/stats-rollup/backfill 回补，"
+    echo "        否则等 03:10 守卫裁剪 31 天前明细时，尚未聚合的那批历史会被永久删除${C_OFF}"
+  fi
 
   # 服务器授权（2026-11-12 新增）
   # 只断言「接口通 + 状态可解析」和「授权不是 INVALID」。

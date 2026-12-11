@@ -515,8 +515,8 @@ public class StatsRollupRepository {
         if (range == null) {
             return 0;
         }
-        Timestamp from = (Timestamp) range.get("from");
-        Timestamp to = (Timestamp) range.get("to");
+        Timestamp from = toTimestamp(range.get("from"));
+        Timestamp to = toTimestamp(range.get("to"));
 
         // ① 只清掉本区间内「来自图片侧」的两个字段，保留心跳差分结果
         jdbcTemplate.update(
@@ -525,24 +525,34 @@ public class StatsRollupRepository {
                 from, to);
 
         // ② 合并写入：已存在行只更新图片侧字段，不存在则新增（detect/ok/ng 记 0）
+        //    ★ 2026-12-11 现场实测修正：原来写成 `... ) img JOIN dim_camera c ON ... ON DUPLICATE KEY UPDATE`，
+        //      两个 ON 相邻，Druid 的 wall 过滤器解析不了，报
+        //      "sql injection violation, syntax error: Invalid from clause : defect_count = VALUES(defect_count)"
+        //      —— 整月归档回补全废（不是被 SQL 拒绝，是被 wall 拦在执行之前）。
+        //      把 JOIN 整体包进一层派生表 z，让 ON DUPLICATE KEY UPDATE 紧跟 `FROM (...) z`，
+        //      实测 isValidateMySql 由 false 变 true，语义完全等价。
         return jdbcTemplate.update(
                 "INSERT INTO agg_stats_quality_30m"
                         + " (time_bucket, factory_id, line_id, workstation_id, camera_id, shift_id,"
                         + "  detect_count, ok_count, ng_count, defect_count, image_count)"
-                        + " SELECT img.bucket, c.factory_id, c.line_id, c.workstation_id, c.camera_id, img.shift_id,"
+                        + " SELECT z.bucket, z.factory_id, z.line_id, z.workstation_id, z.camera_id, z.shift_id,"
                         + "        0, 0, 0,"
-                        + "        img.defect_count, img.image_count"
+                        + "        z.defect_count, z.image_count"
                         + " FROM ("
-                        + "   SELECT f.camera_id AS cam_code,"
-                        + "          TIMESTAMP(DATE(f.capture_time),"
-                        + "                   SEC_TO_TIME(FLOOR(TIME_TO_SEC(TIME(f.capture_time)) / 1800) * 1800)) AS bucket,"
-                        + "          CASE WHEN HOUR(f.capture_time) >= 8 AND HOUR(f.capture_time) < 20 THEN 1 ELSE 2 END AS shift_id,"
-                        + "          SUM(f.defect_count) AS defect_count, COUNT(1) AS image_count"
-                        + "     FROM " + fileTable + " f"
-                        + "    WHERE f.capture_time >= ? AND f.capture_time < ?"
-                        + "    GROUP BY 1, 2, 3"
-                        + " ) img"
-                        + " JOIN dim_camera c ON c.camera_code = img.cam_code"
+                        + "   SELECT img.bucket, c.factory_id, c.line_id, c.workstation_id, c.camera_id, img.shift_id,"
+                        + "          img.defect_count, img.image_count"
+                        + "     FROM ("
+                        + "       SELECT f.camera_id AS cam_code,"
+                        + "              TIMESTAMP(DATE(f.capture_time),"
+                        + "                       SEC_TO_TIME(FLOOR(TIME_TO_SEC(TIME(f.capture_time)) / 1800) * 1800)) AS bucket,"
+                        + "              CASE WHEN HOUR(f.capture_time) >= 8 AND HOUR(f.capture_time) < 20 THEN 1 ELSE 2 END AS shift_id,"
+                        + "              SUM(f.defect_count) AS defect_count, COUNT(1) AS image_count"
+                        + "         FROM " + fileTable + " f"
+                        + "        WHERE f.capture_time >= ? AND f.capture_time < ?"
+                        + "        GROUP BY 1, 2, 3"
+                        + "     ) img"
+                        + "     JOIN dim_camera c ON c.camera_code = img.cam_code"
+                        + " ) z"
                         + " ON DUPLICATE KEY UPDATE"
                         + "   defect_count = VALUES(defect_count),"
                         + "   image_count  = VALUES(image_count)",
@@ -568,8 +578,8 @@ public class StatsRollupRepository {
         if (range == null) {
             return 0;
         }
-        Timestamp from = (Timestamp) range.get("from");
-        Timestamp to = (Timestamp) range.get("to");
+        Timestamp from = toTimestamp(range.get("from"));
+        Timestamp to = toTimestamp(range.get("to"));
 
         jdbcTemplate.update("DELETE FROM agg_stats_defect_30m WHERE time_bucket >= ? AND time_bucket < ?",
                 from, to);
@@ -610,10 +620,42 @@ public class StatsRollupRepository {
         if (rows.isEmpty() || rows.get(0).get("from_bucket") == null) {
             return null;
         }
+        // ★ 2026-12-11 现场实测修正：MySQL Connector/J 8 对 DATETIME 表达式默认回
+        //   java.time.LocalDateTime（不是 java.sql.Timestamp）—— 原实现直接
+        //   原来在调用侧直接强转成 Timestamp，抛 ClassCastException，整月归档回补全废。
+        //   统一走 toTimestamp() 兼容两种返回类型。
+        Timestamp from = toTimestamp(rows.get(0).get("from_bucket"));
+        Timestamp to = toTimestamp(rows.get(0).get("to_bucket"));
+        if (from == null || to == null) {
+            return null;
+        }
         Map<String, Object> range = new LinkedHashMap<>();
-        range.put("from", rows.get(0).get("from_bucket"));
-        range.put("to", rows.get(0).get("to_bucket"));
+        range.put("from", from);
+        range.put("to", to);
         return range;
+    }
+
+    /**
+     * 把 JDBC 返回的时间值统一转成 {@link Timestamp}。
+     *
+     * <p>Connector/J 8 的 {@code queryForList} 对 DATETIME/TIMESTAMP 列会返回
+     * {@link LocalDateTime}（JDBC 4.2 语义），而 {@code queryForObject(..., Timestamp.class)}
+     * 才返回 {@link Timestamp} —— 同一个库两种写法拿到两种类型，直接强转必炸。
+     */
+    private static Timestamp toTimestamp(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof Timestamp) {
+            return (Timestamp) value;
+        }
+        if (value instanceof LocalDateTime) {
+            return Timestamp.valueOf((LocalDateTime) value);
+        }
+        if (value instanceof java.util.Date) {
+            return new Timestamp(((java.util.Date) value).getTime());
+        }
+        return null;
     }
 
     // ==================== 水位与统计 ====================
