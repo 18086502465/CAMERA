@@ -517,6 +517,51 @@ if [[ -d /etc/logrotate.d ]]; then
   fi
 fi
 
+# --- 3c. 统计聚合表体系（2026-12-11 新增）------------------------------------
+# 背景：16/17 号脚本建 agg_stats_* 八张表 + agg_heartbeat_hour + sys_table_row_guard。
+# 「只发版不执行 SQL」是本项目反复出现的静默失败模式 —— 聚合任务会因表不存在直接
+# 失败，但**心跳小时表是唯一不可由明细重建的产物**（明细 31 天后被守卫裁剪且无归档月表），
+# 漏执行一次 SQL 等于永久丢一段历史。所以把它做成 verify 的硬项。
+#
+# ★ 判定口径：表必须存在；行数只做**提示**不做红线 ——
+#   首次部署后必须手动跑 backfill，没跑之前聚合表为 0 行是预期状态，
+#   若把「0 行」判成 FAIL，会让运维在正确的部署顺序下看到假红。
+_AGG_PW="$(_read_db_pw)"
+if [[ -z "$_AGG_PW" ]] || ! command -v mysql >/dev/null 2>&1; then
+  check "统计聚合表" false "缺少数据库口令或 mysql 客户端，无法校验"
+else
+  _AGG_MISSING="$(MYSQL_PWD="$_AGG_PW" mysql -h127.0.0.1 -uroot -D "${VERIFY_DB_NAME:-wms-new}" -N -B -e "
+    SELECT GROUP_CONCAT(t.n SEPARATOR ',') FROM (
+      SELECT 'agg_stats_quality_30m' n UNION ALL SELECT 'agg_stats_quality_day'
+      UNION ALL SELECT 'agg_stats_quality_week' UNION ALL SELECT 'agg_stats_quality_month'
+      UNION ALL SELECT 'agg_stats_defect_30m' UNION ALL SELECT 'agg_stats_defect_day'
+      UNION ALL SELECT 'agg_stats_defect_week' UNION ALL SELECT 'agg_stats_defect_month'
+      UNION ALL SELECT 'agg_heartbeat_hour' UNION ALL SELECT 'sys_table_row_guard'
+      UNION ALL SELECT 'stats_rollup_job'
+    ) t
+    WHERE NOT EXISTS (
+      SELECT 1 FROM information_schema.TABLES
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = t.n
+    );" 2>/dev/null || echo "__QUERY_FAILED__")"
+
+  if [[ "$_AGG_MISSING" == "__QUERY_FAILED__" ]]; then
+    check "统计聚合表" false "查询失败（数据库不可达或无权限）"
+  elif [[ -n "$_AGG_MISSING" ]]; then
+    check "统计聚合表" false "缺表：${_AGG_MISSING} —— 请依次执行 16_stats_rollup.sql、17_heartbeat_hour.sql（16 必须先于 17）"
+  else
+    _AGG_ROWS="$(MYSQL_PWD="$_AGG_PW" mysql -h127.0.0.1 -uroot -D "${VERIFY_DB_NAME:-wms-new}" -N -B -e "
+      SELECT CONCAT('质量日表 ', (SELECT COUNT(1) FROM agg_stats_quality_day),
+                    ' 行 / 心跳小时表 ', (SELECT COUNT(1) FROM agg_heartbeat_hour),
+                    ' 行 / 守卫配置 ', (SELECT COUNT(1) FROM sys_table_row_guard), ' 行');" 2>/dev/null || echo "计数失败")"
+    check "统计聚合表" true "11 张表齐备（${_AGG_ROWS}）"
+    # 行数为 0 只提示：首次部署必须手动跑 backfill，没跑之前为空是预期
+    if [[ "$_AGG_ROWS" =~ 心跳小时表\ 0\ 行 ]]; then
+      echo "  ${C_DIM}提示：心跳小时表为空 —— 首次部署请立即手动触发 backfill，"
+      echo "        否则等 03:10 守卫裁剪 31 天前明细时，尚未聚合的那批历史会被永久删除${C_OFF}"
+    fi
+  fi
+fi
+
 # --- 4. 服务状态 -------------------------------------------------------------
 echo
 echo "${C_HEAD}[4] 服务状态${C_OFF}"

@@ -1,8 +1,8 @@
 /**
- * 相机状态页 —— 各产线图片/缺陷数可加性浏览器回归（2026-11-05）
+ * 相机状态页 —— 各产线图片/缺陷数可加性浏览器回归（2026-11-05，2026-12-11 更新）
  *
  * 回归现场 bug：
- *   相机状态页顶部【累计图片】【累计高危缺陷】在"不筛选产线"时比"筛选产线"
+ *   相机状态页顶部【累计图片】在"不筛选产线"时比"筛选产线"
  *   多一整条产线（ZK54=0、ZK23=3133，但全量=6266）。
  *
  * 根因：现场 camera_name 跨产线重名，前端把 cameraName 也当匹配键，
@@ -11,8 +11,9 @@
  * 验证点：
  *   ① 每台相机的「图/缺」按 camera_code 归属（重名相机不共享统计）
  *   ② 各产线的图片数之和 === 不筛选产线时的总数
- *   ③ 累计高危缺陷同理
- *   ④ 无 JS 错误
+ *   ③ 表格第一列是「产线」（2026-12-11 需求）
+ *   ④ 「累计高危缺陷」卡片已删除（2026-12-11 需求）
+ *   ⑤ 无 JS 错误
  *
  * 用法：node verify_camera_status_browser.cjs
  * 环境变量：BASE_URL（默认 http://10.2.77.72:8091）、ADMIN_PWD（默认 admin123）
@@ -44,6 +45,13 @@ async function readKpis(page) {
   })
 }
 
+/** 读取表格表头（用于定位列下标 —— 列顺序会变，不能写死下标） */
+async function readHeaders(page) {
+  return page.evaluate(() =>
+    Array.from(document.querySelectorAll('.el-table__header-wrapper thead th'))
+      .map((th) => (th.textContent || '').trim()))
+}
+
 /** 读取表格里每台相机的 编号 / 图数 / 高危数 */
 async function readRows(page) {
   return page.evaluate(() => {
@@ -58,6 +66,7 @@ async function readRows(page) {
       const mHigh = sevCell && sevCell.match(/高\s*(\d+)/)
       rows.push({
         cameraCode: codeIdx >= 0 ? tds[codeIdx] : '',
+        firstCell: tds[0],
         imageCount: mImg ? Number(mImg[1]) : null,
         highCount: mHigh ? Number(mHigh[1]) : null,
       })
@@ -206,9 +215,16 @@ async function clearLine(page) {
     // ---- 不筛选 ----
     const allKpi = await readKpis(page)
     const allRows = await readRows(page)
+    const headers = await readHeaders(page)
     console.log('    [全部] KPI:', JSON.stringify(allKpi))
+    console.log('    [全部] 表头:', JSON.stringify(headers))
     check('不筛选读到「累计图片」', '累计图片' in allKpi, String(allKpi['累计图片']))
-    check('不筛选读到「累计高危缺陷」', '累计高危缺陷' in allKpi, String(allKpi['累计高危缺陷']))
+    // ★ 2026-12-11 需求：累计高危缺陷卡片已删除（现场 severity 恒为 HIGH，该指标无信息量）
+    check('★「累计高危缺陷」卡片已删除', !('累计高危缺陷' in allKpi),
+      '累计高危缺陷' in allKpi ? '仍然存在' : '已移除')
+    // ★ 2026-12-11 需求：产线列必须是第一个字段
+    check('★ 表格第一列是「产线」', headers[0] === '产线', `实际第一列：${headers[0] || '(空)'}`)
+    check('表格仍保留「严重度」列', headers.includes('严重度'), headers.join(' | '))
 
     // ---- 逐产线累加 ----
     const lineNames = await page.evaluate(() => {
@@ -218,7 +234,6 @@ async function clearLine(page) {
     console.log('    可选产线:', lineNames.join(', ') || '(未取到)')
 
     let sumImg = 0
-    let sumHigh = 0
     const perLine = []
     for (const ln of lineNames) {
       const picked = await pickLine(page, ln)
@@ -227,17 +242,19 @@ async function clearLine(page) {
       const kpi = await readKpis(page)
       const rows = await readRows(page)
       const img = Number(String(kpi['累计图片'] || '0').replace(/,/g, ''))
-      const high = Number(String(kpi['累计高危缺陷'] || '0').replace(/,/g, ''))
       sumImg += img
-      sumHigh += high
-      perLine.push({ line: ln, img, high, cams: rows.length })
-      console.log(`    [${ln}] 累计图片=${img} 累计高危缺陷=${high} 相机数=${rows.length}`)
+      // 筛选某条产线后，第一列（产线）应全部是该产线名 —— 顺带验证产线列取值正确
+      const firstColOk = rows.length > 0 && rows.every((r) => (r.firstCell || '').includes(ln))
+      perLine.push({ line: ln, img, cams: rows.length, firstColOk })
+      console.log(`    [${ln}] 累计图片=${img} 相机数=${rows.length} 产线列一致=${firstColOk}`)
     }
-    console.log('    各产线累加:', JSON.stringify(perLine), '→ 图片', sumImg, '高危', sumHigh)
+    console.log('    各产线累加:', JSON.stringify(perLine), '→ 图片', sumImg)
+    check('★ 筛选产线后「产线」列取值与所选产线一致',
+      perLine.length > 0 && perLine.every((p) => p.firstColOk),
+      perLine.filter((p) => !p.firstColOk).map((p) => p.line).join(',') || '全部一致')
 
     // ---- 核心断言 ----
     const allImg = Number(String(allKpi['累计图片'] || '0').replace(/,/g, ''))
-    const allHigh = Number(String(allKpi['累计高危缺陷'] || '0').replace(/,/g, ''))
     // ★ 2026-11-07：原断言用严格相等，在现场实时写入下**必然假红**。
     //   allKpi 在遍历各产线之前取，而遍历每条产线都要重新加载页面（4s+ 等待），
     //   期间相机继续上传 → 各产线之和恒大于「不筛选总数」，差值约等于耗时×写入速率
@@ -249,10 +266,6 @@ async function clearLine(page) {
     const okImg = sumImg >= allImg && (sumImg - allImg) <= tolImg
     check('★ 各产线「累计图片」之和 === 不筛选总数', okImg,
       `各产线合计 ${sumImg} vs 不筛选 ${allImg}（时序容差 ${tolImg}）`)
-    const tolHigh = Math.max(50, Math.round(allHigh * 0.02))
-    const okHigh = sumHigh >= allHigh && (sumHigh - allHigh) <= tolHigh
-    check('★ 各产线「累计高危缺陷」之和 === 不筛选总数', okHigh,
-      `各产线合计 ${sumHigh} vs 不筛选 ${allHigh}（时序容差 ${tolHigh}）`)
 
     // ---- 逐行归属检查：重名相机不得共享统计 ----
     await clearLine(page)
@@ -260,12 +273,6 @@ async function clearLine(page) {
     const rowsNow = await readRows(page)
     const byCode = new Map()
     rowsNow.forEach((r) => { if (r.cameraCode) byCode.set(r.cameraCode, r) })
-    const names = await page.evaluate(() =>
-      Array.from(document.querySelectorAll('.el-table__body-wrapper tbody tr')).map((tr) => {
-        const tds = Array.from(tr.querySelectorAll('td')).map((td) => (td.textContent || '').trim())
-        const codeIdx = tds.findIndex((t) => /^DA[A-Za-z0-9]+$/.test(t))
-        return { code: codeIdx >= 0 ? tds[codeIdx] : '', name: tds[0] }
-      }))
     // ★ 重名检查必须用**全量相机**（表格分页只显示 10 台，会漏掉重名组）
     const camInfo = await page.evaluate(async () => {
       const token = localStorage.getItem('camera_token') || localStorage.getItem('token') || ''

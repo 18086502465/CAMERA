@@ -1,0 +1,741 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>统计对比 Tab · 产品原型 V2.0</title>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+<style>
+  :root{
+    --navy:#003B6F; --navy-2:#0a5296; --orange:#F58D2E; --orange-soft:#fff3e8;
+    --bg:#f4f6f9; --card:#ffffff; --text:#1f2937; --muted:#6b7280;
+    --border:#e5e9f0; --line:#eef1f6; --ok:#1f9d55; --err:#d64541;
+    --shadow:0 2px 12px rgba(15,23,42,.06);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",Arial,sans-serif;background:var(--bg);color:var(--text);font-size:13px}
+  button,select,input{font-family:inherit;font-size:inherit}
+
+  .topbar{position:sticky;top:0;z-index:50;background:var(--card);box-shadow:var(--shadow)}
+  .hdr{height:52px;display:flex;align-items:center;padding:0 18px;gap:16px;border-bottom:1px solid var(--line)}
+  .hdr-logo{font-size:15px;font-weight:700;color:var(--navy);white-space:nowrap}
+  .hdr-logo .cam{color:var(--orange)}
+  .shift{background:var(--orange-soft);color:var(--orange);font-size:11px;padding:3px 8px;border-radius:10px;white-space:nowrap}
+  .hdr-center{display:flex;align-items:center;gap:10px;flex:1;justify-content:center;flex-wrap:wrap}
+  .fld{display:flex;align-items:center;gap:6px}
+  .fld label{color:var(--muted);white-space:nowrap;font-size:12px}
+  .fld select{height:30px;border:1px solid var(--border);border-radius:5px;padding:0 8px;background:#fff;min-width:110px}
+  .fld select.multi{min-width:150px}
+  .hdr-right{display:flex;align-items:center;gap:10px;white-space:nowrap}
+  .mini-btn{height:30px;padding:0 10px;border:1px solid var(--border);background:#fff;border-radius:5px;cursor:pointer;color:var(--navy)}
+  .mini-btn:hover{border-color:var(--navy)}
+  .user{color:var(--muted)}
+
+  .tabs{display:flex;align-items:center;gap:2px;padding:0 18px;height:40px;overflow-x:auto}
+  .tab{padding:0 15px;height:40px;display:flex;align-items:center;color:var(--muted);white-space:nowrap;border-bottom:2px solid transparent;cursor:pointer}
+  .tab.active{color:var(--navy);font-weight:700;border-bottom-color:var(--orange)}
+
+  .layout{display:flex;gap:14px;padding:14px 18px;align-items:flex-start}
+  .side{width:180px;flex:none;background:var(--card);border:1px solid var(--border);border-radius:8px;padding:10px;box-shadow:var(--shadow)}
+  .side-title{font-size:12px;color:var(--muted);padding:4px 8px 10px;font-weight:600}
+  .side-item{display:flex;align-items:center;gap:9px;width:100%;text-align:left;padding:11px 10px;border:1px solid transparent;background:#fff;border-radius:6px;cursor:pointer;color:#374151;margin-bottom:3px}
+  .side-item .radio{width:14px;height:14px;border:2px solid #cbd5e1;border-radius:50%;flex:none}
+  .side-item:hover{background:#f8fafc}
+  .side-item.active{background:#eaf2fa;border-color:#cfe0f0;color:var(--navy);font-weight:700}
+  .side-item.active .radio{border-color:var(--navy);background:radial-gradient(circle,var(--navy) 45%,transparent 50%)}
+  .side-tip{margin-top:12px;padding:9px;font-size:11px;line-height:1.7;color:var(--muted);background:#f8fafc;border-radius:6px;border:1px dashed var(--border)}
+
+  .content{flex:1;min-width:0;background:var(--card);border:1px solid var(--border);border-radius:8px;box-shadow:var(--shadow);padding:16px}
+  .crumb{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+  .crumb h2{font-size:17px;color:var(--navy)}
+  .badge{font-size:11px;padding:2px 8px;border-radius:10px;background:#eaf2fa;color:var(--navy)}
+  .scope-note{font-size:11px;color:#9a6a1f;background:#fff8ec;border:1px solid #f6e2c3;padding:7px 10px;border-radius:5px;margin-bottom:12px}
+
+  .panel{border:1px solid var(--border);border-radius:7px;padding:12px;margin-bottom:12px}
+  .panel-hd{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+  .panel-hd .no{width:20px;height:20px;border-radius:50%;background:var(--navy);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:11px;flex:none}
+  .panel-hd b{font-size:13px}
+  .panel-hd .sub{font-size:11px;color:var(--muted)}
+  .row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  .seg{display:inline-flex;border:1px solid var(--border);border-radius:6px;overflow:hidden}
+  .seg button{height:30px;padding:0 14px;background:#fff;border:none;border-right:1px solid var(--border);cursor:pointer;color:#374151}
+  .seg button:last-child{border-right:none}
+  .seg button.on{background:var(--navy);color:#fff;font-weight:700}
+  .field{display:flex;align-items:center;gap:6px}
+  .field label{font-size:12px;color:var(--muted)}
+  .field input,.field select{height:30px;border:1px solid var(--border);border-radius:5px;padding:0 8px}
+  .chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+  .chip{padding:6px 11px;border:1px solid var(--border);border-radius:16px;background:#fff;cursor:pointer;font-size:12px;user-select:none;display:flex;align-items:center;gap:6px}
+  .chip:hover{border-color:var(--navy-2)}
+  .chip .dot{width:8px;height:8px;border-radius:50%;border:1px solid #cbd5e1}
+  .chip.on{background:var(--navy);color:#fff;border-color:var(--navy)}
+  .chip.on .dot{border-color:#fff}
+  .empty-hint{font-size:12px;color:var(--err)}
+  .dim-note{font-size:11px;color:var(--muted);margin-left:auto}
+  .dim-note b{color:var(--navy)}
+
+  /* ===== 缺陷类型选择器（V2.0 新增） ===== */
+  .type-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .picker{position:relative;min-width:300px}
+  .picker-trigger{height:32px;border:1px solid var(--border);border-radius:5px;padding:0 10px;background:#fff;cursor:pointer;display:flex;align-items:center;gap:8px;font-size:12px}
+  .picker-trigger:hover{border-color:var(--navy-2)}
+  .picker-trigger .cnt{color:var(--navy);font-weight:700}
+  .picker-trigger .caret{margin-left:auto;color:var(--muted)}
+  .picker-panel{position:absolute;z-index:30;top:36px;left:0;width:380px;max-height:340px;background:#fff;border:1px solid var(--border);border-radius:7px;box-shadow:0 8px 24px rgba(15,23,42,.14);display:none;flex-direction:column}
+  .picker-panel.open{display:flex}
+  .picker-tools{padding:8px;border-bottom:1px solid var(--line);display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+  .picker-tools input[type=search]{flex:1;min-width:110px;height:28px;border:1px solid var(--border);border-radius:5px;padding:0 8px;font-size:12px}
+  .tbtn{height:28px;padding:0 9px;border:1px solid var(--border);background:#fff;border-radius:5px;cursor:pointer;font-size:12px;color:#374151}
+  .tbtn:hover{border-color:var(--navy);color:var(--navy)}
+  .picker-list{overflow-y:auto;padding:4px 0;flex:1}
+  .pitem{display:flex;align-items:center;gap:8px;padding:6px 12px;cursor:pointer;font-size:12px}
+  .pitem:hover{background:#f8fafc}
+  .pitem.disabled{opacity:.4;cursor:not-allowed}
+  .pitem input{pointer-events:none}
+  .pitem .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pitem .num{color:var(--muted);font-variant-numeric:tabular-nums}
+  .picker-foot{padding:7px 12px;border-top:1px solid var(--line);font-size:11px;color:var(--muted);display:flex;justify-content:space-between}
+  .sel-tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+  .tag{background:#eaf2fa;color:var(--navy);border-radius:11px;padding:3px 9px;font-size:11px;display:flex;align-items:center;gap:5px}
+  .tag i{cursor:pointer;font-style:normal;color:var(--muted)}
+  .tag i:hover{color:var(--err)}
+
+  .tool-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+  .switch{display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+  .switch input{display:none}
+  .switch .track{width:34px;height:18px;border-radius:10px;background:#cbd5e1;position:relative;transition:.2s}
+  .switch .track::after{content:"";position:absolute;width:14px;height:14px;border-radius:50%;background:#fff;top:2px;left:2px;transition:.2s}
+  .switch input:checked + .track{background:var(--navy)}
+  .switch input:checked + .track::after{left:18px}
+  .btn{height:32px;padding:0 14px;border-radius:5px;border:1px solid var(--border);background:#fff;cursor:pointer;color:#374151}
+  .btn:hover{border-color:var(--navy)}
+  .spacer{flex:1}
+
+  .chart-wrap{position:relative}
+  #chart{width:100%;height:340px}
+  .chart-fallback{padding:20px;color:var(--err);font-size:13px;line-height:1.8}
+  .ds-tag{position:absolute;right:8px;bottom:6px;font-size:11px;color:var(--muted);background:#f8fafc;border:1px solid var(--border);border-radius:10px;padding:2px 9px}
+  .ds-tag b{color:var(--navy)}
+  .ds-tag.rt b{color:var(--orange)}
+
+  /* ===== 多指标表格（V2.0 新增） ===== */
+  table.cmp{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}
+  table.cmp th,table.cmp td{border:1px solid var(--border);padding:7px 9px;text-align:right;font-variant-numeric:tabular-nums}
+  table.cmp th{background:#f8fafc;color:#374151;font-weight:600;text-align:right;white-space:nowrap}
+  table.cmp th:first-child,table.cmp td:first-child{text-align:left}
+  table.cmp tbody tr:hover{background:#f8fbff}
+  table.cmp tfoot td{background:#fbfcfe;font-weight:700;color:var(--navy)}
+  table.cmp td.rate{color:var(--orange);font-weight:600}
+  table.cmp td.top{text-align:left;font-size:11px;color:var(--muted);max-width:240px}
+  .tbl-note{font-size:11px;color:var(--muted);margin-top:7px}
+  .tbl-empty{padding:18px;text-align:center;color:var(--muted);font-size:12px}
+
+  .summary{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap}
+  .sum-card{flex:1;min-width:120px;border:1px solid var(--border);border-radius:6px;padding:10px 12px;background:#fbfcfe}
+  .sum-card span{display:block;font-size:11px;color:var(--muted)}
+  .sum-card strong{display:block;font-size:19px;color:var(--navy);margin-top:4px}
+  .sum-card.orange strong{color:var(--orange)}
+  .caliber{font-size:11px;color:var(--muted);margin-top:10px;padding:8px 10px;background:#f8fafc;border-radius:5px;border-left:3px solid var(--orange)}
+
+  #toast{position:fixed;top:110px;right:20px;z-index:999;display:flex;flex-direction:column;gap:8px}
+  .toast-item{background:#323130;color:#fff;padding:10px 14px;border-radius:6px;box-shadow:0 6px 20px rgba(0,0,0,.2);font-size:12px;animation:tin .2s ease}
+  @keyframes tin{from{opacity:0;transform:translateX(20px)}to{opacity:1;transform:none}}
+
+  @media print{
+    .topbar,.side,.crumb,.scope-note,.panel,.summary,.caliber,#toast{display:none!important}
+    .content{border:none;box-shadow:none}
+    #chart{height:480px}
+  }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="hdr">
+    <div class="hdr-logo"><span class="cam">📷</span> 产线缺陷在线AI检测系统</div>
+    <span class="shift">白班 08:00-20:00</span>
+    <div class="hdr-center">
+      <div class="fld"><label>工厂</label>
+        <select id="gFactory" onchange="onGlobalChange()">
+          <option value="ALL">全部工厂</option>
+          <option value="F1">临工一厂</option>
+          <option value="F2">临工二厂</option>
+        </select>
+      </div>
+      <div class="fld"><label>产线</label>
+        <select id="gLines" class="multi" multiple size="1" onchange="onGlobalChange()"></select>
+      </div>
+      <div class="fld"><label>工位</label>
+        <select id="gStations" class="multi" multiple size="1" onchange="onGlobalChange()"></select>
+      </div>
+      <button class="mini-btn" onclick="resetGlobal()">重置筛选</button>
+    </div>
+    <div class="hdr-right"><span class="user">👤 系统管理员 ▾</span></div>
+  </div>
+  <div class="tabs">
+    <div class="tab">相机状态</div>
+    <div class="tab">图像记录</div>
+    <div class="tab">产线统计</div>
+    <div class="tab">统计日报</div>
+    <div class="tab active">统计对比</div>
+    <div class="tab">异常中心</div>
+    <div class="tab">服务器监控</div>
+    <div class="tab">服务器授权</div>
+  </div>
+</div>
+
+<div class="layout">
+  <aside class="side">
+    <div class="side-title">统计维度</div>
+    <button class="side-item active" data-metric="DETECT" onclick="switchMetric('DETECT')"><span class="radio"></span>检测总数统计</button>
+    <button class="side-item" data-metric="DEFECT" onclick="switchMetric('DEFECT')"><span class="radio"></span>缺陷数统计</button>
+    <button class="side-item" data-metric="DEFECT_TYPE" onclick="switchMetric('DEFECT_TYPE')"><span class="radio"></span>缺陷类型统计</button>
+    <button class="side-item" data-metric="NG_RATE" onclick="switchMetric('NG_RATE')"><span class="radio"></span>NG率统计</button>
+    <div class="side-tip">左侧选报表维度；图表系列由「对比对象」或「缺陷类型」决定。下方表格可同时并列多个指标。</div>
+  </aside>
+
+  <main class="content">
+    <div class="crumb">
+      <h2>统计对比</h2>
+      <span class="badge">原型 V2.0 · 待验收</span>
+    </div>
+    <div class="scope-note">📌 数据<b>范围</b>由最顶部「工厂/产线/工位」决定；此处仅选择要放在一起<b>对比的对象</b>，两者是包含关系，不是"或"。</div>
+
+    <!-- ① 对比对象 -->
+    <section class="panel">
+      <div class="panel-hd"><span class="no">1</span><b>对比对象</b><span class="sub">维度随顶部筛选自动收敛，支持多选（勾选多个 = 多条系列）</span></div>
+      <div class="row">
+        <div class="field"><label>对比维度</label>
+          <select id="dimension" onchange="onDimensionChange()">
+            <option value="LINE">产线</option>
+            <option value="STATION">工位</option>
+            <option value="CAMERA">相机</option>
+          </select>
+        </div>
+        <span class="dim-note" id="dimNote"></span>
+      </div>
+      <div class="chips" id="chips"></div>
+      <div class="empty-hint" id="objEmpty" style="display:none"></div>
+    </section>
+
+    <!-- ② 缺陷类型选择器（仅缺陷类型报表显示） -->
+    <section class="panel" id="typePanel" style="display:none">
+      <div class="panel-hd"><span class="no">2</span><b>缺陷类型</b><span class="sub">单选 / 多选 / 全选；最多对比 8 个类型（超出将无法阅读）</span></div>
+      <div class="type-bar">
+        <div class="picker" id="picker">
+          <div class="picker-trigger" onclick="togglePicker(event)">
+            <span>缺陷类型</span><span class="cnt" id="typeCnt">0 / 0</span><span class="caret">▾</span>
+          </div>
+          <div class="picker-panel" id="pickerPanel">
+            <div class="picker-tools">
+              <input type="search" id="typeSearch" placeholder="搜索类型（共 52 种）" oninput="renderTypeList()">
+              <button class="tbtn" onclick="selectAllTypes()">全选</button>
+              <button class="tbtn" onclick="selectTopTypes(5)">仅TOP5</button>
+              <button class="tbtn" onclick="clearTypes()">清空</button>
+            </div>
+            <div class="picker-list" id="typeList"></div>
+            <div class="picker-foot"><span id="typeFoot">已选 0 个</span><span>点击「全选」自动取数量最多的 8 个</span></div>
+          </div>
+        </div>
+        <div class="seg" id="seriesBySeg">
+          <button data-s="TYPE" class="on" onclick="setSeriesBy('TYPE')">系列=类型</button>
+          <button data-s="OBJECT" onclick="setSeriesBy('OBJECT')">系列=对象</button>
+        </div>
+        <span class="sub" id="seriesByHint"></span>
+      </div>
+      <div class="sel-tags" id="typeTags"></div>
+    </section>
+
+    <!-- ③ 时间维度 -->
+    <section class="panel">
+      <div class="panel-hd"><span class="no" id="timeNo">2</span><b>时间维度</b><span class="sub">切换粒度会重置日期范围并对齐坐标轴</span></div>
+      <div class="row">
+        <div class="seg" id="granSeg">
+          <button data-g="HOUR" onclick="setGran('HOUR')">时</button>
+          <button data-g="SHIFT" onclick="setGran('SHIFT')">班</button>
+          <button data-g="DAY" onclick="setGran('DAY')">日</button>
+          <button data-g="WEEK" onclick="setGran('WEEK')">周</button>
+          <button data-g="MONTH" class="on" onclick="setGran('MONTH')">月</button>
+          <button data-g="QUARTER" onclick="setGran('QUARTER')">季</button>
+        </div>
+        <div class="field"><label>起</label><input type="text" id="rangeStart" value="2026-07" size="10"></div>
+        <div class="field"><label>至</label><input type="text" id="rangeEnd" value="2026-12" size="10"></div>
+        <span class="sub" id="granHint"></span>
+      </div>
+    </section>
+
+    <!-- ④ 工具 -->
+    <section class="panel">
+      <div class="panel-hd"><span class="no" id="toolNo">3</span><b>展示设置</b></div>
+      <div class="tool-row">
+        <label class="switch"><input type="checkbox" id="showValues"><span class="track"></span>显示数值</label>
+        <div class="seg" id="chartSeg">
+          <button data-t="line" class="on" onclick="setChartType('line')">折线图</button>
+          <button data-t="bar" onclick="setChartType('bar')">柱状图</button>
+        </div>
+        <span class="spacer"></span>
+        <button class="btn" onclick="doPrint()">🖨 打印报表</button>
+      </div>
+    </section>
+
+    <!-- ⑤ 图表 -->
+    <section class="panel" style="padding:8px">
+      <div class="chart-wrap">
+        <div id="chart"></div>
+        <div id="chartFallback" class="chart-fallback" style="display:none"></div>
+        <div class="ds-tag" id="dsTag"></div>
+      </div>
+    </section>
+
+    <!-- ⑥ 多指标表格 -->
+    <section class="panel">
+      <div class="panel-hd"><span class="no" id="tblNo">4</span><b>多指标对比表</b><span class="sub">同一筛选下并列多个指标，便于横向核对</span></div>
+      <div class="row">
+        <span class="sub">指标列：</span>
+        <label class="chip on" id="col_DETECT" onclick="toggleCol('DETECT')"><span class="dot"></span>检测总数</label>
+        <label class="chip on" id="col_DEFECT" onclick="toggleCol('DEFECT')"><span class="dot"></span>缺陷数</label>
+        <label class="chip on" id="col_NG_RATE" onclick="toggleCol('NG_RATE')"><span class="dot"></span>NG率</label>
+        <label class="chip on" id="col_TOP" onclick="toggleCol('TOP')"><span class="dot"></span>TOP3类型</label>
+        <span class="spacer"></span>
+        <div class="seg" id="rowBySeg">
+          <button data-r="OBJECT" class="on" onclick="setRowBy('OBJECT')">行=对象</button>
+          <button data-r="BUCKET" onclick="setRowBy('BUCKET')">行=时间</button>
+        </div>
+      </div>
+      <div id="tableBox"></div>
+      <div class="tbl-note" id="tblNote"></div>
+    </section>
+
+    <!-- ⑦ 汇总 -->
+    <div class="summary">
+      <div class="sum-card"><span>合计</span><strong id="sumTotal">—</strong></div>
+      <div class="sum-card orange"><span>峰值</span><strong id="sumPeak">—</strong></div>
+      <div class="sum-card"><span>均值</span><strong id="sumAvg">—</strong></div>
+      <div class="sum-card"><span>环比</span><strong id="sumMom">—</strong></div>
+    </div>
+    <div class="caliber" id="caliber"></div>
+  </main>
+</div>
+
+<div id="toast"></div>
+
+<script>
+/* ============================================================
+   统计对比 Tab 原型 V2.0
+   新增：缺陷类型选择器（单选/多选/全选/TOP5）、多指标表格、
+        数据来源标识；移除导出；NG率加权合计
+   ============================================================ */
+
+/* ---------- 1. 主数据 ---------- */
+const MASTER = {
+  F1:{ name:'临工一厂', lines:{
+    L1:{ name:'产线A', stations:{ S1:{name:'工位A-1',cameras:['CAM-A1-01','CAM-A1-02']}, S2:{name:'工位A-2',cameras:['CAM-A2-01']} }},
+    L2:{ name:'产线B', stations:{ S3:{name:'工位B-1',cameras:['CAM-B1-01','CAM-B1-02']} }}
+  }},
+  F2:{ name:'临工二厂', lines:{
+    L3:{ name:'产线C', stations:{ S4:{name:'工位C-1',cameras:['CAM-C1-01']}, S5:{name:'工位C-2',cameras:['CAM-C2-01']} }}
+  }}
+};
+const ALL_LINES=[], ALL_STATIONS=[], ALL_CAMERAS=[];
+Object.entries(MASTER).forEach(([fid,f])=>{
+  Object.entries(f.lines).forEach(([lid,l])=>{
+    ALL_LINES.push({id:lid,name:l.name,factoryId:fid});
+    Object.entries(l.stations).forEach(([sid,s])=>{
+      ALL_STATIONS.push({id:sid,name:s.name,lineId:lid,factoryId:fid});
+      s.cameras.forEach(cid=>ALL_CAMERAS.push({id:cid,name:cid,stationId:sid,lineId:lid,factoryId:fid}));
+    });
+  });
+});
+
+/* 现场实测 52 种缺陷类型，取代表性 20 种（数量为现场真实分布量级） */
+const DEFECT_TYPES = [
+  ['左右贴反包',62841],['内外层胶滴3平方毫米以上',45687],['接头',32567],
+  ['内外层异物污点3平方毫米以上',26434],['R切不良',24930],['弹性腰围异常',17448],
+  ['胶滴',16599],['污点',15056],['尿显胶不良',11992],['前腰贴缺失',11092],
+  ['材料接头',10668],['前腰贴折角',10630],['内外层异物污点1~3平方毫米',7752],
+  ['内外层异物污点1平方毫米以内',7013],['前腰腹异物污点3平方毫米以上',6475],
+  ['内外层胶滴1~3平方毫米',5824],['小污点',5496],['后腰腹异物污点3平方毫米以上',2830],
+  ['前腰腹异物污点1平方毫米以内',2828],['前腰贴偏移',2761]
+];
+const TYPE_TOTAL = 324142;
+const MAX_SERIES = 8;
+
+/* ---------- 2. 状态 ---------- */
+const state = {
+  factory:'ALL', lineIds:[], stationIds:[],
+  metric:'DETECT', dimension:'STATION', objects:[],
+  types:[], seriesBy:'TYPE',
+  gran:'MONTH', chartType:'line', showValues:false,
+  buckets:[], cols:{DETECT:true,DEFECT:true,NG_RATE:true,TOP:true}, rowBy:'OBJECT'
+};
+
+const METRICS = {
+  DETECT:{ name:'检测总数统计', unit:'个', note:'检测总数 = 心跳 recognize_count 累计计数差分（与统计日报口径一致）。' },
+  DEFECT:{ name:'缺陷数统计', unit:'个', note:'缺陷数 = SUM(defect_image_file.defect_count)（缺陷框数）。' },
+  DEFECT_TYPE:{ name:'缺陷类型统计', unit:'个', note:'按现场实际上报缺陷类型文本分组统计缺陷框数（共 52 种，不用 dim_defect_type 标准类型表）。' },
+  NG_RATE:{ name:'NG率（NG/检测）', unit:'%', note:'NG率 = NG数 ÷ 检测数 × 100%。分母为 0 时该点留空显示「—」，不记 0%。现场图片通道无良品样本，本指标非终检良率。' }
+};
+
+const GRANS = {
+  HOUR:{ label:'时', start:'2026-12-11 00:00', end:'2026-12-11 23:00', hint:'按小时分桶（最多 48 桶）· 读 30 分钟聚合表', ds:'agg_quality_30m' },
+  SHIFT:{ label:'班', start:'2026-11-28', end:'2026-12-11', hint:'按白班/夜班分桶（最多 28 桶）· 读 30 分钟聚合表', ds:'agg_quality_30m' },
+  DAY:{ label:'日', start:'2026-11-12', end:'2026-12-11', hint:'按自然日分桶（最多 31 桶）· 读日聚合表', ds:'agg_quality_day' },
+  WEEK:{ label:'周', start:'2026-09-21', end:'2026-12-07', hint:'按 ISO 周分桶（最多 12 桶）· 日表上卷', ds:'agg_quality_day' },
+  MONTH:{ label:'月', start:'2026-07', end:'2026-12', hint:'按自然月分桶（最多 12 桶）· 日表上卷', ds:'agg_quality_day' },
+  QUARTER:{ label:'季', start:'2025-Q1', end:'2026-Q4', hint:'按自然季度分桶（最多 8 桶）· 日表上卷', ds:'agg_quality_day' }
+};
+
+const PALETTE=['#003B6F','#F58D2E','#2E8B8B','#7C5CBF','#C1443E','#3F7D20','#B8860B','#4A6FA5'];
+
+/* ---------- 3. 工具 ---------- */
+function multiValues(id){ return Array.from(document.getElementById(id).selectedOptions).map(o=>o.value); }
+function setMulti(id,vals){ Array.from(document.getElementById(id).options).forEach(o=>o.selected=vals.includes(o.value)); }
+function toast(msg){ const d=document.createElement('div'); d.className='toast-item'; d.textContent=msg; document.getElementById('toast').appendChild(d); setTimeout(()=>d.remove(),2800); }
+function hash(s){ let h=0; for(let i=0;i<s.length;i++) h=(h*31+s.charCodeAt(i))|0; return Math.abs(h); }
+function fmt(n){ if(n==null) return '—'; return n>=10000? (n/10000).toFixed(2)+'万' : (Math.round(n*100)/100).toLocaleString(); }
+function setOptions(id,list){ const el=document.getElementById(id); el.innerHTML='';
+  if(!list.length){ const o=document.createElement('option'); o.textContent='（无可用项）'; o.disabled=true; el.appendChild(o); return; }
+  list.forEach(x=>{ const o=document.createElement('option'); o.value=x.v; o.textContent=x.t; el.appendChild(o); }); }
+
+/* ---------- 4. 顶部筛选与收敛 ---------- */
+function rebuildGlobalOptions(){
+  const fac=state.factory;
+  const lines=ALL_LINES.filter(l=> fac==='ALL'||l.factoryId===fac);
+  setOptions('gLines', lines.map(l=>({v:l.id,t:l.name})));
+  const lids=state.lineIds.length? state.lineIds : lines.map(l=>l.id);
+  const stations=ALL_STATIONS.filter(s=> lids.includes(s.lineId));
+  setOptions('gStations', stations.map(s=>({v:s.id,t:s.name})));
+  state.lineIds=state.lineIds.filter(id=>lines.some(l=>l.id===id));
+  state.stationIds=state.stationIds.filter(id=>stations.some(s=>s.id===id));
+  setMulti('gLines',state.lineIds); setMulti('gStations',state.stationIds);
+}
+function onGlobalChange(){
+  state.factory=document.getElementById('gFactory').value;
+  state.lineIds=multiValues('gLines'); state.stationIds=multiValues('gStations');
+  rebuildGlobalOptions(); applyConvergence(true);
+}
+function resetGlobal(){
+  state.factory='ALL'; state.lineIds=[]; state.stationIds=[];
+  document.getElementById('gFactory').value='ALL';
+  rebuildGlobalOptions(); applyConvergence(true); toast('已重置全局筛选');
+}
+function availableDimensions(){
+  if(state.stationIds.length) return ['CAMERA'];
+  if(state.lineIds.length) return ['STATION','CAMERA'];
+  return ['LINE','STATION','CAMERA'];
+}
+function objectsForDimension(dim){
+  const fac=state.factory, inScope=x=> fac==='ALL'||x.factoryId===fac;
+  if(dim==='LINE') return ALL_LINES.filter(inScope).filter(l=>!state.lineIds.length||state.lineIds.includes(l.id));
+  if(dim==='STATION'){
+    const lids=state.lineIds.length? state.lineIds : ALL_LINES.filter(inScope).map(l=>l.id);
+    return ALL_STATIONS.filter(inScope).filter(s=>lids.includes(s.lineId)).filter(s=>!state.stationIds.length||state.stationIds.includes(s.id));
+  }
+  let pool=ALL_CAMERAS.filter(inScope);
+  if(state.stationIds.length) pool=pool.filter(c=>state.stationIds.includes(c.stationId));
+  else if(state.lineIds.length) pool=pool.filter(c=>state.lineIds.includes(c.lineId));
+  return pool;
+}
+function dimLabel(d){ return {LINE:'产线',STATION:'工位',CAMERA:'相机'}[d]; }
+function applyConvergence(showToast){
+  const before=state.dimension, dims=availableDimensions();
+  if(!dims.includes(state.dimension)) state.dimension=dims[0];
+  if(before!==state.dimension){ state.objects=[]; if(showToast) toast('对比维度已切换为「'+dimLabel(state.dimension)+'」，请重新勾选对象'); }
+  const sel=document.getElementById('dimension');
+  Array.from(sel.options).forEach(o=>o.disabled=!dims.includes(o.value));
+  sel.value=state.dimension;
+  const valid=objectsForDimension(state.dimension).map(o=>o.id);
+  const removed=state.objects.filter(id=>!valid.includes(id));
+  state.objects=state.objects.filter(id=>valid.includes(id));
+  if(removed.length&&showToast) toast('已移除 '+removed.length+' 个超出范围的对比对象');
+  document.getElementById('dimNote').innerHTML='当前可选维度：<b>'+dims.map(dimLabel).join(' / ')+'</b>'+
+    (state.stationIds.length?'（顶部已选工位，只能对比相机）':state.lineIds.length?'（顶部已选产线，只能对比工位/相机）':'（顶部未限定，三级均可对比）');
+  renderChips(); updateBuckets(); renderAll();
+}
+function onDimensionChange(){
+  const prev=state.dimension; state.dimension=document.getElementById('dimension').value;
+  if(prev!==state.dimension){ state.objects=[]; toast('对比维度已切换，请重新勾选对象'); }
+  renderChips(); renderAll();
+}
+function renderChips(){
+  const box=document.getElementById('chips'); box.innerHTML='';
+  const list=objectsForDimension(state.dimension), empty=document.getElementById('objEmpty');
+  if(!list.length){ empty.style.display='block'; empty.textContent='当前范围下该维度没有可用对象，请调整顶部筛选或对比维度。'; return; }
+  empty.style.display='none';
+  list.forEach((o,i)=>{
+    const on=state.objects.includes(o.id);
+    const b=document.createElement('div');
+    b.className='chip'+(on?' on':'');
+    b.innerHTML='<span class="dot" style="background:'+(on?'#fff':PALETTE[i%PALETTE.length])+'"></span>'+o.name;
+    b.onclick=()=>toggleObject(o.id); box.appendChild(b);
+  });
+}
+function toggleObject(id){
+  const i=state.objects.indexOf(id);
+  if(i>=0) state.objects.splice(i,1);
+  else { if(state.objects.length>=MAX_SERIES){ toast('最多同时对比 '+MAX_SERIES+' 个对象'); return; } state.objects.push(id); }
+  renderChips(); renderAll();
+}
+
+/* ---------- 5. 缺陷类型选择器 ---------- */
+function typeCountInScope(t){
+  // 按当前范围对类型数量做确定性缩放，模拟"当前范围下的数量"
+  const base=DEFECT_TYPES.find(x=>x[0]===t)?.[1]||0;
+  const scopeFactor=(state.stationIds.length?0.18: state.lineIds.length?0.42: state.factory==='ALL'?1:0.55);
+  return Math.max(1,Math.round(base*scopeFactor));
+}
+function togglePicker(e){ e.stopPropagation(); document.getElementById('pickerPanel').classList.toggle('open'); renderTypeList(); }
+document.addEventListener('click',e=>{
+  const p=document.getElementById('picker');
+  if(p && !p.contains(e.target)) document.getElementById('pickerPanel').classList.remove('open');
+});
+function renderTypeList(){
+  const kw=document.getElementById('typeSearch').value.trim().toLowerCase();
+  const box=document.getElementById('typeList'); box.innerHTML='';
+  const list=DEFECT_TYPES.filter(([n])=>!kw||n.toLowerCase().includes(kw));
+  if(!list.length){ box.innerHTML='<div class="pitem"><span class="nm" style="color:#6b7280">无匹配类型</span></div>'; }
+  list.forEach(([name])=>{
+    const on=state.types.includes(name);
+    const full=!on && state.types.length>=MAX_SERIES;
+    const d=document.createElement('label');
+    d.className='pitem'+(full?' disabled':'');
+    d.innerHTML='<input type="checkbox" '+(on?'checked':'')+'>'+
+      '<span class="nm" title="'+name+'">'+name+'</span>'+
+      '<span class="num">'+typeCountInScope(name).toLocaleString()+'</span>';
+    d.onclick=ev=>{ ev.preventDefault(); if(full){ toast('最多同时对比 '+MAX_SERIES+' 个类型'); return; } toggleType(name); };
+    box.appendChild(d);
+  });
+  document.getElementById('typeFoot').textContent='已选 '+state.types.length+' 个';
+  document.getElementById('typeCnt').textContent=state.types.length+' / '+DEFECT_TYPES.length;
+}
+function toggleType(name){
+  const i=state.types.indexOf(name);
+  if(i>=0) state.types.splice(i,1);
+  else { if(state.types.length>=MAX_SERIES){ toast('最多同时对比 '+MAX_SERIES+' 个类型'); return; } state.types.push(name); }
+  renderTypeList(); renderTypeTags(); renderAll();
+}
+function selectAllTypes(){
+  const sorted=[...DEFECT_TYPES].sort((a,b)=>typeCountInScope(b[0])-typeCountInScope(a[0]));
+  state.types=sorted.slice(0,MAX_SERIES).map(x=>x[0]);
+  toast('已选数量最多的 '+MAX_SERIES+' 个类型（共 '+DEFECT_TYPES.length+' 种）');
+  renderTypeList(); renderTypeTags(); renderAll();
+}
+function selectTopTypes(n){
+  const sorted=[...DEFECT_TYPES].sort((a,b)=>typeCountInScope(b[0])-typeCountInScope(a[0]));
+  state.types=sorted.slice(0,n).map(x=>x[0]);
+  toast('已选数量 TOP'+n+' 类型');
+  renderTypeList(); renderTypeTags(); renderAll();
+}
+function clearTypes(){ state.types=[]; renderTypeList(); renderTypeTags(); renderAll(); }
+function renderTypeTags(){
+  const box=document.getElementById('typeTags'); box.innerHTML='';
+  state.types.forEach(t=>{
+    const s=document.createElement('span'); s.className='tag';
+    s.innerHTML=t+'<i onclick="toggleType(\''+t.replace(/'/g,"\\'")+'\')">×</i>';
+    box.appendChild(s);
+  });
+}
+function setSeriesBy(s){
+  state.seriesBy=s;
+  document.querySelectorAll('#seriesBySeg button').forEach(b=>b.classList.toggle('on',b.dataset.s===s));
+  renderAll();
+}
+
+/* ---------- 6. 时间桶 ---------- */
+function updateBuckets(){
+  const g=state.gran, cfg=GRANS[g];
+  document.getElementById('rangeStart').value=cfg.start;
+  document.getElementById('rangeEnd').value=cfg.end;
+  document.getElementById('granHint').textContent=cfg.hint;
+  let b=[];
+  switch(g){
+    case 'HOUR': for(let h=0;h<24;h++) b.push(String(h).padStart(2,'0')+':00'); break;
+    case 'SHIFT': for(let d=0;d<14;d++){ const dt=new Date(2026,11,11-d); const md=String(dt.getMonth()+1).padStart(2,'0')+'-'+String(dt.getDate()).padStart(2,'0'); b.unshift(md+' 白'); b.unshift(md+' 夜'); } break;
+    case 'DAY': for(let d=0;d<30;d++){ const dt=new Date(2026,11,11-d); b.unshift(String(dt.getMonth()+1).padStart(2,'0')+'-'+String(dt.getDate()).padStart(2,'0')); } break;
+    case 'WEEK': for(let w=0;w<12;w++){ const dt=new Date(2026,11,7-w*7); b.unshift('第'+isoWeek(dt)+'周'); } break;
+    case 'MONTH': b=['2026-07','2026-08','2026-09','2026-10','2026-11','2026-12']; break;
+    case 'QUARTER': b=['2025-Q1','2025-Q2','2025-Q3','2025-Q4','2026-Q1','2026-Q2','2026-Q3','2026-Q4']; break;
+  }
+  state.buckets=b;
+}
+function isoWeek(d){ const t=new Date(d); t.setHours(0,0,0,0); t.setDate(t.getDate()+4-(t.getDay()||7)); const y=t.getFullYear(), s=new Date(y,0,1); return Math.ceil((((t-s)/86400000)+1)/7); }
+
+/* ---------- 7. 切换 ---------- */
+function switchMetric(m){
+  state.metric=m;
+  document.querySelectorAll('.side-item').forEach(b=>b.classList.toggle('active',b.dataset.metric===m));
+  const isType=m==='DEFECT_TYPE';
+  document.getElementById('typePanel').style.display=isType?'block':'none';
+  document.getElementById('timeNo').textContent=isType?'3':'2';
+  document.getElementById('toolNo').textContent=isType?'4':'3';
+  document.getElementById('tblNo').textContent=isType?'5':'4';
+  document.getElementById('seriesByHint').textContent=isType?(state.seriesBy==='TYPE'?'当前：每条系列 = 1 个缺陷类型（对象作为范围合并）':'当前：每条系列 = 1 个对比对象（类型合并求和）'):'';
+  if(isType && !state.types.length){ state.types=DEFECT_TYPES.slice(0,3).map(x=>x[0]); renderTypeTags(); }
+  renderTypeList(); renderAll();
+}
+function setGran(g){ state.gran=g; document.querySelectorAll('#granSeg button').forEach(b=>b.classList.toggle('on',b.dataset.g===g)); updateBuckets(); renderAll(); }
+function setChartType(t){ state.chartType=t; document.querySelectorAll('#chartSeg button').forEach(b=>b.classList.toggle('on',b.dataset.t===t)); renderAll(); }
+document.getElementById('showValues').addEventListener('change',e=>{ state.showValues=e.target.checked; renderAll(); });
+function toggleCol(c){ state.cols[c]=!state.cols[c]; document.getElementById('col_'+c).classList.toggle('on',state.cols[c]); renderTable(); }
+function setRowBy(r){ state.rowBy=r; document.querySelectorAll('#rowBySeg button').forEach(b=>b.classList.toggle('on',b.dataset.r===r)); renderTable(); }
+
+/* ---------- 8. 数据生成 ---------- */
+function nameOf(id){ const all=[...ALL_LINES,...ALL_STATIONS,...ALL_CAMERAS]; return (all.find(x=>x.id===id)||{name:id}).name; }
+function baseDetect(key){ return 800+(hash(key)%9)*120; }
+function genSeries(){
+  const buckets=state.buckets, metric=state.metric;
+  // 缺陷类型报表
+  if(metric==='DEFECT_TYPE'){
+    if(state.seriesBy==='TYPE'){
+      return state.types.map((t,si)=>({
+        name:t, color:PALETTE[si%PALETTE.length],
+        values:buckets.map((b,bi)=>Math.round(typeCountInScope(t)/12*(0.7+(hash(b+t)%60)/100)))
+      }));
+    }
+    return state.objects.map((id,si)=>({
+      name:nameOf(id), color:PALETTE[si%PALETTE.length],
+      values:buckets.map((b,bi)=>Math.round(state.types.reduce((a,t)=>a+typeCountInScope(t)/12*(0.7+(hash(b+t+id)%60)/100),0)))
+    }));
+  }
+  return state.objects.map((id,si)=>{
+    const seed=hash(id+metric);
+    const values=buckets.map((b,bi)=>{
+      const den=Math.round(baseDetect(id+b)+bi*35+(hash(b+id)%7)*60);
+      if(metric==='DETECT') return den;
+      if(metric==='DEFECT') return Math.round(den*(0.006+(hash(b+'d'+id)%40)/10000));
+      if(metric==='NG_RATE'){
+        if(bi===2&&si===0) return null;
+        return +((0.6+(hash(b+'r'+id)%35)/10)).toFixed(2);
+      }
+      return 0;
+    });
+    return { name:nameOf(id), color:PALETTE[si%PALETTE.length], values };
+  });
+}
+
+/* ---------- 9. 渲染图表 ---------- */
+let chart=null;
+function renderAll(){
+  const series=genSeries();
+  document.getElementById('caliber').textContent='口径说明：'+METRICS[state.metric].note;
+  const isRealtime=state.gran==='HOUR';
+  const dsTag=document.getElementById('dsTag');
+  dsTag.className='ds-tag'+(isRealtime?' rt':'');
+  dsTag.innerHTML=isRealtime?'数据来源：<b>实时计算</b>（今日数据，预聚合未覆盖）':'数据来源：<b>预聚合</b> · '+GRANS[state.gran].ds+' · 水位 2026-12-10';
+  renderSummary(series);
+  renderTable();
+  if(typeof echarts==='undefined'){ renderFallback(series); return; }
+  document.getElementById('chart').style.display='block';
+  document.getElementById('chartFallback').style.display='none';
+  if(!chart) chart=echarts.init(document.getElementById('chart'));
+  const isRate=state.metric==='NG_RATE';
+  if(!series.length){
+    chart.clear();
+    chart.setOption({title:{text: state.metric==='DEFECT_TYPE'?'请至少选择 1 个缺陷类型':'请至少勾选 1 个对比对象',left:'center',top:'middle',textStyle:{color:'#9ca3af',fontSize:14,fontWeight:'normal'}}},true);
+    return;
+  }
+  chart.setOption({
+    color:series.map(s=>s.color),
+    tooltip:{ trigger:'axis', axisPointer:{type:state.chartType==='bar'?'shadow':'line'},
+      formatter:params=>{ if(!params.length) return ''; let h='<b>'+params[0].axisValue+'</b>';
+        params.forEach(p=>{ h+='<br/>'+p.marker+p.seriesName+'：'+(p.value==null?'—':p.value+(isRate?'%':'')); }); return h; } },
+    legend:{ data:series.map(s=>s.name), top:0, type:'scroll', textStyle:{color:'#4b5563'} },
+    grid:{ left:56, right:24, top:38, bottom:40 },
+    xAxis:{ type:'category', name:'（'+GRANS[state.gran].label+'）', nameLocation:'end', data:state.buckets,
+      axisLine:{lineStyle:{color:'#cbd5e1'}}, axisLabel:{color:'#6b7280'} },
+    yAxis:{ type:'value', name:isRate?'NG率（%）':'数量（'+METRICS[state.metric].unit+'）',
+      splitLine:{lineStyle:{color:'#eef1f6',type:'dashed'}}, axisLabel:{color:'#6b7280'} },
+    series:series.map(s=>({ name:s.name, type:state.chartType, data:s.values, smooth:true, symbol:'circle', symbolSize:6,
+      connectNulls:false, barMaxWidth:26,
+      label:{ show:state.showValues, position:'top', color:'#374151', fontSize:10, formatter:p=>p.value==null?'':(p.value+(isRate?'%':'')) },
+      emphasis:{ focus:'series' } }))
+  },true);
+}
+function renderSummary(series){
+  const all=series.flatMap(s=>s.values).filter(v=>v!=null);
+  const isRate=state.metric==='NG_RATE', suf=isRate?'%':'';
+  if(!all.length){ ['sumTotal','sumPeak','sumAvg','sumMom'].forEach(id=>document.getElementById(id).textContent='—'); return; }
+  const total=all.reduce((a,b)=>a+b,0), peak=Math.max(...all), avg=total/all.length;
+  const last=state.buckets.length-1, prev=last-1;
+  const cur=series.map(s=>s.values[last]).filter(v=>v!=null).reduce((a,b)=>a+b,0);
+  const pre=series.map(s=>s.values[prev]).filter(v=>v!=null).reduce((a,b)=>a+b,0);
+  const mom=pre?((cur-pre)/pre*100):null;
+  document.getElementById('sumTotal').textContent=fmt(total)+suf;
+  document.getElementById('sumPeak').textContent=fmt(peak)+suf;
+  document.getElementById('sumAvg').textContent=fmt(avg)+suf;
+  document.getElementById('sumMom').textContent=mom==null?'—':(mom>0?'+':'')+mom.toFixed(1)+'%';
+}
+function renderFallback(series){
+  document.getElementById('chart').style.display='none';
+  const box=document.getElementById('chartFallback'); box.style.display='block';
+  let html='<div>⚠ 图表库加载失败（可能无外网）。已降级为数据表格，联动与指标逻辑不受影响。</div>';
+  html+='<table class="cmp"><thead><tr><th>时间桶</th>'+series.map(s=>'<th>'+s.name+'</th>').join('')+'</tr></thead><tbody>';
+  state.buckets.forEach((b,i)=>{ html+='<tr><td>'+b+'</td>'+series.map(s=>'<td>'+(s.values[i]==null?'—':s.values[i])+'</td>').join('')+'</tr>'; });
+  html+='</tbody></table>'; box.innerHTML=html;
+}
+
+/* ---------- 10. 多指标表格（V2.0 新增） ---------- */
+function rowKeys(){
+  if(state.rowBy==='OBJECT'){
+    if(state.metric==='DEFECT_TYPE' && state.seriesBy==='TYPE') return state.types.map(t=>({key:t,name:t}));
+    return state.objects.map(id=>({key:id,name:nameOf(id)}));
+  }
+  return state.buckets.map((b,i)=>({key:b,name:b,idx:i}));
+}
+function rowMetrics(rk){
+  const seed=hash(rk.key);
+  const den=Math.round(baseDetect(rk.key)*state.buckets.length*(0.8+(seed%40)/100));
+  const ng=Math.round(den*(0.006+(hash(rk.key+'ng')%40)/10000));
+  const defect=Math.round(den*(0.008+(hash(rk.key+'df')%50)/10000));
+  const top=DEFECT_TYPES.slice(0,3).map(([t])=>({type:t,count:Math.round(typeCountInScope(t)/20*(0.6+(hash(rk.key+t)%60)/100))}));
+  return { detect:den, defect, ng, ngRate: den? +(ng/den*100).toFixed(2) : null, top };
+}
+function renderTable(){
+  const box=document.getElementById('tableBox');
+  const rows=rowKeys();
+  const cols=state.cols;
+  if(!rows.length || (!cols.DETECT&&!cols.DEFECT&&!cols.NG_RATE&&!cols.TOP)){
+    box.innerHTML='<div class="tbl-empty">请至少勾选 1 个对比对象与 1 个指标列</div>';
+    document.getElementById('tblNote').textContent='';
+    return;
+  }
+  const data=rows.map(r=>({...r, m:rowMetrics(r)}));
+  const head=['<th>'+(state.rowBy==='OBJECT'?(state.metric==='DEFECT_TYPE'&&state.seriesBy==='TYPE'?'缺陷类型':'对比对象'):'时间桶')+'</th>'];
+  if(cols.DETECT) head.push('<th>检测总数</th>');
+  if(cols.DEFECT) head.push('<th>缺陷数</th>');
+  if(cols.NG_RATE) head.push('<th>NG率</th>');
+  if(cols.TOP) head.push('<th>TOP3 缺陷类型</th>');
+  const body=data.map(r=>{
+    let tds='<td>'+r.name+'</td>';
+    if(cols.DETECT) tds+='<td>'+fmt(r.m.detect)+'</td>';
+    if(cols.DEFECT) tds+='<td>'+fmt(r.m.defect)+'</td>';
+    if(cols.NG_RATE) tds+='<td class="rate">'+(r.m.ngRate==null?'—':r.m.ngRate+'%')+'</td>';
+    if(cols.TOP) tds+='<td class="top">'+r.m.top.map(x=>x.type+' '+x.count).join(' / ')+'</td>';
+    return '<tr>'+tds+'</tr>';
+  }).join('');
+  // 合计：数量 SUM；NG率加权（ΣNG/Σ检测），不是算术平均
+  const sumDetect=data.reduce((a,r)=>a+r.m.detect,0), sumDefect=data.reduce((a,r)=>a+r.m.defect,0), sumNg=data.reduce((a,r)=>a+r.m.ng,0);
+  let fts='<td>合计</td>';
+  if(cols.DETECT) fts+='<td>'+fmt(sumDetect)+'</td>';
+  if(cols.DEFECT) fts+='<td>'+fmt(sumDefect)+'</td>';
+  if(cols.NG_RATE) fts+='<td class="rate">'+(sumDetect? (sumNg/sumDetect*100).toFixed(2)+'%':'—')+'</td>';
+  if(cols.TOP) fts+='<td class="top">—</td>';
+  box.innerHTML='<table class="cmp"><thead><tr>'+head.join('')+'</tr></thead><tbody>'+body+'</tbody><tfoot><tr>'+fts+'</tr></tfoot></table>';
+  document.getElementById('tblNote').textContent='合计口径：数量类直接求和；NG率 = ΣNG ÷ Σ检测（加权），不是各行 NG率的算术平均；TOP3 类型不合计。';
+}
+
+/* ---------- 11. 打印 ---------- */
+function doPrint(){ toast('已调起打印（仅输出标题 + 图表 + 表格）'); setTimeout(()=>window.print(),200); }
+
+/* ---------- 12. 初始化 ---------- */
+(function init(){
+  rebuildGlobalOptions();
+  state.dimension='STATION';
+  state.objects=objectsForDimension('STATION').slice(0,2).map(o=>o.id);
+  state.types=DEFECT_TYPES.slice(0,3).map(x=>x[0]);
+  applyConvergence(false);
+  renderTypeList(); renderTypeTags();
+})();
+</script>
+</body>
+</html>
