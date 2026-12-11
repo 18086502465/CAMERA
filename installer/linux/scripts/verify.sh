@@ -904,6 +904,15 @@ P1_RULES="$(db_query "SELECT COUNT(*) FROM sys_alert_rule WHERE rule_key IN ('sy
 check "P1 告警规则齐全" "$([[ "$P1_RULES" == "3" ]] && echo true || echo false)" \
       "system.task-stale / system.slow-query / business.test-camera-production = ${P1_RULES:-读取失败}/3"
 
+# ⑤ 异常事件唯一键（2026-12-11 告警解除失效修复）：必须是 uk_source_type(source_key,event_type)。
+#   旧的三列键 uk_source_type_open 允许「一条未解决 + 一条已解决」并存，未解决行转已解决时
+#   撞历史已解决行 → markRecovered 恒返回 0 → 告警永远解除不了（现场 P0，且失败完全静默）。
+#   判红即表示 15_exception_event_uk.sql 未执行 —— 只发版不执行 SQL 问题会原样保留。
+UK_NEW="$(db_query "SELECT COUNT(DISTINCT INDEX_NAME) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='sys_exception_event' AND index_name='uk_source_type' AND non_unique=0;" || echo "")"
+UK_OLD="$(db_query "SELECT COUNT(DISTINCT INDEX_NAME) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='sys_exception_event' AND index_name='uk_source_type_open';" || echo "")"
+check "异常事件唯一键已更新" "$([[ "$UK_NEW" == "1" && "$UK_OLD" == "0" ]] && echo true || echo false)" \
+      "uk_source_type=${UK_NEW:-读取失败}（应 1），旧键 uk_source_type_open=${UK_OLD:-读取失败}（应 0）—— 旧键在则 15_exception_event_uk.sql 未执行，告警无法自动解除"
+
 # --- 8. 图片超量快速拒绝 -----------------------------------------------------
 OVER_CODE=$(http_code -X POST -H "X-Image-Count: 101" \
   -H "X-Device-Id: ${DEV_CAMERA_CODE}" -H "Authorization: Bearer dev-token" \

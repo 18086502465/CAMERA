@@ -341,15 +341,18 @@ REQUIRED_SQL=(
   13_perf_index.sql
   # 2026-12-11 页面页签配置化：sys_page_tab 建表 + 7 个内置页签（幂等）。
   14_page_tab.sql
+  # 2026-12-11 告警解除失效修复：合并重复行 + 唯一键改 (source_key,event_type)（幂等）。
+  # ★ 会 DELETE 重复行，部署时必须先备份 sys_exception_event，详见脚本头部注释。
+  15_exception_event_uk.sql
 )
 log "⑥ 复制建库脚本"
 install -m 0644 "${BACKEND_DIR}/src/main/resources/sql/deploy/"*.sql "${STAGE_DIR}/sql/"
 for _sql in "${REQUIRED_SQL[@]}"; do
-  [[ -f "${STAGE_DIR}/sql/${_sql}" ]] || die "建库脚本缺少 ${_sql}（应为 ${#REQUIRED_SQL[@]} 份，01→05 建库 + 06→14 幂等补丁）"
+  [[ -f "${STAGE_DIR}/sql/${_sql}" ]] || die "建库脚本缺少 ${_sql}（应为 ${#REQUIRED_SQL[@]} 份，01→05 建库 + 06→15 幂等补丁）"
 done
 SQL_COUNT=$(find "${STAGE_DIR}/sql" -name "*.sql" | wc -l | tr -d ' ')
 [[ "$SQL_COUNT" -eq "${#REQUIRED_SQL[@]}" ]] || die "建库脚本应为 ${#REQUIRED_SQL[@]} 个，实际 ${SQL_COUNT} 个"
-ok "建库脚本 ${SQL_COUNT} 个（01→05 建库 + 06→14 补丁）"
+ok "建库脚本 ${SQL_COUNT} 个（01→05 建库 + 06→15 补丁）"
 
 log "⑦ 复制 Linux 部署脚本与 systemd unit"
 install -m 0755 "${LINUX_DIR}/scripts/"*.sh "${STAGE_DIR}/scripts/"
