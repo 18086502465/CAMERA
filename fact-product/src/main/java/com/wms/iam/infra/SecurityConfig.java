@@ -311,7 +311,6 @@ public class SecurityConfig {
                     "/api/v1/config/**",
                     "/api/v1/system/**",
                     "/api/v1/analytics/**",
-                    "/api/v1/defect-images/recent",
                     "/api/v1/defect-images/history",
                     "/api/v1/defect-images/camera-summaries",
                     // 2026-11-14：图像记录页下拉选项（缺陷类型/分辨率），只读聚合查询

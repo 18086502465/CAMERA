@@ -17,10 +17,6 @@ export const getRecognizeStats = () => request({ url: '/cameras/recognize-stats'
 export const getCameraImages = (cameraName, limit = 5) =>
   request({ url: `/v1/camera/images/${encodeURIComponent(cameraName)}`, method: 'get', params: { limit } })
 
-// 新版缺陷图片记录：图像记录页和相机状态页复用
-export const getRecentDefectImages = (params = {}) =>
-  request({ url: '/v1/defect-images/recent', method: 'get', params })
-
 // 按相机聚合图像记录：返回每台相机的总图片数、严重度统计和最近图片
 export const getDefectImageCameraSummaries = (params = {}) =>
   request({ url: '/v1/defect-images/camera-summaries', method: 'get', params })

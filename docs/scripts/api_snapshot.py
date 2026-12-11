@@ -63,7 +63,6 @@ ENDPOINTS = [
     ('analytics_agg_schedule',   '/api/v1/analytics/aggregation/schedule'),
     ('di_camera_summaries', '/api/v1/defect-images/camera-summaries'),
     ('di_history',     '/api/v1/defect-images/history'),
-    ('di_recent',      '/api/v1/defect-images/recent'),
     ('detection_query','/api/detection-history/query'),
     ('sys_settings',   '/api/v1/system/settings'),
     ('server_metrics', '/api/v1/system/server/metrics'),

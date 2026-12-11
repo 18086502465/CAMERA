@@ -225,28 +225,6 @@ public class DefectImageController {
     }
 
     /**
-     * GET /api/v1/defect-images/recent
-     * 查询最近缺陷图片，用于图像记录和相机状态页复用。
-     */
-    @GetMapping("/recent")
-    public ResultVO<List<Map<String, Object>>> recent(
-            @RequestParam(required = false, defaultValue = "1000") Integer limit,
-            @RequestParam(required = false) String cameraId,
-            @RequestParam(required = false) String cameraName,
-            @RequestParam(required = false) Integer factoryId,
-            @RequestParam(required = false) Integer lineId,
-            @RequestParam(required = false) Integer stationId,
-            @RequestParam(required = false) String keyword,
-            @RequestParam(required = false) String severity,
-            @RequestParam(required = false) String defectType,
-            @RequestParam(required = false) String resolution,
-            @RequestParam(required = false) @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime startTime,
-            @RequestParam(required = false) @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime endTime) {
-        return ResultVO.success(defectImageService.listRecent(limit, cameraId, cameraName, factoryId, lineId, stationId,
-                keyword, severity, defectType, resolution, startTime, endTime));
-    }
-
-    /**
      * GET /api/v1/defect-images/camera-summaries
      * 按相机聚合图片数量和最近图片，用于图像记录页一行一个相机对象展示。
      */

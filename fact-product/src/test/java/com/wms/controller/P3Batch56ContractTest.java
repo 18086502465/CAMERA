@@ -91,7 +91,7 @@ class P3Batch56ContractTest {
     }
 
     @Test
-    @DisplayName("defect-images/recent: 返回数组")
+    @DisplayName("listRecent 底层查询: 返回数组（对外 /recent 端点已于 2026-12-11 清理，此处保留底层能力契约）")
     void recentStructure() {
         when(defectImageRepository.listRecentImages(any(), any(), any(), any(), any(), any(), any(),
                 any(), any(), any(), any(), any(), any())).thenReturn(Collections.emptyList());
