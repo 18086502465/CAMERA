@@ -46,6 +46,7 @@ export function useCameraStatusTable({
       if (uploadFilter.value !== 'all' && row.uploadState !== uploadFilter.value) return false
       if (keyword) {
         const haystack = [
+          row.lineName,
           row.cameraName,
           row.cameraCode,
           row.stationName,

@@ -16,20 +16,15 @@
       <el-card shadow="never" class="kpi success"><span>运行中</span><strong>{{ stats.running }}</strong></el-card>
       <el-card shadow="never" class="kpi warning"><span>上传延迟/离线</span><strong>{{ stats.uploadDelay + stats.uploadOffline }}</strong></el-card>
       <el-card shadow="never" class="kpi danger"><span>故障/离线</span><strong>{{ stats.fault + stats.offline }}</strong></el-card>
-      <!-- 两个「累计」指标取自 camera-summaries，该接口不带时间参数 → 统计全部历史。
+      <!-- 「累计图片」取自 camera-summaries，该接口不带时间参数 → 统计全部历史。
            文案必须写「累计」：曾叫「近批次」，与产线统计的时间窗口径对不上（4337 vs 2411）。 -->
       <el-card shadow="never" class="kpi" title="该相机自首次上报以来的全部图片数（不受时间窗限制）"><span>累计图片</span><strong>{{ stats.imageCount }}</strong></el-card>
-      <el-card shadow="never" class="kpi danger" title="该相机自首次上报以来的全部高危缺陷数（不受时间窗限制）"><span>累计高危缺陷</span><strong>{{ stats.highCount }}</strong></el-card>
     </div>
 
-    <p class="kpi-note">「累计」两项统计该相机自首次上报以来的全部历史（含测试相机），不受「产线统计」时间范围限制，两处数字不能直接对比。</p>
-    <!-- ★ 2026-11-18 评审 S-09：现场设备端上报的 severity 恒为 HIGH，
-         此时「高危缺陷 = 缺陷总数」是**设备侧**现状，不是真实风险分布 → 给出说明，
-         避免用户把 100% 当成"全部是高危缺陷"。服务端分级逻辑本身是正确的。 -->
-    <p v-if="severityAllHigh" class="kpi-note warn">
-      当前所有缺陷的严重度都被上报为「高危」，因此「累计高危缺陷」等于「累计缺陷数」，**不代表真实风险分布**。
-      这是设备端严重度分级的现状（系统侧分级逻辑正常），需要在设备/算法侧修复后才能区分高/中/低。
-    </p>
+    <p class="kpi-note">「累计图片」统计该相机自首次上报以来的全部历史（含测试相机），不受「产线统计」时间范围限制，两处数字不能直接对比。</p>
+    <!-- ★ 2026-12-11：原「累计高危缺陷」卡片与随附的严重度说明已按需求删除。
+         现场设备端上报的 severity 恒为 HIGH（实测近 7 天 100%），该指标等于缺陷总数、
+         没有信息量；逐相机的严重度仍可在下方表格「严重度」列查看。 -->
 
     <el-card shadow="never" class="table-card">
       <template #header>
@@ -44,7 +39,7 @@
           v-model="searchKeyword"
           clearable
           class="toolbar-search"
-          placeholder="搜索相机名称、设备编号、工位、故障信息"
+          placeholder="搜索产线、相机名称、设备编号、工位、故障信息"
           @input="tablePage = 1"
         />
         <el-select v-model="statusFilter" class="toolbar-select" placeholder="运行状态" @change="tablePage = 1">
@@ -73,6 +68,11 @@
 
       <EmptyState v-if="loadError && !loading" type="error" title="相机状态加载失败" :text="loadError" />
       <el-table v-else :data="pagedRows" v-loading="loading" stripe border style="width: 100%">
+        <!-- ★ 2026-12-11：产线列置于第一字段。数据来自 /cameras/options 的 lineName
+             （后端 enrichCameraDimensions 已按 dim_production_line 填充），未配置时显示「未配置产线」。 -->
+        <el-table-column label="产线" min-width="130" fixed show-overflow-tooltip>
+          <template #default="{ row }"><span :class="{ muted: !row.lineName }">{{ row.lineName || '未配置产线' }}</span></template>
+        </el-table-column>
         <el-table-column prop="cameraName" label="相机名称" min-width="130" fixed />
         <el-table-column prop="stationName" label="工位名称" min-width="130" />
         <el-table-column prop="cameraCode" label="相机编号" width="130" />
@@ -179,12 +179,6 @@ let timer = null
 
 const sameId = (a, b) => String(a ?? '') === String(b ?? '')
 const { filteredRows, pagedRows, stats } = useCameraStatusTable({ rows, tablePage, tablePageSize, searchKeyword, statusFilter, uploadFilter, abnormalFirst, filterParams, sameId })
-
-/** ★ S-09：范围内有高危、但一条中/低危都没有 → 严重度维度无区分度，需要说明 */
-const severityAllHigh = computed(() =>
-  Number(stats.value?.highCount || 0) > 0
-  && Number(stats.value?.mediumCount || 0) === 0
-  && Number(stats.value?.lowCount || 0) === 0)
 
 const toTimeText = (value) => {
   if (!value) return ''
@@ -311,6 +305,9 @@ const normalizeRows = (list) => {
     ...item,
     cameraCode,
     cameraName,
+    // ★ 2026-12-11：产线列取 lineName（后端已按 dim_production_line 填充）；
+    //   名称缺失时退回产线编码，都没有则留空由模板显示「未配置产线」。
+    lineName: String(item.lineName || item.lineCode || '').trim(),
     stationName: stationLabel(item),
     productName: item.productName || '-',
     reportTime,
@@ -471,9 +468,8 @@ onBeforeUnmount(() => { if (timer) window.clearInterval(timer) })
 .page-head p { margin: 0; color: var(--color-text-secondary); font-size: 14px; }
 .head-actions { display: flex; align-items: center; gap: 10px; }
 .image-link { text-decoration: none; color: var(--color-primary); font-size: 13px; font-weight: 700; padding: 8px 12px; border-radius: 8px; background: var(--color-primary-bg); }
-.kpi-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+.kpi-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
 .kpi-note { margin: -4px 0 12px; color: var(--color-text-secondary); font-size: 12px; line-height: 1.6; }
-.kpi-note.warn { color: var(--color-warning, #b45309); margin-top: -8px; }
 .kpi { border: 1px solid var(--color-border); border-radius: 14px; }
 .kpi span { display: block; color: var(--color-text-secondary); font-size: 13px; margin-bottom: 8px; }
 .kpi strong { display: block; color: var(--color-text); font-size: 28px; line-height: 1; }
