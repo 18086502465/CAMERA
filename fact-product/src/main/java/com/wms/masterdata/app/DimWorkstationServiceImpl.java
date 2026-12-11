@@ -26,4 +26,20 @@ public class DimWorkstationServiceImpl extends ServiceImpl<DimWorkstationMapper,
         wrapper.eq(DimWorkstation::getLineId, lineId);
         return list(wrapper);
     }
+
+    @Override
+    public DimWorkstation findByLineAndCodeIncludingDeleted(Integer lineId, String stationCode) {
+        if (lineId == null || stationCode == null || stationCode.trim().isEmpty()) {
+            return null;
+        }
+        return baseMapper.findByLineAndCodeIncludingDeleted(lineId, stationCode.trim());
+    }
+
+    @Override
+    public boolean reviveWorkstation(Integer stationId, String stationName, Integer cameraId) {
+        if (stationId == null) {
+            return false;
+        }
+        return baseMapper.reviveWorkstation(stationId, stationName, cameraId) > 0;
+    }
 }

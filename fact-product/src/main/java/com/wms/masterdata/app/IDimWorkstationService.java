@@ -19,4 +19,8 @@ public interface IDimWorkstationService extends IService<DimWorkstation> {
      * 根据产线ID查询工位列表
      */
     List<DimWorkstation> getByLineId(Long lineId);
+
+    DimWorkstation findByLineAndCodeIncludingDeleted(Integer lineId, String stationCode);
+
+    boolean reviveWorkstation(Integer stationId, String stationName, Integer cameraId);
 }

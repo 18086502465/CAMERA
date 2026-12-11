@@ -8,6 +8,7 @@ import com.wms.shared.common.PageParams;
 import com.wms.shared.common.ResultVO;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.dao.DuplicateKeyException;
 import com.wms.masterdata.infra.repository.MasterDataRepository;
 import org.springframework.web.bind.annotation.*;
 
@@ -57,12 +58,46 @@ public class DimFactoryController {
         return ResultVO.success(factoryService.getById(id));
     }
 
+    /**
+     * 新增工厂（编码唯一）。
+     *
+     * <p>★ 2026-12-11 修复：工厂是<b>逻辑删除</b>，但 {@code uk_factory_code(factory_code)}
+     * 不含 {@code is_deleted} —— 重建已删工厂必然撞唯一键，全局异常处理器翻成「数据访问层异常」。
+     * 与产线 ZK19 / 工位同构，改为「已删原位复活 / 有效重复业务提示 / 新编码 INSERT」三档。
+     */
     @PostMapping
     public ResultVO<String> create(@RequestBody DimFactory factory) {
-        if (factoryService.findByFactoryName(factory.getFactoryName()) != null) {
+        if (factory.getFactoryName() == null || factory.getFactoryName().trim().isEmpty()) {
+            return ResultVO.error("工厂名称不能为空");
+        }
+        if (factory.getFactoryCode() == null || factory.getFactoryCode().trim().isEmpty()) {
+            return ResultVO.error("工厂编码不能为空");
+        }
+        // 名称重复（有效行）先挡一道，保持原有提示口径
+        if (factoryService.findByFactoryName(factory.getFactoryName().trim()) != null) {
             return ResultVO.error("工厂名称已存在");
         }
-        factoryService.saveFactory(factory);
+        String code = factory.getFactoryCode().trim();
+        DimFactory existing = factoryService.findByCodeIncludingDeleted(code);
+        if (existing != null) {
+            if (existing.getIsDeleted() == null || existing.getIsDeleted() == 0) {
+                return ResultVO.error("工厂编码已存在：编码唯一，请换一个编码");
+            }
+            factory.setFactoryCode(code);
+            Integer companyId = factory.getCompanyId() == null ? existing.getCompanyId() : factory.getCompanyId();
+            if (!factoryService.reviveFactory(existing.getFactoryId(), factory.getFactoryName().trim(),
+                    companyId, factory.getAddress())) {
+                return ResultVO.fail("恢复已删除工厂失败，请重试");
+            }
+            return ResultVO.success("创建成功（已恢复原有工厂）");
+        }
+        factory.setFactoryCode(code);
+        try {
+            factoryService.saveFactory(factory);
+        } catch (DuplicateKeyException e) {
+            // 并发下两请求都未查到旧行时，DB 唯一键兜底
+            return ResultVO.error("工厂编码已存在：编码唯一，请换一个编码");
+        }
         return ResultVO.success("创建成功");
     }
 

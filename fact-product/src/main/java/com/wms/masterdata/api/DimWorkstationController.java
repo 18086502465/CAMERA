@@ -8,6 +8,7 @@ import com.wms.shared.common.PageParams;
 import com.wms.shared.common.ResultVO;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.wms.masterdata.infra.repository.MasterDataRepository;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
@@ -53,10 +54,42 @@ public class DimWorkstationController {
         return ResultVO.success(workstationService.getById(id));
     }
 
+    /**
+     * 新增工位（同产线编码唯一）。
+     *
+     * <p>★ 2026-12-11 修复：工位是<b>逻辑删除</b>，但 {@code uk_line_station_code(line_id, station_code)}
+     * 不含 {@code is_deleted} —— 重建已删工位必然撞唯一键并翻成「数据访问层异常」。
+     * 与产线 ZK19 / 工厂同构，改为三档：已删原位复活 / 有效重复业务提示 / 新编码 INSERT。
+     */
     @PreAuthorize("hasRole('ADMIN')")
     @PostMapping
     public ResultVO<String> create(@RequestBody DimWorkstation ws) {
-        workstationService.save(ws);
+        if (ws.getLineId() == null || ws.getStationCode() == null || ws.getStationCode().trim().isEmpty()) {
+            return ResultVO.error("所属产线与工位编码不能为空");
+        }
+        if (ws.getStationName() == null || ws.getStationName().trim().isEmpty()) {
+            return ResultVO.error("工位名称不能为空");
+        }
+        String code = ws.getStationCode().trim();
+        DimWorkstation existing = workstationService.findByLineAndCodeIncludingDeleted(ws.getLineId(), code);
+        if (existing != null) {
+            if (existing.getIsDeleted() == null || existing.getIsDeleted() == 0) {
+                return ResultVO.error("工位编码已存在：同一产线下编码唯一，请换一个编码");
+            }
+            ws.setStationCode(code);
+            if (!workstationService.reviveWorkstation(existing.getStationId(),
+                    ws.getStationName().trim(), ws.getCameraId() == null ? existing.getCameraId() : ws.getCameraId())) {
+                return ResultVO.fail("恢复已删除工位失败，请重试");
+            }
+            return ResultVO.success("创建成功（已恢复原有工位）");
+        }
+        ws.setStationCode(code);
+        try {
+            workstationService.save(ws);
+        } catch (DuplicateKeyException e) {
+            // 并发兜底：两个请求都未查到旧行时由 DB 唯一键拦下
+            return ResultVO.error("工位编码已存在：同一产线下编码唯一，请换一个编码");
+        }
         return ResultVO.success("创建成功");
     }
 

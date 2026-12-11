@@ -27,6 +27,22 @@ public class DimFactoryServiceImpl extends ServiceImpl<DimFactoryMapper, DimFact
     }
 
     @Override
+    public DimFactory findByCodeIncludingDeleted(String factoryCode) {
+        if (factoryCode == null || factoryCode.trim().isEmpty()) {
+            return null;
+        }
+        return baseMapper.findByCodeIncludingDeleted(factoryCode.trim());
+    }
+
+    @Override
+    public boolean reviveFactory(Integer factoryId, String factoryName, Integer companyId, String address) {
+        if (factoryId == null) {
+            return false;
+        }
+        return baseMapper.reviveFactory(factoryId, factoryName, companyId, address) > 0;
+    }
+
+    @Override
     public boolean saveFactory(DimFactory factory) {
         if (factory.getCompanyId() == null) {
             factory.setCompanyId(1);
