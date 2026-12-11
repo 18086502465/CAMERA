@@ -339,15 +339,17 @@ REQUIRED_SQL=(
   12_alert_rules_p1.sql
   # 2026-12-10 性能 P1：缺陷图片列表排序覆盖索引 (create_time,upload_time,image_id)（幂等）。
   13_perf_index.sql
+  # 2026-12-11 页面页签配置化：sys_page_tab 建表 + 7 个内置页签（幂等）。
+  14_page_tab.sql
 )
 log "⑥ 复制建库脚本"
 install -m 0644 "${BACKEND_DIR}/src/main/resources/sql/deploy/"*.sql "${STAGE_DIR}/sql/"
 for _sql in "${REQUIRED_SQL[@]}"; do
-  [[ -f "${STAGE_DIR}/sql/${_sql}" ]] || die "建库脚本缺少 ${_sql}（应为 ${#REQUIRED_SQL[@]} 份，01→05 建库 + 06→13 幂等补丁）"
+  [[ -f "${STAGE_DIR}/sql/${_sql}" ]] || die "建库脚本缺少 ${_sql}（应为 ${#REQUIRED_SQL[@]} 份，01→05 建库 + 06→14 幂等补丁）"
 done
 SQL_COUNT=$(find "${STAGE_DIR}/sql" -name "*.sql" | wc -l | tr -d ' ')
 [[ "$SQL_COUNT" -eq "${#REQUIRED_SQL[@]}" ]] || die "建库脚本应为 ${#REQUIRED_SQL[@]} 个，实际 ${SQL_COUNT} 个"
-ok "建库脚本 ${SQL_COUNT} 个（01→05 建库 + 06→13 补丁）"
+ok "建库脚本 ${SQL_COUNT} 个（01→05 建库 + 06→14 补丁）"
 
 log "⑦ 复制 Linux 部署脚本与 systemd unit"
 install -m 0755 "${LINUX_DIR}/scripts/"*.sh "${STAGE_DIR}/scripts/"

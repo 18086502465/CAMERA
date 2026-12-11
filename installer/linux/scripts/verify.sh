@@ -602,6 +602,20 @@ if [[ -n "$TOKEN" ]]; then
           "$([[ -z "$METRICS_ERR" || "$METRICS_ERR" == "null" ]] && echo "OSHI 采集正常" || echo "采集异常：${METRICS_ERR}")"
   fi
 
+  # 页面页签配置（2026-12-11 新增）
+  # 页签已从 Layout.vue 写死改为 sys_page_tab 表驱动，接口挂了前端会退化为
+  # 内置默认页签（不至于白屏），但现场「隐藏某页签」的配置就失效了 ——
+  # 所以要单独验一次：匿名拒绝 + 登录后能拿到页签。
+  PT_ANON=$(http_code "${BASE_URL}/api/v1/system/page-tabs")
+  check "页签配置接口（匿名应被拒）" "$([[ "$PT_ANON" == "403" || "$PT_ANON" == "401" ]] && echo true || echo false)" \
+        "匿名 HTTP ${PT_ANON}（期望 401/403）"
+  PT_JSON=$(curl -s -m 10 -H "Authorization: Bearer ${TOKEN}" \
+    "${BASE_URL}/api/v1/system/page-tabs" 2>/dev/null)
+  PT_COUNT=$(printf '%s' "$PT_JSON" | grep -o '"tabKey"' | wc -l | tr -d ' ')
+  PT_CFG=$(printf '%s' "$PT_JSON" | grep -oE '"configured":(true|false)' | head -1 | cut -d':' -f2)
+  check "页签配置下发" "$([[ "$PT_COUNT" -gt 0 ]] && echo true || echo false)" \
+        "可见页签 ${PT_COUNT} 个，configured=${PT_CFG:-未知}"
+
   # 服务器授权（2026-11-12 新增）
   # 只断言「接口通 + 状态可解析」和「授权不是 INVALID」。
   # MISSING 视为通过：现场可能还没装授权，而默认策略 warn 本来就不阻断 ——
