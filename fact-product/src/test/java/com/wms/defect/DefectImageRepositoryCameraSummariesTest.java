@@ -66,13 +66,16 @@ class DefectImageRepositoryCameraSummariesTest {
                 "image_id BIGINT, defect_type VARCHAR(128), severity VARCHAR(32), " +
                 "severity_level INT, x INT, y INT, width INT, height INT, area INT)");
         jdbc.execute("CREATE TABLE camera_status (" +
-                "camera_code VARCHAR(64) PRIMARY KEY, workstation_id BIGINT, line_id BIGINT, "
+                "camera_code VARCHAR(64) PRIMARY KEY, camera_name VARCHAR(128), status VARCHAR(32), workstation_id BIGINT, line_id BIGINT, "
                 // ★ 2026-11-18 评审 S-05：统计查询已补 `cs.is_active = 1`（排除软删相机）
                 + "is_active INT DEFAULT 1)");
         jdbc.execute("CREATE TABLE dim_workstation (" +
                 "workstation_id BIGINT PRIMARY KEY, station_name VARCHAR(128), station_code VARCHAR(64))");
         jdbc.execute("CREATE TABLE dim_production_line (" +
                 "line_id BIGINT PRIMARY KEY, line_name VARCHAR(128), line_code VARCHAR(64), factory_id BIGINT)");
+        // ★ 2026-12-10 P0-B：listCameraSummaries 主汇总 JOIN dim_factory，H2 需建表才能真跑
+        jdbc.execute("CREATE TABLE dim_factory (" +
+                "factory_id BIGINT PRIMARY KEY, factory_name VARCHAR(128), is_deleted INT DEFAULT 0)");
     }
 
     private long insertImage(String cameraId, String fileName, LocalDateTime createTime,
@@ -120,6 +123,7 @@ class DefectImageRepositoryCameraSummariesTest {
         jdbc.update("INSERT INTO camera_status (camera_code, workstation_id, line_id) VALUES ('CAM2',1,1)");
         jdbc.update("INSERT INTO dim_workstation (workstation_id, station_name, station_code) VALUES (1,'工位1','WS01')");
         jdbc.update("INSERT INTO dim_production_line (line_id, line_name, line_code, factory_id) VALUES (1,'1号线','L01',10)");
+        jdbc.update("INSERT INTO dim_factory (factory_id, factory_name, is_deleted) VALUES (10,'一厂',0)");
     }
 
     private Map<String, List<Map<String, Object>>> query(String keyword, String severity, String defectType,
@@ -197,5 +201,37 @@ class DefectImageRepositoryCameraSummariesTest {
         assertEquals(1, r.size());
         assertEquals("CAM1", r.keySet().iterator().next());
         assertEquals("img1b.jpg", r.get("CAM1").get(0).get("fileName"));
+    }
+
+    // ---------------------------------------------------------------------
+    // ★ 2026-12-10 性能 P0-B：主汇总 listCameraSummaries 去掉外层冗余 GROUP BY。
+    //   内层已按 camera_key 聚合为「每相机一行」，4 个 LEFT JOIN 命中唯一键（一对一），
+    //   去掉外层 GROUP BY/MAX 后：行数不变（每相机一行）、字段值不变。
+    //   下面的测试用 H2 真跑新 SQL，锁住「每相机恰好一行 + 字段正确」这一语义。
+    // ---------------------------------------------------------------------
+
+    @Test
+    @DisplayName("P0-B 主汇总：每相机恰好一行，字段完整（去外层 GROUP BY 后语义不变）")
+    void cameraSummariesOneRowPerCamera() {
+        List<Map<String, Object>> rows = repository.listCameraSummaries(
+                5, null, null, null, null, null, null, null, null, null, null, null,
+                (code, name) -> name);
+
+        assertEquals(2, rows.size(), "两台相机应各返回一行，不应因 JOIN 放大");
+
+        Map<String, Map<String, Object>> byId = new LinkedHashMap<>();
+        for (Map<String, Object> r : rows) {
+            byId.put(String.valueOf(r.get("cameraId")), r);
+        }
+        assertTrue(byId.containsKey("CAM1"));
+        assertTrue(byId.containsKey("CAM2"));
+
+        Map<String, Object> cam1 = byId.get("CAM1");
+        assertEquals(3L, ((Number) cam1.get("imageCount")).longValue(), "CAM1 共 3 张图");
+        assertEquals(2L, ((Number) cam1.get("defectCount")).longValue(), "CAM1 中 img1b+img1c 各 1 个缺陷框");
+        // 维度字段必须从 camera_status / dim_* 正确带出
+        assertEquals("WS01", cam1.get("stationCode"));
+        assertEquals("1号线", cam1.get("lineName"));
+        assertEquals("一厂", cam1.get("factoryName"));
     }
 }

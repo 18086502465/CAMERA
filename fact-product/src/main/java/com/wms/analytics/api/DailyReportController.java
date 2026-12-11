@@ -148,6 +148,14 @@ public class DailyReportController {
         if (start.isAfter(end)) {
             throw new IllegalArgumentException("开始日期不能晚于结束日期");
         }
+        // ★ 2026-12-10 性能 P0-A：日报列表 30s 短缓存（与月历共用 dailyCache，键前缀区分）。
+        //   现场实测近 30 天列表稳定 3.2–3.4s：每行 decorate 都要查前一天快照（N+1），
+        //   今天还需 computeDay 跑 6 条 SQL。日报数据日终物化，30 秒延迟对厂长阅读无影响。
+        String listCacheKey = "list|" + start + "|" + end + "|" + (lineId == null ? "all" : lineId);
+        ResultVO<Map<String, Object>> cachedList = dailyCache.get(listCacheKey);
+        if (cachedList != null) {
+            return cachedList;
+        }
         LocalDate today = LocalDate.now();
         // 快照只可能有历史日；区间与今天的交集部分实时算
         LocalDate snapshotEnd = end.isBefore(today) ? end : today.minusDays(1);
@@ -207,7 +215,10 @@ public class DailyReportController {
                 : ("以下日期尚无日报快照（服务上线前或生成失败），未出现在 rows 中："
                         + String.join("、", missingDates)
                         + "。可用管理员「补算」生成。"));
-        return ResultVO.success(data);
+        ResultVO<Map<String, Object>> result = ResultVO.success(data);
+        // ★ 2026-12-10 P0-A：写缓存（只读响应 Map，仅经 Jackson 序列化，符合 TtlCache 的只读约定）
+        dailyCache.put(listCacheKey, result);
+        return result;
     }
 
     /**

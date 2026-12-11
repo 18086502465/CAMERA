@@ -1167,6 +1167,11 @@ public class DefectImageRepository {
 
         ensureIndex("defect_image_file", "idx_defect_file_camera_id_capture_time",
                 "ALTER TABLE defect_image_file ADD INDEX idx_defect_file_camera_id_capture_time(camera_id, capture_time)");
+        // ★ 2026-12-10 性能 P1：图像记录页 / recent 的排序
+        //   ORDER BY create_time DESC, upload_time DESC, image_id DESC 没有以 create_time 打头的索引
+        //   → 全表 33 万行 filesort（现场实测 history 1.1s）。补覆盖索引，三列同向可反向扫描取前 N 行。
+        ensureIndex("defect_image_file", "idx_defect_file_create_time_sort",
+                "ALTER TABLE defect_image_file ADD INDEX idx_defect_file_create_time_sort(create_time, upload_time, image_id)");
         ensureIndex("defect_image_box", "idx_defect_box_type",
                 "ALTER TABLE defect_image_box ADD INDEX idx_defect_box_type(defect_type)");
         ensureIndex("defect_image_box", "idx_defect_box_severity_image",

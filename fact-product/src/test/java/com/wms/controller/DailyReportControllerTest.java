@@ -106,6 +106,51 @@ class DailyReportControllerTest {
     }
 
     @Test
+    @DisplayName("列表：同参数重复请求命中 30s 缓存，第二次不再查库（P0-A 性能）")
+    void listUsesCacheOnRepeatedRequest() throws Exception {
+        LocalDate d1 = LocalDate.now().minusDays(1);
+        when(dailyReportRepository.listRange(any(LocalDate.class), any(LocalDate.class), isNull()))
+                .thenReturn(Collections.singletonList(plantRow(d1, 1200, 30, 25.0)));
+        when(dailyReportRepository.computeDay(any(), org.mockito.ArgumentMatchers.anyBoolean()))
+                .thenReturn(Collections.emptyList());
+
+        MockMvc mvc = controllerMvc();
+        mvc.perform(get("/api/v1/analytics/daily-reports")).andExpect(status().isOk());
+        int afterFirst = org.mockito.Mockito.mockingDetails(dailyReportRepository)
+                .getInvocations().size();
+        mvc.perform(get("/api/v1/analytics/daily-reports")).andExpect(status().isOk());
+        int afterSecond = org.mockito.Mockito.mockingDetails(dailyReportRepository)
+                .getInvocations().size();
+
+        // 第二次请求命中缓存，不应产生任何新的仓储调用
+        assertThat(afterSecond).isEqualTo(afterFirst);
+    }
+
+    @Test
+    @DisplayName("列表：不同参数走不同缓存键，不互相串数据")
+    void listCacheKeyedByParams() throws Exception {
+        when(dailyReportRepository.listRange(any(LocalDate.class), any(LocalDate.class), isNull()))
+                .thenReturn(Collections.emptyList());
+        // 区间都在历史（不含今天），不会触发 computeDay，故不 stub
+
+        MockMvc mvc = controllerMvc();
+        mvc.perform(get("/api/v1/analytics/daily-reports")
+                        .param("startDate", LocalDate.now().minusDays(10).toString())
+                        .param("endDate", LocalDate.now().minusDays(1).toString()))
+                .andExpect(status().isOk());
+        int afterA = org.mockito.Mockito.mockingDetails(dailyReportRepository)
+                .getInvocations().size();
+        // 不同区间必须重新解析参数 → 产生新的仓储调用（不同缓存键）
+        mvc.perform(get("/api/v1/analytics/daily-reports")
+                        .param("startDate", LocalDate.now().minusDays(20).toString())
+                        .param("endDate", LocalDate.now().minusDays(1).toString()))
+                .andExpect(status().isOk());
+        int afterB = org.mockito.Mockito.mockingDetails(dailyReportRepository)
+                .getInvocations().size();
+        assertThat(afterB).isGreaterThan(afterA);
+    }
+
+    @Test
     @DisplayName("列表：快照行缺 reportDate 键（如 SQL 别名漏写）不得 500，行保留但无日期字段")
     void listToleratesMissingReportDate() throws Exception {
         // 现场事故（2026-11-17）：listRange SQL 漏写 report_date AS reportDate 别名，

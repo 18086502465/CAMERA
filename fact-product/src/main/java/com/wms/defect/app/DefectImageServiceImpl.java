@@ -140,6 +140,26 @@ public class DefectImageServiceImpl implements IDefectImageService {
     private final Object filterOptionsLoadLock = new Object();
 
     /**
+     * ★ 2026-12-10 性能：相机状态页 camera-summaries 短缓存（20 秒）。
+     *
+     * <p>现场实测（2026-12-10）：该接口全量查询稳定 <b>4.4s</b>——主汇总是对
+     * {@code defect_image_file} 34 万行按相机 {@code GROUP BY COALESCE(...)} 建临时表（约 1.3s），
+     * 再叠加批量取每相机最近图（窗口函数约 0.9s），加上应用层开销凑到 4s 级。
+     * EXPLAIN 证实瓶颈是「全表 GROUP BY 建临时表」，改 SQL 写法收益有限（实测去掉外层
+     * 冗余 GROUP BY 反而无改善），而索引对 {@code COALESCE} 表达式无效。
+     *
+     * <p>但相机状态页前端（CameraStatusView.vue）本就 <b>每 30 秒轮询一次</b>，
+     * 对实时性要求很低。故加 20 秒缓存：首次 4.4s，之后每次出轮询都命中缓存（毫秒级），
+     * 30 秒轮询周期内基本 1 次回源。缓存值只读（仅 Jackson 序列化），符合 TtlCache 约定。
+     * 键包含全部筛选参数，不同筛选组合互不串扰；容量 32 足够（现场筛选组合有限）。
+     */
+    private final TtlCache<String, List<Map<String, Object>>> cameraSummariesCache =
+            new TtlCache<>(20 * 1000L, 32);
+
+    /** 冷缓存单飞锁：过期瞬间并发请求只让一个回源，其余命中，避免多个 4s 查询叠加。 */
+    private final Object cameraSummariesLoadLock = new Object();
+
+    /**
      * 2026-11-25 现场诊断 O-1：设备重传幂等跳过的日志降噪计数器（按相机）。
      *
      * <p>现场 DAN 相机实测 1,300+ 次/小时重传，原实现每张一条 INFO（4,336 条/天）
@@ -390,6 +410,32 @@ public class DefectImageServiceImpl implements IDefectImageService {
                                                          String keyword, String severity, String defectType,
                                                          String resolution, LocalDateTime startTime, LocalDateTime endTime) {
         ensureSchema();
+        // ★ 2026-12-10 性能：20s 短缓存 + 冷缓存单飞。键含全部筛选参数，命中直接返回（只读）。
+        String cacheKey = "cam-sum|" + nz(latestLimit) + "|" + nz(cameraId) + "|" + nz(cameraName) + "|"
+                + nz(factoryId) + "|" + nz(lineId) + "|" + nz(stationId) + "|" + nz(keyword) + "|"
+                + nz(severity) + "|" + nz(defectType) + "|" + nz(resolution) + "|"
+                + nz(startTime) + "|" + nz(endTime);
+        List<Map<String, Object>> cachedSummaries = cameraSummariesCache.get(cacheKey);
+        if (cachedSummaries != null) {
+            return cachedSummaries;
+        }
+        synchronized (cameraSummariesLoadLock) {
+            cachedSummaries = cameraSummariesCache.get(cacheKey);
+            if (cachedSummaries != null) {
+                return cachedSummaries;
+            }
+            List<Map<String, Object>> result = loadCameraSummaries(latestLimit, cameraId, cameraName,
+                    factoryId, lineId, stationId, keyword, severity, defectType, resolution, startTime, endTime);
+            cameraSummariesCache.put(cacheKey, result);
+            return result;
+        }
+    }
+
+    /** 缓存未命中时的真实查询（原 listCameraSummaries 主体，缓存键由调用方构造）。 */
+    private List<Map<String, Object>> loadCameraSummaries(Integer latestLimit, String cameraId, String cameraName,
+                                                          Integer factoryId, Integer lineId, Integer stationId,
+                                                          String keyword, String severity, String defectType,
+                                                          String resolution, LocalDateTime startTime, LocalDateTime endTime) {
         // DDD P3 批次⑤：两段式聚合 SQL 与行映射已下沉到 DefectImageRepository
         List<Map<String, Object>> summaries = defectImageRepository.listCameraSummaries(latestLimit,
                 cameraId, cameraName, factoryId, lineId, stationId, keyword, severity, defectType,
@@ -880,6 +926,9 @@ public class DefectImageServiceImpl implements IDefectImageService {
         // 2026-12-08 性能：提交后只按「是否出现新候选值」决定是否失效，
         // 避免每张图都击穿 5min 缓存（现场实测页面首调 1.34–1.63s）。
         invalidateFilterOptionsIfNeeded(saved.width, saved.height, imageMeta.getDefects());
+        // ★ 2026-12-10：新图入库必然改变相机汇总的 imageCount/最新图 → 清 camera-summaries 短缓存，
+        //   让相机状态页刷新后立刻看到新图（否则最多滞后 20s）。缓存容量小、清空代价可忽略。
+        cameraSummariesCache.clear();
         return imageId;
     }
 
@@ -1327,6 +1376,11 @@ public class DefectImageServiceImpl implements IDefectImageService {
 
     private double nvl(Double value) {
         return value == null ? 0D : value;
+    }
+
+    /** 缓存键拼接用：null → 空串，其余 toString。仅用于构造 camera-summaries 缓存键。 */
+    private static String nz(Object v) {
+        return v == null ? "" : String.valueOf(v);
     }
 
     private LocalDateTime toLocalDateTime(Timestamp timestamp) {
