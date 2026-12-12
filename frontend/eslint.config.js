@@ -55,6 +55,44 @@ export default [
   },
   {
     /**
+     * 新建层的作用域守护（2026-12-12 评审新增）。
+     *
+     * 起因是本次评审发现的一处真实缺陷：日报页拆分时，`errorMessage` 只被搬进
+     * `useDailyReportActions` 的内部作用域，`useDailyReport` 却直接调用它 ——
+     * 编译、单测、像素比对、18 项浏览器回归**全部通过**，因为只有接口失败才会走到
+     * 那个 catch 分支。根因是上面刻意不启用 `js.configs.recommended`，
+     * `no-undef` 与 `no-unused-vars` 都不在门禁里，这类「引用跑丢」无声无息。
+     *
+     * 取舍：只对**新增的干净层**（composables / 抽出的 utils / 调色板）开启，
+     * 不动存量 utils 与 views —— 那些地方会立刻爆出几十条历史问题，
+     * 门禁一红就会被绕过，等于没开。存量等逐文件清理时再纳入。
+     */
+    files: [
+      'src/composables/**/*.js',
+      'src/utils/daily-report.js',
+      'src/utils/http-error.js',
+      'src/styles/chart-palette.js'
+    ],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: 'module',
+      globals: {
+        window: 'readonly', document: 'readonly', localStorage: 'readonly',
+        sessionStorage: 'readonly', console: 'readonly', URL: 'readonly',
+        Blob: 'readonly', FormData: 'readonly', setTimeout: 'readonly',
+        clearTimeout: 'readonly', setInterval: 'readonly', clearInterval: 'readonly',
+        fetch: 'readonly', ResizeObserver: 'readonly', globalThis: 'readonly'
+      }
+    },
+    rules: {
+      'no-undef': 'error',
+      // args: none —— 回调签名为了对齐接口常留占位参数，不算问题；
+      // caughtErrors: none —— `catch (e) {}` 的 e 是刻意不用的。
+      'no-unused-vars': ['error', { args: 'none', caughtErrors: 'none' }],
+    },
+  },
+  {
+    /**
      * 图表色值守护（规范 N3 §6）。
      *
      * ECharts 在 canvas 里绘制，读不到 CSS 自定义属性：把 `var(--color-x)` 写进

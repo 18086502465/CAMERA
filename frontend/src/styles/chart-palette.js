@@ -37,8 +37,7 @@ export const STATUS = {
   error: '#ef4444',
   errorDeep: '#dc2626',
   info: '#06b6d4',
-  infoDeep: '#0891b2',
-  unknown: '#94a3b8'
+  infoDeep: '#0891b2'
 }
 
 /** 中性灰：坐标轴、分割线、正文与浅底 */
@@ -79,20 +78,3 @@ export const ELEMENT = {
   borderLight: '#ebeef5',
   text: '#606266'
 }
-
-/**
- * 折线/柱状图默认多系列取色顺序（10 色，够一般看板用）。
- * 顺序有意义：相邻两色对比度已核对，不要随意调整。
- */
-export const SERIES_ORDER = [
-  BRAND.primary,
-  STATUS.error,
-  STATUS.successDeep,
-  STATUS.warning,
-  SERIES.violet,
-  STATUS.info,
-  SERIES.pink,
-  SERIES.lime,
-  SERIES.orange,
-  NEUTRAL.textMuted
-]

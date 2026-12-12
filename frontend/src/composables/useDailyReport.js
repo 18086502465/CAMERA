@@ -11,11 +11,15 @@
  * 是「顶部级联 ↔ 页面内胶囊」双向联动的唯一通道 —— provide 缺失时降级为仅本页生效，
  * 不允许抛错（现场有直接深链进页面、Layout 未挂载的场景）。
  */
-import { ref, computed, inject, onMounted, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ref, computed, inject, watch } from 'vue'
+import { ElMessage } from 'element-plus'
 import { getDailyReportCalendar, getDailyReportBreakdown } from '@/api/analytics'
 import { useDailyReportActions } from './useDailyReportActions'
 import { pad2, toDateStr, monthOf, fmtNum, deltaText, barWidth, rateText } from '@/utils/daily-report'
+// ★ 2026-12-12 评审修正：errorMessage 原来只定义在 useDailyReportActions 内部，
+//   本文件直接调用 → catch 分支必抛 ReferenceError（用户看不到任何失败提示）。
+//   已迁到 utils/http-error.js，两处共用一份实现并加了单测。
+import { errorMessage } from '@/utils/http-error'
 
 /** 与后端 MAX_SCOPE_LINES 对齐：超过 6 条月历格子与图例都读不出来 */
 export const MAX_SCOPE_LINES = 6

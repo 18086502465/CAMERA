@@ -7,6 +7,7 @@
  */
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { regenerateDailyReport, exportDailyReport } from '@/api/analytics'
+import { errorMessage } from '@/utils/http-error'
 
 /**
  * @param {object} deps
@@ -59,30 +60,6 @@ export function useDailyReportActions(deps) {
     } catch (e) {
       ElMessage.error('导出失败：' + (await errorMessage(e)))
     } finally { deps.exporting.value = false }
-  }
-
-  /**
-   * 提取错误文案。
-   *
-   * ★ 2026-11-20 复测：导出用 `responseType: 'blob'` → **错误响应体也是 Blob**
-   *   （不是 JSON 对象）→ `e.response.data.message` 是 undefined
-   *   → 只能显示「未知错误」，用户完全不知道哪里错了。
-   *   现在对 Blob 类型先读出文本再解析 JSON，取出 message。
-   */
-  async function errorMessage(e) {
-    const data = e?.response?.data
-    if (data instanceof Blob) {
-      try {
-        const text = await data.text()
-        const parsed = JSON.parse(text)
-        if (parsed?.message) return parsed.message
-        if (text && text.length < 200) return text
-      } catch (_) {
-        // 非 JSON（极少见），落下面的兜底
-      }
-      return e?.message || '未知错误'
-    }
-    return data?.message || e?.message || String(e)
   }
 
   return { handleRegenerate, handleExport }
