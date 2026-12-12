@@ -113,3 +113,15 @@ installer/templates/offline.env
 shots-before/
 shots-after*/
 shots-head*/
+# 20 页验收采集产物（2026-12-12 起，docs/scripts/accept_pages.cjs 生成）
+shots-accept/
+
+# 本轮 UI 改造截图（2026-12-12）
+shots-ui-*/
+
+# ★ 2026-12-12 统一兜底：所有 shots-* 都是「按需重采」的采集产物，
+#   一律不入库（此前 shots-images-*/shots-merge*/shots-tabs-* 逐个裸露在
+#   git status 里，提交时得人工排除，容易误提交十几 MB 图片）。
+#   仓库里没有任何已入库的 shots-* 目录（只有 shots_report_center.cjs 等脚本），
+#   所以这条通配不会误伤。
+shots-*/

@@ -8,6 +8,14 @@
  *   BASE_URL=http://127.0.0.1:3200 OUT=shots/before node snapshot_pages.cjs
  *   BASE_URL=http://127.0.0.1:3200 OUT=shots/after  node snapshot_pages.cjs
  *
+ * ★ 2026-12-12 修正（此前基线与比对全是假的）：
+ *   应用是 **createWebHistory（history 模式）**，原来用 `BASE + '#' + route` 打开，
+ *   实际请求的是 `BASE/` → 被路由重定向到第一个页签。结果
+ *   `shots-before/ shots-after2/ shots-after-color/ shots-head-color/` 里
+ *   每张图都是**同一个文件**（13 张同 md5、同为 75320 字节、内容都是
+ *   「相机状态页 · 加载中 · KPI 全 0」）。所谓「改造前后像素 0 差异」比的是同一张图。
+ *   现在改为真实路径 `BASE + route`，并用显式等待替代 `sleep(2500)`。
+ *
  * 说明：
  *   · 同一后端、同一份数据，两次截图唯一的变量就是前端代码；
  *   · 动效/时钟类元素会抖动，先注入 CSS 关掉 transition/animation 再截；
@@ -17,6 +25,7 @@ const fs = require('fs')
 const path = require('path')
 const puppeteer = require('puppeteer-core')
 const { login, resolveChrome } = require('./browser-helper.cjs')
+const { waitFor, waitStable, waitNetworkIdle } = require('./wait-helper.cjs')
 
 const BASE = process.env.BASE_URL || 'http://127.0.0.1:3200'
 const OUT = process.env.OUT || 'shots'
@@ -57,12 +66,27 @@ const PAGES = [
 
   for (const [route, name] of PAGES) {
     try {
-      await page.goto(BASE + '#' + route, { waitUntil: 'networkidle2', timeout: 45000 })
+      // ★ 必须用真实路径：history 模式下 `BASE + '#' + route` 会落回首页
+      await page.goto(BASE + route, { waitUntil: 'domcontentloaded', timeout: 45000 })
+      // 就绪 = 主容器可见 + 无加载遮罩 + 无「加载中」文案 + 正文长度稳定
+      await waitFor(page, () => {
+        const main = document.querySelector('main.cnt')
+        if (!main) return false
+        const busy = Array.from(document.querySelectorAll('.el-loading-mask'))
+          .some(m => m.offsetParent !== null)
+        const t = main.innerText || ''
+        return !busy && !/加载中|正在加载/.test(t) && t.trim().length > 60
+      }, { timeout: 40000, label: `页面就绪 ${name}` })
+      await waitNetworkIdle(page, { idle: 800, timeout: 8000 })
+      await waitStable(page, p => p.evaluate(() => {
+        const m = document.querySelector('main.cnt')
+        return (m ? m.innerText : '').replace(/\s+/g, ' ').trim().length
+      }), { needSame: 2, interval: 350, timeout: 12000 })
       // 关掉动效与 caret，避免两次截图因动画相位不同而假 diff
       await page.addStyleTag({
         content: '*,*::before,*::after{transition:none!important;animation:none!important;caret-color:transparent!important}'
       })
-      await new Promise(r => setTimeout(r, 2500))
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))
       const file = path.join(OUT, name + '.png')
       await page.screenshot({ path: file, fullPage: true })
       console.log('  ✓', name, '→', file)
