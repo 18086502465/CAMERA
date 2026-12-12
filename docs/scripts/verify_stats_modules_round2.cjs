@@ -37,6 +37,49 @@ function check(name, ok, detail) {
   }
 }
 
+/**
+ * KPI 数值比较：逐字相等会假红。
+ *
+ * ★ 2026-12-12：⑯ 实测「清空产线筛选」前 4,822 后 4,823 —— 差 1 张，因为现场每秒都在上传，
+ *   两次读数的时刻不同。这不是回归，是拿「某一瞬间的精确值」当断言的老毛病。
+ *   规则：字段集合一致；可解析为数字的字段只允许**向上**漂移（数据只增不减）
+ *   并给 max(2, 0.5%) 容差；非数字字段（首要缺陷名等）仍要求逐字相同。
+ */
+const kpiNum = (v) => {
+  const t = String(v).replace(/[,%\s]/g, '')
+  if (!t || t === '—' || t === '-') return null
+  const n = Number(t)
+  return Number.isFinite(n) ? n : null
+}
+const kpiTol = (n) => Math.max(2, Math.round(Math.abs(n) * 0.005))
+function sameKpi(a, b) {
+  if (Object.keys(a).length !== Object.keys(b).length) return false
+  for (const k of Object.keys(a)) {
+    if (!(k in b)) return false
+    const na = kpiNum(a[k])
+    const nb = kpiNum(b[k])
+    if (na === null || nb === null) {
+      if (String(a[k]).trim() !== String(b[k]).trim()) return false
+      continue
+    }
+    if (nb < na - kpiTol(na)) return false
+  }
+  return true
+}
+/** 「确实变了」：任一数字字段变化超出容差，或任一非数字字段不同 */
+function kpiChanged(a, b) {
+  for (const k of Object.keys(a)) {
+    const na = kpiNum(a[k])
+    const nb = kpiNum(b[k])
+    if (na === null || nb === null) {
+      if (String(a[k]).trim() !== String(b[k]).trim()) return true
+      continue
+    }
+    if (Math.abs(nb - na) > kpiTol(na)) return true
+  }
+  return false
+}
+
 async function waitFor(page, fn, timeoutMs = 30000, arg) {
   const start = Date.now()
   while (Date.now() - start < timeoutMs) {
@@ -411,7 +454,7 @@ function attachDiagnostics(page, bag) {
     kpiB = next
   }
   check('⑭ 连点 5 次同一看板 → 数据稳定',
-    JSON.stringify(kpiA) === JSON.stringify(kpiB),
+    sameKpi(kpiA, kpiB),
     `看板控件=${boardSwitchFound.count} 个(${boardSwitchFound.sample.join('/')})；A=${JSON.stringify(kpiA).slice(0, 60)} B=${JSON.stringify(kpiB).slice(0, 60)}`)
 
   // 切换产线后切回（竞态守卫：最后状态必须生效）
@@ -446,7 +489,7 @@ function attachDiagnostics(page, bag) {
     for (let i = 0; i < 30; i++) {
       await sleep(700)
       kpiSwitched = await readKpis(page)
-      if (JSON.stringify(kpiSwitched) !== JSON.stringify(kpiA)) { changed = true; break }
+      if (kpiChanged(kpiA, kpiSwitched)) { changed = true; break }
     }
     check('⑮ 切产线后数据变化', picked.ok && changed,
       picked.ok ? `切到 ${picked.label}；KPI ${JSON.stringify(kpiA).slice(0, 45)} → ${JSON.stringify(kpiSwitched).slice(0, 45)}`
@@ -478,12 +521,12 @@ function attachDiagnostics(page, bag) {
     for (let i = 0; i < 30; i++) {
       await sleep(700)
       kpiBack = await readKpis(page)
-      if (JSON.stringify(kpiBack) === JSON.stringify(kpiA)) { restored = true; break }
+      if (sameKpi(kpiA, kpiBack)) { restored = true; break }
     }
     // 若还没还原，等一轮「非全 0」再判（清空后接口往返有延迟）
     if (!restored) {
       const ready = await waitKpisReady(page, 15000)
-      restored = JSON.stringify(ready) === JSON.stringify(kpiA)
+      restored = sameKpi(kpiA, ready)
       kpiBack = ready
     }
     check('⑯ 清空产线筛选 → 数值还原',

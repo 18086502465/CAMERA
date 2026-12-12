@@ -301,9 +301,18 @@ async function readButtons(page) {
       if (c) c.click()
     })
     await sleep(3000)
-    const kpiCount = await page.evaluate(() => document.querySelectorAll('.kpi-card').length)
+    const kpiLabels = await page.evaluate(() => [...document.querySelectorAll('.kpi-card .kpi-label')]
+      .map((e) => (e.textContent || '').replace(/\s+/g, '').trim()))
     const miniCount = await page.evaluate(() => document.querySelectorAll('.mini-card').length)
-    check('⑪ 点有数据的格 → 4 张 KPI', kpiCount === 4, `${kpiCount} 张`)
+    // ★ 2026-12-12：原断言写死「4 张 KPI」。日报页当前是 5 张（检测总数/缺陷数/缺陷率/
+    //   在线相机/直通率，DailyReportView.vue:147-175，无 v-if 全部常驻），
+    //   写死数量会让新增/下线卡片时断言红得莫名其妙，也看不出到底哪张没了。
+    //   改为按标签集合断言 —— 少一张、多一张都会指出是哪张。
+    const EXPECT_KPI = ['检测总数（日增）', '缺陷数（日增）', '缺陷率', '在线相机', '直通率']
+    const missing = EXPECT_KPI.filter((t) => !kpiLabels.some((l) => l.includes(t)))
+    check('⑪ 点有数据的格 → 5 张当日维度 KPI 齐备',
+      kpiLabels.length === EXPECT_KPI.length && missing.length === 0,
+      `${kpiLabels.length} 张：${kpiLabels.join(' | ')}${missing.length ? '；缺 ' + missing.join(',') : ''}`)
     check('⑪b 四宫格维度卡 = 4', miniCount === 4, `${miniCount} 张`)
 
     // ⑫ 切产线后数据应变化（证明 lineId 透传）
