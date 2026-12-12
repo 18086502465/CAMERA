@@ -18,6 +18,12 @@ import * as echarts from '@/utils/echarts-core'
  * <p>只有 StatusPieChart.vue / RecognizeBarChart.vue / LineAnalyticsView.vue
  * 三处做对了 resize + dispose。
  *
+ * <p><b>⚠️ 2026-12-12 更新</b>：上面提到的 `DefectTrend.vue`、`LineDashboard.vue`、
+ * `ProductShiftYield.vue`、`StatsOverview.vue`（4 个孤立视图）与 `StatusPieChart.vue`、
+ * `RecognizeBarChart.vue`（2 个死组件）<b>已在架构优化清理中删除</b>。
+ * 本段保留为历史背景，说明本组件当初为什么被造出来；现行页面请直接看
+ * `views/` 下各页面对 `EChart` 的引用。
+ *
  * <p>本组件把「init → setOption → resize → dispose」这套正确做法固化下来，
  * 让后续新增图表不再重复踩坑。已有 8 处历史组件的问题属于
  * 「与本需求无关的存量缺陷」，不在本次修复范围（避免引入回归风险），
