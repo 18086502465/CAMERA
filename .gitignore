@@ -101,3 +101,9 @@ installer/templates/offline.env
 
 # ---- 临时脚本 ----
 *.timestamp-*.mjs
+
+# ---- 评审/分析过程的临时材料（不进仓库）----
+# .sheet-materials/ = 表格工具的工作目录（导出中间产物）
+# *.ref/ = 现场材料的引用副本（分析用，结论写进 docs/archive/ 即可）
+.sheet-materials/
+*.ref/

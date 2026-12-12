@@ -28,4 +28,27 @@ export default [
       'vue/multi-word-component-names': 'off',
     },
   },
+  {
+    /**
+     * 前端分层守护（规范 N3，见 docs/规范-前端分层职责.md §5）。
+     *
+     * views/ 只能经 api/ 层发请求，不得直接 import utils/request。
+     * 绕过 api/ 层意味着端点定义散落在页面里，改后端路径时查不全调用方。
+     *
+     * 暂设 warn：存量 2 处（Dashboard.vue:135、ConfigView.vue:307）尚未修复，
+     * 设 error 会让门禁立刻变红。阶段 5 归位后改为 'error'。
+     */
+    files: ['src/views/**/*.vue'],
+    rules: {
+      'no-restricted-imports': ['warn', {
+        // 只写 patterns 不写 paths：group 里的 `**/utils/request` 同时覆盖
+        // `@/utils/request`（别名）与 `../utils/request`（相对路径）两种写法。
+        // 两者都写会对同一个 import 重复报两条，噪音无意义。
+        patterns: [{
+          group: ['**/utils/request'],
+          message: '视图不得直接引用 request，请经 api/ 层（规范 N3 §5）',
+        }],
+      }],
+    },
+  },
 ]
