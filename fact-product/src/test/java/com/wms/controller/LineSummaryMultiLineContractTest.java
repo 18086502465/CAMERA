@@ -51,9 +51,53 @@ class LineSummaryMultiLineContractTest {
     private AnalyticsDashboardRepository dashboardRepository;
     @Mock
     private AnalyticsAggregationRepository aggregationRepository;
+    @Mock
+    private com.wms.analytics.app.DefectImageSummaryFastAggregator defectImageSummaryFastAggregator;
 
     @InjectMocks
     private LineAnalyticsController controller;
+
+    /**
+     * 注入真实的查询服务（2026-12-12）。
+     *
+     * <p>查询引擎从 Controller 下沉到 {@code LineAnalyticsQueryService} 后，
+     * {@code @InjectMocks} 找不到同类型依赖 → 该字段为 null → 端点 NPE。
+     * 若把 service 也 mock 掉，本测试就测不到 WHERE 拼装（正是它存在的理由）。</p>
+     *
+     * <p>{@code imageSummaryFastEnabled=false}：与改造前一致 —— 原 {@code @InjectMocks}
+     * 不注入 {@code @Value} 字段，boolean 保持默认 false，走原 SQL 路径。
+     * 打开 fast 路径会改由 aggregator 内存聚合，本用例断言的 WHERE 就不再产生。</p>
+     */
+    @org.junit.jupiter.api.BeforeEach
+    void injectQueryService() {
+        com.wms.analytics.app.DailyAggregationService aggregationService =
+                new com.wms.analytics.app.DailyAggregationService(
+                        aggregationRepository,
+                        synchronousExecutor(),
+                        org.mockito.Mockito.mock(org.springframework.transaction.PlatformTransactionManager.class));
+        com.wms.analytics.app.LineAnalyticsQueryService queryService =
+                new com.wms.analytics.app.LineAnalyticsQueryService(
+                        lineAnalyticsRepository,
+                        queryRepository,
+                        aggregationRepository,
+                        defectImageSummaryFastAggregator,
+                        aggregationService,
+                        false);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "queryService", queryService);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "dailyAggregationService",
+                aggregationService);
+    }
+
+    /** 同步执行器（{@code ExecutorService} 非函数式接口，不能直接用 lambda） */
+    private static java.util.concurrent.ExecutorService synchronousExecutor() {
+        java.util.concurrent.ExecutorService executor =
+                org.mockito.Mockito.mock(java.util.concurrent.ExecutorService.class);
+        org.mockito.Mockito.lenient().doAnswer(invocation -> {
+            invocation.getArgument(0, Runnable.class).run();
+            return null;
+        }).when(executor).submit(org.mockito.ArgumentMatchers.any(Runnable.class));
+        return executor;
+    }
 
     private MockMvc mvc() {
         return MockMvcBuilders.standaloneSetup(controller).build();

@@ -74,12 +74,15 @@ class SoftDeletedCameraDimensionTest {
     @Test
     @DisplayName("SQL 路径与聚合兜底路径的 JOIN 必须带 is_deleted 条件（源码契约，防回退）")
     void joinMustFilterSoftDeleted() throws Exception {
-        // joinCam 是 Controller 内的局部变量、聚合兜底的 ON 条件在 Repository 源码里，
+        // joinCam 是查询引擎内的局部变量、聚合兜底的 ON 条件在 Repository 源码里，
         // 均无法反射读取 —— 用源码文本断言冻结（改动这些字符串时本测试必须同步更新）。
-        java.nio.file.Path ctrlSrc = java.nio.file.Paths.get(
-                "src", "main", "java", "com", "wms", "analytics", "api", "LineAnalyticsController.java");
-        String controller = new String(java.nio.file.Files.readAllBytes(ctrlSrc), java.nio.charset.StandardCharsets.UTF_8);
-        assertTrue(controller.contains(
+        //
+        // ★ 2026-12-12：查询引擎从 LineAnalyticsController 下沉到
+        //   app/LineAnalyticsQueryService，joinCam 随之下移，断言路径同步改到新文件。
+        java.nio.file.Path querySrc = java.nio.file.Paths.get(
+                "src", "main", "java", "com", "wms", "analytics", "app", "LineAnalyticsQueryService.java");
+        String queryEngine = new String(java.nio.file.Files.readAllBytes(querySrc), java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(queryEngine.contains(
                         "LEFT JOIN dim_camera c ON c.camera_code = f.camera_id AND IFNULL(c.is_deleted, 0) = 0"),
                 "统计主路径 joinCam 必须过滤软删相机（H3），改动时请同步本断言");
 

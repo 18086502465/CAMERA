@@ -71,16 +71,19 @@ class ArchitectureTest {
      *
      * <p>清零进度：</p>
      * <ul>
-     *   <li>{@code LineAnalyticsController} —— @Scheduled ×2 / TransactionTemplate /
-     *       ExecutorService / Executors / AtomicBoolean / AtomicLong</li>
-     *   <li>{@code DailyReportController} —— @Scheduled ×2（以全限定名书写，易漏检）</li>
+     *   <li><b>已清零</b> {@code LineAnalyticsController} —— 3 个 {@code @Scheduled}
+     *       （2 个日聚合 + 1 个以全限定名书写的缓存预热）、{@code TransactionTemplate}、
+     *       {@code ExecutorService}/{@code Executors} 均已迁至
+     *       {@code app/DailyAggregationService} + {@code infra/task/*Task}。
+     *       本清单已移除该项，由 {@code frozenControllerInfraEntriesMustStillViolate} 守住。</li>
+     *   <li>{@code DailyReportController} —— @Scheduled ×2（缓存预热，以全限定名书写，
+     *       通过 {@code ^import} 文本检索查不到）</li>
      *   <li>{@code ConfigImportController} —— TransactionTemplate</li>
      * </ul>
      *
      * <p><b>清理后必须同步从本集合删除对应项</b>，否则新增违规会被漏判。</p>
      */
     private static final Set<String> FROZEN_CONTROLLER_INFRA = new HashSet<>(Arrays.asList(
-            "com.wms.analytics.api.LineAnalyticsController",
             "com.wms.analytics.api.DailyReportController",
             "com.wms.system.api.ConfigImportController"));
 

@@ -67,6 +67,8 @@ class P3Batch4ContractTest {
     private AnalyticsDashboardRepository dashboardRepository;
     @Mock
     private AnalyticsAggregationRepository aggregationRepository;
+    @Mock
+    private com.wms.analytics.app.DefectImageSummaryFastAggregator defectImageSummaryFastAggregator;
 
     @InjectMocks
     private LineAnalyticsController controller;
@@ -94,6 +96,19 @@ class P3Batch4ContractTest {
                 synchronousExecutor(),
                 org.mockito.Mockito.mock(org.springframework.transaction.PlatformTransactionManager.class));
         org.springframework.test.util.ReflectionTestUtils.setField(controller, "dailyAggregationService", service);
+
+        // 查询引擎（2026-12-12 下沉）：line-summary 的 8 个契约用例走真实 service，
+        // imageSummaryFastEnabled=false 与原 @InjectMocks（boolean 默认 false）行为一致 ——
+        // 打开 fast 路径会改由 aggregator 内存聚合，这些用例断言的 SQL 分支就不再产生。
+        com.wms.analytics.app.LineAnalyticsQueryService queryService =
+                new com.wms.analytics.app.LineAnalyticsQueryService(
+                        lineAnalyticsRepository,
+                        queryRepository,
+                        aggregationRepository,
+                        defectImageSummaryFastAggregator,
+                        service,
+                        false);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "queryService", queryService);
     }
 
     /**

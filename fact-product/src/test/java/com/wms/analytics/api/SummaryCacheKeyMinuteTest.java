@@ -1,5 +1,7 @@
 package com.wms.analytics.api;
 
+import com.wms.analytics.app.LineAnalyticsQueryService;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -25,8 +27,9 @@ class SummaryCacheKeyMinuteTest {
     @Test
     @DisplayName("缓存键：end 归一化到分钟，同一分钟内不同秒共用 key")
     void cacheKeyTruncatesEndToMinute() throws Exception {
-        LineAnalyticsController controller = new LineAnalyticsController();
-        Method method = LineAnalyticsController.class.getDeclaredMethod("summaryCacheKey",
+        LineAnalyticsQueryService service = new LineAnalyticsQueryService(
+                null, null, null, null, null, false);
+        Method method = LineAnalyticsQueryService.class.getDeclaredMethod("summaryCacheKey",
                 LocalDateTime.class, LocalDateTime.class, Long.class, Long.class,
                 List.class, Long.class, List.class,
                 Long.class, Long.class, Long.class, Long.class,
@@ -39,11 +42,11 @@ class SummaryCacheKeyMinuteTest {
                 null, null, null, null, null, null, null
         };
         args[1] = LocalDateTime.of(2026, 11, 21, 12, 45, 37);
-        String first = (String) method.invoke(controller, args);
+        String first = (String) method.invoke(service, args);
         args[1] = LocalDateTime.of(2026, 11, 21, 12, 45, 58);
-        String sameMinute = (String) method.invoke(controller, args);
+        String sameMinute = (String) method.invoke(service, args);
         args[1] = LocalDateTime.of(2026, 11, 21, 12, 46, 1);
-        String nextMinute = (String) method.invoke(controller, args);
+        String nextMinute = (String) method.invoke(service, args);
 
         assertEquals(first, sameMinute, "同一分钟不同秒必须命中同一缓存键");
         assertNotEquals(first, nextMinute, "跨分钟必须换键，避免跨分钟数据混用");

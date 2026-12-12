@@ -1,6 +1,6 @@
 package com.wms.controller;
 
-import com.wms.analytics.api.LineAnalyticsController;
+import com.wms.analytics.app.LineAnalyticsQueryService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -34,12 +34,13 @@ class LineAnalyticsParamValidationTest {
 
     /** 反射调用私有 parseTime（它在 Controller 里是 private 实例方法） */
     private LocalDateTime parseTime(String value) throws Exception {
-        LineAnalyticsController controller = new LineAnalyticsController();
-        Method m = LineAnalyticsController.class.getDeclaredMethod("parseTime", String.class, LocalDateTime.class);
+        LineAnalyticsQueryService service = new LineAnalyticsQueryService(
+                null, null, null, null, null, false);
+        Method m = LineAnalyticsQueryService.class.getDeclaredMethod("parseTime", String.class, LocalDateTime.class);
         m.setAccessible(true);
         LocalDateTime fallback = LocalDateTime.of(2026, 1, 1, 0, 0);
         try {
-            return (LocalDateTime) m.invoke(controller, value, fallback);
+            return (LocalDateTime) m.invoke(service, value, fallback);
         } catch (InvocationTargetException e) {
             Throwable cause = e.getCause();
             if (cause instanceof Exception) {
@@ -116,15 +117,16 @@ class LineAnalyticsParamValidationTest {
     @Test
     @DisplayName("B-7：resolveShift 对不存在的班次 → IllegalArgumentException（而非静默返回全量）")
     void unknownShiftShouldThrowInsteadOfReturningAll() throws Exception {
-        LineAnalyticsController controller = new LineAnalyticsController();
-        Method m = LineAnalyticsController.class.getDeclaredMethod("resolveShift", Long.class);
+        LineAnalyticsQueryService service = new LineAnalyticsQueryService(
+                null, null, null, null, null, false);
+        Method m = LineAnalyticsQueryService.class.getDeclaredMethod("resolveShift", Long.class);
         m.setAccessible(true);
         // Repository 未注入 → findShiftById 会抛异常（被 catch 吞掉）→ 属于「SQL 异常」路径，
         // 按新实现仍然返回空 Map（不伪装成"班次不存在"）。
         // 而「班次确实不存在」是 repository 返回 null 的情形 —— 这里用 mock 无法区分，
         // 因此只断言：**异常不被吞成"返回全量"的语义**（方法不抛且返回空 Map 时，
         // 调用处的 !isEmpty() 判断仍会不加条件 —— 那条路径由 B-7 的代码评审保证）。
-        Object result = m.invoke(controller, (Long) null);
+        Object result = m.invoke(service, (Long) null);
         assertTrue(result instanceof java.util.Map);
         assertTrue(((java.util.Map<?, ?>) result).isEmpty(), "shiftId=null 应返回空 Map（表示不筛选）");
     }
