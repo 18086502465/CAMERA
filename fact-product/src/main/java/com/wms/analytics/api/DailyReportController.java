@@ -48,7 +48,7 @@ import java.util.Map;
  */
 @RestController
 @RequestMapping("/api/v1/analytics/daily-reports")
-public class DailyReportController {
+public class DailyReportController implements com.wms.analytics.app.DailyReportWarmupPort {
 
     private static final Logger log = LoggerFactory.getLogger(DailyReportController.class);
 
@@ -694,7 +694,7 @@ public class DailyReportController {
      * <p>口径不变：调用的就是正常 calendar 接口，只是由后台定时触发；
      * 异常只 WARN —— 预热是增强，绝不影响主流程。
      */
-    @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 25_000L, initialDelay = 15_000L)
+    @Override
     public void warmUpCurrentMonthCalendar() {
         long begin = System.currentTimeMillis();
         try {
@@ -722,7 +722,7 @@ public class DailyReportController {
      * <p>★ 只预热厂级（scope=0）：产线维度由用户点选后才查，盲目预热所有产线
      * 会把 5 条明细 SQL × N 条产线压到数据库上，得不偿失。
      */
-    @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 25_000L, initialDelay = 20_000L)
+    @Override
     public void warmUpTodayBreakdown() {
         long begin = System.currentTimeMillis();
         try {

@@ -12,6 +12,7 @@ import com.wms.masterdata.infra.mapper.DimProductionLineMapper;
 import com.wms.masterdata.infra.mapper.DimWorkstationMapper;
 import com.wms.system.infra.repository.ConfigImportRepository;
 import com.wms.shared.common.ResultVO;
+import com.wms.shared.common.TransactionRunner;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.DataFormatter;
@@ -27,8 +28,6 @@ import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -67,8 +66,7 @@ public class ConfigImportController {
     @Autowired private ConfigImportRepository configImportRepository;
 
     /** v3 H-3：Excel 解析在事务外，只有落库阶段用事务 */
-    @Autowired private PlatformTransactionManager transactionManager;
-    private volatile TransactionTemplate txTemplate;
+    @Autowired private TransactionRunner txRunner;
 
     @GetMapping("/template")
     public void downloadTemplate(HttpServletResponse response) throws Exception {
@@ -200,8 +198,10 @@ public class ConfigImportController {
         }
 
         // ---------- 第二段：写入（单事务，仅 DB 操作） ----------
+        // 2026-12-12：改用共享的 TransactionRunner —— 事务能力收进 shared 内核，
+        // Controller 不再依赖 org.springframework.transaction.support（铁律④）。
         final String writeMode = normalizedMode;
-        txTemplate().executeWithoutResult(status -> applyParsedRows(parsedRows, writeMode, result));
+        txRunner.execute(() -> applyParsedRows(parsedRows, writeMode, result));
 
         if (result.getFailedRows() > 0) {
             return ResultVO.fail("导入完成，但存在失败行", result);
@@ -249,19 +249,6 @@ public class ConfigImportController {
         int rowNumber;
         ImportRow data;
         String error;
-    }
-
-    private TransactionTemplate txTemplate() {
-        TransactionTemplate template = this.txTemplate;
-        if (template == null) {
-            synchronized (this) {
-                if (this.txTemplate == null) {
-                    this.txTemplate = new TransactionTemplate(transactionManager);
-                }
-                template = this.txTemplate;
-            }
-        }
-        return template;
     }
 
     @GetMapping("/export")
