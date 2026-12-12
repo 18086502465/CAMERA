@@ -27,6 +27,7 @@
  */
 const puppeteer = require('puppeteer-core')
 const { login, USERNAME_SEL, resolveChrome } = require('./browser-helper.cjs')
+const { waitUrlIncludes } = require('./wait-helper.cjs')
 
 const BASE = process.env.BASE_URL || 'http://10.2.77.72:8091'
 const USER = 'admin'
@@ -78,7 +79,9 @@ function check(name, ok, detail) {
         .find(b => /^(刷新|刷新数据|刷新报表)$/.test((b.textContent || '').trim()))
       if (btn) btn.click()
     })
-    await sleep(4000)
+    // ★ 2026-12-12：原 sleep(4000) → 等"真的被踢回登录页"。401 拦截是异步的，
+    //   固定等待既可能读早（还在原页）也可能白等。
+    await waitUrlIncludes(page, '/login', { timeout: 20000, label: '401 后被跳转到登录页' })
 
     const kicked = await page.evaluate(() => window.location.pathname)
     check('token 失效后接口 401 → 被送到登录页', kicked === '/login', kicked)

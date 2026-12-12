@@ -18,6 +18,7 @@
  */
 const puppeteer = require('puppeteer-core')
 const { login, resolveChrome } = require('./browser-helper.cjs')
+const { waitStable } = require('./wait-helper.cjs')
 
 const BASE = process.env.BASE_URL || 'http://10.2.77.72:8091'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -299,7 +300,17 @@ function attachDiagnostics(page, bag) {
       )
       if (b) b.click()
     })
-    await sleep(2500)
+    // ★ 2026-12-12：原 sleep(2500) → 等「月标题变化且日历重渲染稳定」
+    const readMonth = (p) => p.evaluate(() => ({
+      head: (document.querySelector('.month-label')?.textContent
+        || [...document.querySelectorAll('h3,h4,span')].map((e) => (e.textContent || '').trim())
+             .find((t) => /^\d{4}[-年]\d{1,2}/.test(t)) || '').trim(),
+      cells: document.querySelectorAll('.day-cell').length
+    }))
+    await waitStable(page, readMonth, {
+      timeout: 15000, interval: 400, needSame: 2,
+      accept: (v) => v.head !== before.head, label: '月历切到上一月'
+    })
     const after = await page.evaluate(() => ({
       head: (document.querySelector('.month-label')?.textContent
         || document.querySelector('.month-label')?.textContent
@@ -320,7 +331,11 @@ function attachDiagnostics(page, bag) {
       )
       if (b) b.click()
     })
-    await sleep(2000)
+    // ★ 2026-12-12：原 sleep(2000) → 等「月标题变回原月」
+    await waitStable(page, readMonth, {
+      timeout: 15000, interval: 400, needSame: 2,
+      accept: (v) => v.head === before.head, label: '月历翻回原月'
+    })
     const back = await page.evaluate(() => ({
       head: (document.querySelector('.month-label')?.textContent
         || document.querySelector('.month-label')?.textContent
@@ -345,7 +360,8 @@ function attachDiagnostics(page, bag) {
   ]
   for (const [path, label] of deepLinks) {
     await page.goto(`${BASE}${path}`, { waitUntil: 'networkidle2', timeout: 60000 })
-    await sleep(4000)
+    // ★ 2026-12-12：原 sleep(4000) → 等 KPI 卡出现（判据与断言同源）
+    await waitFor(page, () => document.querySelectorAll('.kpi-card, .stat-card, .metric-card').length > 0, 30000)
     const rendered = await page.evaluate(() => ({
       text: (document.body.innerText || '').slice(0, 200),
       kpis: document.querySelectorAll('.kpi-card, .stat-card, .metric-card').length,
@@ -358,7 +374,10 @@ function attachDiagnostics(page, bag) {
     await page.reload({ waitUntil: 'networkidle2', timeout: 60000 })
     // ★ 刷新后要等 KPI 真的渲染出来（首屏加载 ~8s），固定 sleep 4s 会读到 0 张
     await waitFor(page, () => document.querySelectorAll('.kpi-card').length > 0, 30000)
-    await sleep(3000)
+    // ★ 2026-12-12：原 sleep(3000) → 等 KPI 数值稳定（卡片出现 ≠ 数字到位）
+    await waitStable(page, (p) => readKpis(p), {
+      timeout: 20000, interval: 400, needSame: 2, accept: (k) => Object.keys(k).length > 0, label: '刷新后 KPI 稳定'
+    })
     const afterReload = await page.evaluate(() => ({
       kpis: document.querySelectorAll('.kpi-card, .stat-card, .metric-card').length,
       hasLogin: (document.body.innerText || '').includes('登录'),
@@ -378,7 +397,8 @@ function attachDiagnostics(page, bag) {
 
   // 非法 lineId 深链
   await page.goto(`${BASE}/line-analytics?lineId=999999`, { waitUntil: 'networkidle2', timeout: 60000 })
-  await sleep(6000)
+  // ★ 2026-12-12：原 sleep(6000) → 等正文渲染（判据与断言同源，且不必猜"最慢 6 秒"）
+  await waitFor(page, () => document.body.innerText.trim().length > 100, 25000)
   const invalidRender = await page.evaluate(() => ({
     kpis: document.querySelectorAll('.kpi-card').length,
     body: (document.body.innerText || '').slice(0, 300),
@@ -402,7 +422,10 @@ function attachDiagnostics(page, bag) {
   //   请求失败后前端兜底成 0，那是真故障）。
   await page.goto(`${BASE}/line-analytics?startTime=not-a-date`, { waitUntil: 'networkidle2', timeout: 60000 })
   await waitFor(page, () => document.querySelectorAll('.kpi-card').length > 0, 30000)
-  await sleep(4000)
+  // ★ 2026-12-12：原 sleep(4000) → 等 KPI 数值稳定
+  await waitStable(page, (p) => readKpis(p), {
+    timeout: 20000, interval: 400, needSame: 2, accept: (k) => Object.keys(k).length > 0, label: '非法日期参数下 KPI 稳定'
+  })
   const badDate = await page.evaluate(() => ({
     kpis: document.querySelectorAll('.kpi-card').length,
     body: (document.body.innerText || '').slice(0, 300),
@@ -444,7 +467,10 @@ function attachDiagnostics(page, bag) {
         .filter((e) => (e.textContent || '').trim().length > 0 && (e.textContent || '').trim().length < 30)
       if (cands.length) cands[0].click()
     })
-    await sleep(600)
+    // ★ 2026-12-12：原 sleep(600) → 等这一轮点击生效（数值稳定）
+    await waitStable(page, (p) => readKpis(p), {
+      timeout: 10000, interval: 400, needSame: 2, accept: (k) => Object.keys(k).length > 0, label: `第 ${i + 1} 次点看板后数值稳定`
+    })
   }
   let kpiB = await waitKpisReady(page)
   for (let i = 0; i < 15; i++) {
@@ -554,7 +580,9 @@ function attachDiagnostics(page, bag) {
     if (c) c.click()
   })
   await waitFor(page, () => document.querySelectorAll('.kpi-card').length > 0, 30000)
-  await sleep(2000)
+  await waitStable(page, (p) => readKpis(p), {
+    timeout: 20000, interval: 400, needSame: 2, accept: (k) => Object.keys(k).length > 0, label: '日报页 KPI 稳定'
+  })
   const kpiDaily = await readKpis(page)
 
   check('⑰ 两个模块都渲染出 KPI', Object.keys(kpiLine).length > 0 && Object.keys(kpiDaily).length > 0,

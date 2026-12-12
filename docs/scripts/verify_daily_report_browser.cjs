@@ -19,6 +19,7 @@
  */
 const puppeteer = require('puppeteer-core')
 const { login, resolveChrome } = require('./browser-helper.cjs')
+const { waitFor, waitStable, waitCount } = require('./wait-helper.cjs')
 
 const BASE = process.env.BASE_URL || 'http://10.2.77.72:8091'
 const PWD = process.env.ADMIN_PWD || 'admin123'
@@ -69,13 +70,10 @@ async function waitText(page, text, timeoutMs = 15000) {
     await waitText(page, '产线统计日报', 20000)
     // ★ 2026-11-19：等 calendar 接口真正返回再断言 —— 产线胶囊与月历都来自它，
     //   不等就会读到初始值（胶囊只有「全厂」、月历 0 格）→ 随机假红。
-    for (let i = 0; i < 40; i++) {
-      const ready = await page.evaluate(() =>
-        document.querySelectorAll('.scope-tab').length > 1
-        && document.querySelectorAll('.day-cell').length > 0)
-      if (ready) break
-      await sleep(500)
-    }
+    // ★ 2026-12-12：手写 40×500ms 轮询 → 显式条件等待（超时带说明，不必猜次数）
+    await waitFor(page, () => document.querySelectorAll('.scope-tab').length > 1
+      && document.querySelectorAll('.day-cell').length > 0,
+    { timeout: 25000, interval: 300, label: 'calendar 接口返回（产线胶囊 ≥2 且月历有格）' })
     let tabs = await page.evaluate(() =>
       [...document.querySelectorAll('.scope-tab')].map((b) => (b.textContent || '').trim()))
     check('② 产线胶囊 ≥2 个（全厂 + 产线）', tabs.length >= 2, tabs.join('/') || '无')
@@ -93,7 +91,11 @@ async function waitText(page, text, timeoutMs = 15000) {
         return false
       })
       if (!flipped) break
-      await sleep(2500)
+      // ★ 2026-12-12：原 sleep(2500) → 等月历重渲染稳定（格子数连续两次读数一致）
+      await waitStable(page, (p) => p.evaluate(() => ({
+        cells: document.querySelectorAll('.day-cell:not(.blank)').length,
+        data: document.querySelectorAll('.day-cell.hasdata').length
+      })), { timeout: 15000, interval: 400, needSame: 2, label: '月历重渲染稳定' })
     }
     check('③ 月历格子数 = 当月天数（28~31）', dayCells >= 28 && dayCells <= 31, `${dayCells} 格`)
     check('③b 月历至少有 1 个「有数据」格', dataCells >= 1, `${dataCells} 格`)
@@ -113,7 +115,10 @@ async function waitText(page, text, timeoutMs = 15000) {
       const c = cells.length ? cells[cells.length - 1] : null
       if (c) c.click()
     })
-    await sleep(3000)
+    // ★ 2026-12-12：原 sleep(3000) → 等「当日 KPI 卡 5 张 + 维度卡 4 张」渲染完成。
+    //   卡片是 v-for 渲染的，等到张数正确比等时长更能说明"当日数据已切好"。
+    await waitCount(page, '.kpi-card', { exact: 5, timeout: 25000, label: '当日 KPI 卡 5 张' }).catch(() => {})
+    await waitCount(page, '.mini-card', { exact: 4, timeout: 15000, label: '维度卡 4 张' }).catch(() => {})
     const kpiCount = await page.evaluate(() => document.querySelectorAll('.kpi-card').length)
     const miniCount = await page.evaluate(() => document.querySelectorAll('.mini-card').length)
     // ★ 2026-11-21：P1-2 新增「直通率（心跳口径·待校准）」第 5 张卡，断言同步为 5。

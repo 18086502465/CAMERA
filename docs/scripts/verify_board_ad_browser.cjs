@@ -16,11 +16,15 @@
 const puppeteer = require('puppeteer-core')
 const path = require('path')
 const { login, resolveChrome } = require('./browser-helper.cjs')
+const { waitFor, waitVisible, waitStable, waitNetworkIdle, gotoReady } = require('./wait-helper.cjs')
 
 const BASE = process.env.BASE_URL || 'http://10.2.77.72:8091'
 const PWD = process.env.ADMIN_PWD || 'admin123'
 const CHROME = resolveChrome()
 const sleep = ms => new Promise(r => setTimeout(r, ms))
+
+const readKpiValues = (page) => page.evaluate(() =>
+  Array.from(document.querySelectorAll('.kpi-card strong')).map(e => (e.textContent || '').trim()))
 
 let STEP = 'init'
 const results = []
@@ -50,8 +54,14 @@ function check(name, ok, detail) {
     await page.goto(BASE + '/login', { waitUntil: 'networkidle2', timeout: 30000 })
     await login(page, 'admin', PWD, 5000)
 
-    await page.goto(BASE + '/line-analytics', { waitUntil: 'domcontentloaded', timeout: 30000 })
-    await sleep(6000)
+    // ★ 2026-12-12：原 sleep(6000) → 等「看板标题出现 + KPI 数值稳定」。
+    //   6000ms 是照着最慢一次首屏写的，网络稍慢就整片断言假红。
+    await gotoReady(page, BASE + '/line-analytics', {
+      ready: '.canvas-head h3', readyText: '.canvas-head h3', timeout: 60000
+    })
+    await waitStable(page, readKpiValues, {
+      timeout: 30000, interval: 500, needSame: 2, accept: (a) => a.length > 0, label: '首屏 KPI 稳定'
+    })
 
     // 切到「近7天」，保证时间窗内有数据（默认「今天」在某些时段可能为空）
     const clicked = await page.evaluate(() => {
@@ -60,7 +70,19 @@ function check(name, ok, detail) {
       if (hit) { hit.click(); return true }
       return false
     })
-    if (clicked) { console.log('  已切到「近7天」'); await sleep(5000) }
+    if (clicked) {
+      console.log('  已切到「近7天」')
+      // ★ 2026-12-12：原 sleep(5000) → 等「按钮选中 + 请求落地 + KPI 稳定」
+      await waitFor(page, () => {
+        const b = [...document.querySelectorAll('.range-shortcuts button')]
+          .find(x => (x.textContent || '').trim() === '近7天')
+        return !!b && /(^|\s)(active|is-active)(\s|$)/.test(b.className)
+      }, { timeout: 10000, label: '「近7天」进入选中态', soft: true })
+      await waitNetworkIdle(page, { idle: 700, timeout: 12000 })
+      await waitStable(page, readKpiValues, {
+        timeout: 25000, interval: 500, needSame: 2, accept: (a) => a.length > 0, label: '近7天 KPI 稳定'
+      })
+    }
 
     // ★ 2026-11-17 首屏重构适配：默认进内置「工厂质量看板（默认）」——
     //   只读（隐藏组件库/配置栏）、筛选收起、图表按「结论优先」固定（无班次图）。
@@ -73,14 +95,27 @@ function check(name, ok, detail) {
       ;(sel.querySelector('.el-select__wrapper') || sel).click()
       return true
     })
-    await sleep(900)
+    // ★ 2026-12-12：原 sleep(900) → 等「厂长视角」选项可见
+    await waitFor(page, () => [...document.querySelectorAll('.el-select-dropdown__item')]
+      .some(i => i.offsetParent !== null && (i.textContent || '').includes('厂长视角')),
+    { timeout: 10000, interval: 80, label: '模板下拉项可见（厂长视角）', soft: true })
     const pickedBoard = await page.evaluate(() => {
       const items = [...document.querySelectorAll('.el-select-dropdown__item')]
       const t = items.find(i => (i.textContent || '').includes('厂长视角'))
       if (t) { t.click(); return (t.textContent || '').trim() }
       return null
     })
-    await sleep(6000)
+    // ★ 2026-12-12：原 sleep(6000) → 等「看板头换成所选模板」+ KPI 稳定（切模板要整页重取数）
+    if (pickedBoard) {
+      await waitFor(page, () => {
+        const h = document.querySelector('.canvas-head h3')
+        return !!h && (h.textContent || '').includes('厂长')
+      }, { timeout: 20000, label: '看板标题切换为「厂长视角」', soft: true })
+      await waitNetworkIdle(page, { idle: 800, timeout: 15000 })
+      await waitStable(page, readKpiValues, {
+        timeout: 30000, interval: 500, needSame: 2, accept: (a) => a.length > 0, label: '模板切换后 KPI 稳定'
+      })
+    }
     check('可切到用户模板（配置能力仍可用）', boardSwitched && !!pickedBoard, pickedBoard || '未找到可编辑模板')
 
     const drawerOpened = await page.evaluate(() => {
@@ -89,7 +124,9 @@ function check(name, ok, detail) {
       if (b) { b.click(); return true }
       return false
     })
-    await sleep(1500)
+    // ★ 2026-12-12：原 sleep(1500) → 等「展开后出现筛选下拉」（后续 ④ 就依赖这些控件）
+    await waitFor(page, () => document.querySelectorAll('.filter-card .el-select').length > 0,
+      { timeout: 15000, label: '高级筛选展开后出现下拉控件', soft: true })
     check('高级筛选可展开', drawerOpened)
 
     STEP = 'kpi'
@@ -138,7 +175,10 @@ function check(name, ok, detail) {
       const hit = selects.find(s => /全部缺陷类型/.test(s.textContent || ''))
       if (hit) hit.click()
     })
-    await sleep(1200)
+    // ★ 2026-12-12：原 sleep(1200) → 等「带计数的类型选项」出现
+    await waitFor(page, () => [...document.querySelectorAll('.el-select-dropdown__item')]
+      .some(i => i.offsetParent !== null && /（\d+）$/.test((i.textContent || '').trim())),
+    { timeout: 12000, interval: 100, label: '缺陷类型选项（带计数）出现', soft: true })
     // 注意：body 里可能同时残留其它下拉的选项，只取「类型名（计数）」形态的项
     const allOpts = await page.$$eval('.el-select-dropdown__item', els => els.map(e => (e.textContent || '').trim()))
     const typeOpts = allOpts.filter(o => /（\d+）$/.test(o))
@@ -162,7 +202,13 @@ function check(name, ok, detail) {
       return ''
     })
     if (picked) {
-      await sleep(5000)
+      // ★ 2026-12-12：原 sleep(5000) → 等「KPI 真的变了」（值与前一次不同即说明筛选已落地）
+      await waitNetworkIdle(page, { idle: 700, timeout: 12000 })
+      await waitStable(page, readKpiValues, {
+        timeout: 25000, interval: 500, needSame: 2,
+        accept: (a) => JSON.stringify(a) !== JSON.stringify(before),
+        label: `筛「${picked}」后 KPI 变化并稳定`
+      })
       const after = await page.$$eval('.kpi-card strong', els => els.map(e => (e.textContent || '').trim()))
       console.log(`  筛「${picked}」前 KPI：${before.join(' / ')}`)
       console.log(`  筛「${picked}」后 KPI：${after.join(' / ')}`)
@@ -195,14 +241,20 @@ function check(name, ok, detail) {
       const btn = [...document.querySelectorAll('.canvas-actions button')].find(b => (b.textContent || '').trim() === '新增图表')
       if (btn) btn.click()
     })
-    await sleep(1600)
+    // ★ 2026-12-12：原 sleep(1600) → 等「弹窗里的统计指标表单项可见」
+    await waitFor(page, () => [...document.querySelectorAll('.el-dialog')]
+      .some(d => d.offsetParent !== null && /统计指标/.test(d.textContent || '')),
+    { timeout: 15000, label: '新增图表弹窗（含统计指标）打开', soft: true })
     await page.evaluate(() => {
       const item = [...document.querySelectorAll('.el-dialog .el-form-item')]
         .find(i => /统计指标/.test(i.textContent || ''))
       const sel = item && item.querySelector('.el-select')
       if (sel) sel.click()
     })
-    await sleep(1200)
+    // ★ 2026-12-12：原 sleep(1200) → 等「指标选项可见」（判据是下面要断言的两个形态之一出现）
+    await waitFor(page, () => [...document.querySelectorAll('.el-select-dropdown__item')]
+      .some(i => i.offsetParent !== null && (i.textContent || '').includes('缺陷类型占比')),
+    { timeout: 12000, interval: 100, label: '指标下拉选项可见', soft: true })
     const metricOpts = await page.$$eval('.el-select-dropdown__item', els => els.map(e => (e.textContent || '').trim()))
     console.log('  指标下拉：', metricOpts.join(' | '))
     check('指标下拉已隐藏「核心质量指标」', !metricOpts.some(o => o.includes('核心质量指标')))
@@ -221,7 +273,13 @@ function check(name, ok, detail) {
         const sel = item && item.querySelector('.el-select')
         if (sel) sel.click()
       })
-      await sleep(900)
+      // ★ 2026-12-12：原 sleep(900) → 等「可见浮层里出现目标选项」
+      await waitFor(page, (text) => {
+        const poppers = [...document.querySelectorAll('.el-select-dropdown')].filter(p => p.offsetParent !== null)
+        const scope = poppers.length ? poppers[poppers.length - 1] : document
+        return [...scope.querySelectorAll('.el-select-dropdown__item')]
+          .some(i => (i.textContent || '').includes(text))
+      }, { timeout: 10000, interval: 80, label: `指标下拉可见：${name}`, soft: true }, name)
       return page.evaluate(text => {
         // 只看当前可见的下拉浮层，避免点到其它 select 残留的 popper
         const poppers = [...document.querySelectorAll('.el-select-dropdown')].filter(p => p.offsetParent !== null)
@@ -233,18 +291,28 @@ function check(name, ok, detail) {
       }, name)
     }
     const piePick = await pickMetric('缺陷类型占比')
-    await sleep(2200)
+    // ★ 2026-12-12：原 sleep(2200) → 等「预览 canvas 真的出图（width>0）」
+    await waitFor(page, () => {
+      const c = document.querySelector('.preview-panel canvas')
+      return !!c && c.width > 0
+    }, { timeout: 15000, label: '「缺陷类型占比」预览出图', soft: true })
     const pieW = await page.$eval('.preview-panel canvas', el => el.width).catch(() => 0)
     check('「缺陷类型占比」预览出图', pieW > 0, `${piePick} → canvas w=${pieW}`)
     const calPick = await pickMetric('日缺陷日历')
-    await sleep(2200)
+    await waitFor(page, () => {
+      const c = document.querySelector('.preview-panel canvas')
+      return !!c && c.width > 0
+    }, { timeout: 15000, label: '「日缺陷日历」预览出图', soft: true })
     const calW = await page.$eval('.preview-panel canvas', el => el.width).catch(() => 0)
     check('「日缺陷日历」预览出图', calW > 0, `${calPick} → canvas w=${calW}`)
     await page.evaluate(() => {
       const b = [...document.querySelectorAll('.el-dialog__footer button')].find(x => (x.textContent || '').trim() === '取消')
       if (b) b.click()
     })
-    await sleep(800)
+    // ★ 2026-12-12：原 sleep(800) → 等弹窗真的关闭
+    await waitFor(page, () => [...document.querySelectorAll('.el-dialog')]
+      .every(d => d.offsetParent === null),
+    { timeout: 8000, label: '新增图表弹窗关闭', soft: true })
 
     // ⑥ 错误面
     const shotDir = path.resolve(__dirname, '../../.workbuddy/tmp')

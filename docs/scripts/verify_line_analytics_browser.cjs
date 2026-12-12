@@ -13,6 +13,7 @@
  */
 const puppeteer = require('puppeteer-core')
 const { login, resolveChrome } = require('./browser-helper.cjs')
+const { gotoReady, waitStable, waitFor, waitNetworkIdle } = require('./wait-helper.cjs')
 
 const BASE = process.env.BASE_URL || 'http://10.2.77.72:8091'
 const USER = 'admin'
@@ -57,8 +58,15 @@ async function readKpis(page) {
     check('登录成功', lg.ok, lg.ok ? lg.url : `url=${lg.url}`)
 
     // 产线统计页：默认「近30天」= 2026-10-30 ~ 2026-11-05，与用户截图一致
-    await page.goto(`${BASE}/line-analytics`, { waitUntil: 'networkidle2', timeout: 60000 })
-    await new Promise((r) => setTimeout(r, 4000))
+    // ★ 2026-12-12：原 sleep(4000) → 等「内置看板标题出现」且 KPI 数值稳定。
+    //   首屏要连打模板/看板/统计三类接口，只等网络安静不足以说明数字已落地。
+    await gotoReady(page, `${BASE}/line-analytics`, {
+      ready: '.canvas-head h3', readyText: '.canvas-head h3', timeout: 60000
+    })
+    await waitStable(page, (p) => readKpis(p), {
+      timeout: 30000, interval: 500, needSame: 2,
+      accept: (k) => Object.keys(k).length > 0, label: '首屏 KPI 就绪'
+    })
 
     // ★ 2026-11-17 首屏重构：默认进内置「工厂质量看板」、筛选收起、两侧配置栏隐藏
     const builtinHead = await page.evaluate(() => {
@@ -86,7 +94,18 @@ async function readKpis(page) {
     })
     if (switched) {
       console.log('   已切到「近7天」')
-      await new Promise((r) => setTimeout(r, 5000))
+      // ★ 2026-12-12：原 sleep(5000) → 等「快捷按钮变为选中 + 请求落地 + 数值稳定」。
+      //   切换会重算 7 天窗口，若只等按钮高亮，KPI 可能还是旧值。
+      await waitFor(page, () => {
+        const b = [...document.querySelectorAll('.range-shortcuts button')]
+          .find((x) => (x.textContent || '').trim() === '近7天')
+        return !!b && b.className.split(/\s+/).some((c) => c === 'active' || c === 'is-active')
+      }, { timeout: 10000, label: '「近7天」按钮进入选中态', soft: true })
+      await waitNetworkIdle(page, { idle: 700, timeout: 12000 })
+      await waitStable(page, (p) => readKpis(p), {
+        timeout: 25000, interval: 500, needSame: 2,
+        accept: (k) => Object.keys(k).length > 0, label: '近7天 KPI 就绪'
+      })
     }
 
     // ---- ① 不筛选产线 ----
@@ -113,7 +132,10 @@ async function readKpis(page) {
       }
       return { clicked: false }
     })
-    await new Promise((r) => setTimeout(r, 800))
+    // ★ 2026-12-12：原 sleep(800) → 等下拉项**可见**（弹层有展开动画，隐藏项 offsetParent 为 null）
+    await waitFor(page, () => Array.from(document.querySelectorAll('.el-select-dropdown__item'))
+      .some((o) => o.offsetParent !== null),
+    { timeout: 8000, label: '产线下拉展开', soft: true })
     // 在下拉面板里点 ZK23
     const optionClicked = await page.evaluate(() => {
       const opts = Array.from(document.querySelectorAll('.el-select-dropdown__item'))
@@ -121,7 +143,18 @@ async function readKpis(page) {
       if (hit) { hit.click(); return true }
       return false
     })
-    await new Promise((r) => setTimeout(r, 4000))
+    // ★ 2026-12-12：原 sleep(4000) → 等「下拉回显 ZK23」+ 请求落地 + KPI 稳定。
+    //   回显是筛选真正生效的第一手证据，比固定等待可靠得多。
+    if (optionClicked) {
+      await waitFor(page, () => Array.from(document.querySelectorAll('.el-select'))
+        .some((s) => (s.textContent || '').includes('ZK23')),
+      { timeout: 10000, label: '产线下拉回显 ZK23', soft: true })
+      await waitNetworkIdle(page, { idle: 700, timeout: 12000 })
+      await waitStable(page, (p) => readKpis(p), {
+        timeout: 25000, interval: 500, needSame: 2,
+        accept: (k) => Object.keys(k).length > 0, label: 'ZK23 KPI 就绪'
+      })
+    }
     check('已选中 ZK23 产线', optionClicked, picked.text || '')
 
     const kpiLine = await readKpis(page)

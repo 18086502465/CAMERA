@@ -103,13 +103,19 @@ async function inputValues(page) {
 
 /**
  * 在登录页完成登录。
+ *
+ * <p>★ 2026-12-12：登录后原先是固定 `setTimeout(waitMs=4500)`。
+ *   实测登录接口 200~400ms 就返回，却要等满 4.5s；反过来机器负载高时
+ *   4.5s 又不够（后续断言读到未登录页面）。改为**等登录真正完成的证据**：
+ *   拿到 token 或离开 `/login`。`waitMs` 语义降级为"最长等待"，保持调用方兼容。
+ *
  * @param {import('puppeteer-core').Page} page
  * @param {string} username
  * @param {string} password
- * @param {number} [waitMs] 登录后等待时间
+ * @param {number} [waitMs] 登录完成的**最长**等待时间
  * @returns {Promise<{ok: boolean, url: string, values: string[], error: string}>}
  */
-async function login(page, username, password, waitMs = 4500) {
+async function login(page, username, password, waitMs = 15000) {
   await page.waitForSelector(USERNAME_SEL, { timeout: 20000 })
   await fillInput(page, USERNAME_SEL, username)
   await fillInput(page, PASSWORD_SEL, password)
@@ -120,7 +126,16 @@ async function login(page, username, password, waitMs = 4500) {
       .find(b => /登录|登 录|login/i.test(b.textContent || ''))
     if (btn) btn.click()
   })
-  await new Promise(r => setTimeout(r, waitMs))
+
+  // 等"登录已完成"的证据，而不是等一个时长：
+  //   成功 → 写入 token 且离开 /login；失败 → 出现错误提示（也要及时返回，不能空等）
+  const { waitFor } = require('./wait-helper.cjs')
+  await waitFor(page, () => {
+    const token = localStorage.getItem('camera_token') || localStorage.getItem('token') || ''
+    const onLogin = window.location.href.includes('/login')
+    const err = document.querySelector('.error-msg, .el-message--error')
+    return (!!token && !onLogin) || !!err
+  }, { timeout: waitMs, interval: 100, label: '登录完成（token 写入或出现错误提示）', soft: true })
 
   const state = await page.evaluate(() => ({
     url: window.location.href,

@@ -21,6 +21,7 @@
  */
 const puppeteer = require('puppeteer-core')
 const { login, resolveChrome } = require('./browser-helper.cjs')
+const { waitFor, waitStable, waitNetworkIdle } = require('./wait-helper.cjs')
 
 const BASE = process.env.BASE_URL || 'http://10.2.77.72:8091'
 const USER = 'admin'
@@ -71,22 +72,26 @@ async function readKpi(page) {
  *   prevValue=null 时只做稳定性判断（用于快速切换场景，没有可比基准）。
  */
 async function waitKpiSettled(page, prevValue = null, maxTries = 14) {
-  let last = await readKpi(page)
-  for (let i = 0; i < maxTries; i++) {
-    await sleep(800)
-    const cur = await readKpi(page)
-    const curV = String(cur['缺陷图片数'])
-    const changed = prevValue === null || curV !== String(prevValue)
-    if (changed && curV === String(last['缺陷图片数'])) return cur
-    last = cur
-  }
-  return last
+  // ★ 2026-12-12：内部仍是「变化 + 连续两次一致」，但改由 waitStable 统一实现：
+  //   超时时间与轮询间隔显式可调（maxTries × 800ms 保留原有时长），
+  //   并且超时返回最后一次读数（交给断言判定），不再靠"猜够不够次数"。
+  return waitStable(page, (p) => readKpi(p), {
+    timeout: Math.max(4000, maxTries * 800),
+    interval: 800,
+    needSame: 2,
+    accept: (k) => prevValue === null || String(k['缺陷图片数']) !== String(prevValue),
+    label: 'KPI 落到新值并稳定'
+  })
 }
 
 /** 产线多选：在「可见」下拉面板里精确匹配选项（页面还有工厂/工位/看板下拉，避免命中隐藏面板的同名项） */
 async function pickLines(page, names) {
+  const before = await page.evaluate(() => document.querySelectorAll('.sel-line .el-tag').length)
   await page.click('.sel-line .el-select__wrapper')
-  await sleep(800)
+  // ★ 2026-12-12：原 sleep(800) → 等**要点的选项可见**
+  await waitFor(page, (n) => Array.from(document.querySelectorAll('.el-select-dropdown__item'))
+    .some((i) => i.offsetParent !== null && (i.textContent || '').trim() === n),
+  { timeout: 10000, interval: 80, label: `产线下拉项可见：${names[0]}`, soft: true }, names[0])
   await page.evaluate((names) => {
     const dropdowns = Array.from(document.querySelectorAll('.el-select-dropdown'))
     const visible = dropdowns.filter((d) => d.offsetParent !== null || getComputedStyle(d).display !== 'none')
@@ -96,9 +101,14 @@ async function pickLines(page, names) {
       if (it) it.click()
     }
   }, names)
-  await sleep(400)
+  // ★ 2026-12-12：原 sleep(400)+sleep(600) → 等「已选标签数增加」再收下拉。
+  //   标签出现是选择真正被 Vue 接受的证据；随后等弹层收起再进入下一步。
+  await waitFor(page, (n) => document.querySelectorAll('.sel-line .el-tag').length >= n,
+    { timeout: 8000, interval: 100, label: `已选标签 ≥ ${before + names.length}`, soft: true },
+  before + names.length)
   await page.keyboard.press('Escape')
-  await sleep(600)
+  await waitFor(page, () => Array.from(document.querySelectorAll('.el-select-dropdown'))
+    .every((d) => d.offsetParent === null), { timeout: 5000, label: '产线下拉已收起', soft: true })
 }
 
 /** 清空产线多选：逐个点掉已选 tag（连点会命中 Vue 重渲染前的旧节点） */
@@ -110,7 +120,10 @@ async function clearLines(page) {
       const c = document.querySelector('.sel-line .el-tag__close')
       if (c) c.click()
     })
-    await sleep(500)
+    // ★ 2026-12-12：原 sleep(500) → 等「标签真的少了一个」再点下一个。
+    //   连点会命中 Vue 重渲染前的旧节点，等数量变化既快又稳。
+    await waitFor(page, (n) => document.querySelectorAll('.sel-line .el-tag__close').length < n,
+      { timeout: 4000, interval: 80, label: '已选标签减少', soft: true }, remain)
   }
 }
 
@@ -142,7 +155,10 @@ async function clearLines(page) {
     await page.goto(`${BASE}/login`, { waitUntil: 'networkidle2', timeout: 60000 })
     await login(page, USER, PWD)
     await page.goto(`${BASE}/line-analytics`, { waitUntil: 'networkidle2', timeout: 60000 })
-    await sleep(3000)
+    // ★ 2026-12-12：原 sleep(3000) → 等 KPI 卡片出现且数值稳定
+    await waitFor(page, () => document.querySelectorAll('.kpi-card').length > 0,
+      { timeout: 30000, label: '首屏 KPI 卡出现' })
+    await waitKpiSettled(page, null, 8)
     reqs.length = 0
 
     // ---- ⓪ 取「当天真正有数据」的两条产线（替代原先硬编码的 ZK09/ZK06） ----
@@ -183,7 +199,8 @@ async function clearLines(page) {
 
     // ---- ① 多选两条产线（逐次勾选：同一 evaluate 里连点两项会命中 Vue 重渲染前的旧节点） ----
     await pickLines(page, [LINE_A])
-    await sleep(2500)
+    // ★ 2026-12-12：原 sleep(2500) → 等第一条产线真的应用完（否则第二次勾选会和它抢防抖）
+    await waitKpiSettled(page, null, 8)
     await pickLines(page, [LINE_B])
     // 等 KPI 稳定（两次读数一致视为加载完成）
     // 先用网络空闲兜底：产线多选是「防抖 + 串行请求」，只靠固定 sleep 会读到
@@ -263,8 +280,8 @@ async function clearLines(page) {
 
     // ---- ④ 清空恢复全集 ----
     await clearLines(page)
-    await sleep(3000)
-    const all = await readKpi(page)
+    // ★ 2026-12-12：原 sleep(3000) → 等 KPI 从"并集值"变回全集并稳定
+    const all = await waitKpiSettled(page, multiTotal, 12)
     const allTotal = Number(String(all['缺陷图片数']).replace(/,/g, ''))
 
     const okAll = !Number.isNaN(allTotal) && allTotal >= multiTotal && allTotal > 0
@@ -293,7 +310,9 @@ async function clearLines(page) {
     reqs.length = 0
     await clearLines(page)
     await pickLines(page, [LINE_A])
-    await sleep(300)
+    // 竞态用例要「快」，但必须确保上一步的勾选已被接受（等标签出现，通常 <100ms）
+    await waitFor(page, () => document.querySelectorAll('.sel-line .el-tag').length >= 1,
+      { timeout: 3000, interval: 50, label: `${LINE_A} 已勾选`, soft: true })
     await clearLines(page)
     await pickLines(page, [LINE_B])
     await page.waitForNetworkIdle({ idleTime: 1200, timeout: 20000 }).catch(() => {})

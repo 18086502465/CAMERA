@@ -15,6 +15,7 @@
  */
 const puppeteer = require('puppeteer-core')
 const { login, resolveChrome } = require('./browser-helper.cjs')
+const { waitFor, waitStable, waitNetworkIdle, gotoReady, waitCanvasPainted } = require('./wait-helper.cjs')
 
 const BASE = process.env.BASE_URL || 'http://10.2.77.72:8091'
 const USER = 'admin'
@@ -69,8 +70,13 @@ async function main() {
     `前=${tabs[idx - 1]} 后=${tabs[idx + 1]}`)
 
   // ② 进入页面
-  await page.goto(`${BASE}/stats/compare`, { waitUntil: 'networkidle2', timeout: 60000 })
-  await sleep(2500)
+  // ★ 2026-12-12：原 sleep(2500) → 等「页标题有字 + 汇总卡 4 张」。
+  //   本脚本 40 项断言全依赖首屏就绪，固定等待在批量跑时曾导致整页未渲染 → 全红。
+  await gotoReady(page, `${BASE}/stats/compare`, {
+    ready: '.page-head h2', readyText: '.page-head h2', timeout: 60000
+  })
+  await waitFor(page, () => document.querySelectorAll('.kpi-grid .kpi').length === 4,
+    { timeout: 30000, label: '汇总卡 4 张渲染完成' })
   const title = await page.evaluate(() =>
     (document.querySelector('.page-head h2')?.textContent || '').trim())
   check('页面标题为「统计对比」', title === '统计对比', `实际：${title}`)
@@ -114,8 +120,10 @@ async function main() {
     const b = btns.find(x => (x.textContent || '').trim() === '行=时间')
     if (b) b.click()
   })
-  await sleep(1200)
-  const rowsBucket = await rowCount()
+  // ★ 2026-12-12：原 sleep(1200) → 等表格行数稳定（切换视角会整表重建）
+  const rowsBucket = await waitStable(page, () => rowCount(), {
+    timeout: 15000, interval: 300, needSame: 2, accept: (n) => n > 0, label: '行=时间 表格行稳定'
+  }) || 0
   check('切换「行=时间」后有数据', rowsBucket > 0, `${rowsBucket} 行`)
 
   // 表头
@@ -131,8 +139,9 @@ async function main() {
     const b = items.find(x => (x.textContent || '').includes('缺陷类型统计'))
     if (b) b.click()
   })
-  await sleep(3000)
-  const typeSel = await page.evaluate(() => !!document.querySelector('.type-select'))
+  // ★ 2026-12-12：原 sleep(3000) → 等类型选择器出现（该报表特有控件，出现即已切换）
+  const typeSel = await waitFor(page, () => !!document.querySelector('.type-select'),
+    { timeout: 20000, label: '缺陷类型报表：类型选择器出现', soft: true })
   check('切到缺陷类型报表后出现类型选择器', typeSel)
   const typeSeries = await page.evaluate(() => {
     const legend = document.querySelector('.chart canvas')
@@ -154,28 +163,36 @@ async function main() {
     granBtns.length >= 6 && granBtns.every(b => !b.disabled),
     granBtns.map(b => `${b.text}${b.disabled ? '(灰)' : ''}`).join('/'))
 
+  const readGranState = (p) => p.evaluate(() => {
+    const row = document.querySelector('.time-row')
+    const vals = Array.from(row.querySelectorAll('input')).map(i => i.value)
+    const span = vals.length >= 2 && vals[0] && vals[1]
+      ? Math.round((new Date(vals[1] + 'T00:00:00') - new Date(vals[0] + 'T00:00:00')) / 86400000) + 1
+      : -1
+    return {
+      vals, span,
+      on: Array.from(row.querySelectorAll('.seg button')).filter(b => b.className.includes('on'))
+        .map(b => (b.textContent || '').trim()),
+      err: Array.from(document.querySelectorAll('.el-message--error')).map(e => (e.textContent || '').trim()),
+      ds: (document.querySelector('.ds-tag')?.textContent || '').trim(),
+      hint: (document.querySelector('.time-row .sub')?.textContent || '').trim()
+    }
+  })
+
   const clickGran = async label => {
     await page.evaluate(l => {
       const row = document.querySelector('.time-row')
       const b = Array.from(row.querySelectorAll('.seg button')).find(x => (x.textContent || '').trim() === l)
       if (b) b.click()
     }, label)
-    await sleep(3000)
-    return page.evaluate(() => {
-      const row = document.querySelector('.time-row')
-      const vals = Array.from(row.querySelectorAll('input')).map(i => i.value)
-      const span = vals.length >= 2 && vals[0] && vals[1]
-        ? Math.round((new Date(vals[1] + 'T00:00:00') - new Date(vals[0] + 'T00:00:00')) / 86400000) + 1
-        : -1
-      return {
-        vals, span,
-        on: Array.from(row.querySelectorAll('.seg button')).filter(b => b.className.includes('on'))
-          .map(b => (b.textContent || '').trim()),
-        err: Array.from(document.querySelectorAll('.el-message--error')).map(e => (e.textContent || '').trim()),
-        ds: (document.querySelector('.ds-tag')?.textContent || '').trim(),
-        hint: (document.querySelector('.time-row .sub')?.textContent || '').trim()
-      }
+    // ★ 2026-12-12：原 sleep(3000) → 等「按钮高亮 + 日期控件跨度稳定」。
+    //   粒度切换会重置日期区间并重新取数，读到中间态会算出错误跨度（曾把 0 天吞成 30 天）。
+    const st = await waitStable(page, readGranState, {
+      timeout: 25000, interval: 400, needSame: 2,
+      accept: (v) => v.on.includes(label) || v.err.length > 0,
+      label: `时间粒度切到「${label}」`
     })
+    return st || readGranState(page)
   }
 
   const weekState = await clickGran('周')
@@ -207,17 +224,20 @@ async function main() {
     `区间=${hourState.vals.join(' ~ ')} 跨度=${hourState.span} hint=${hourState.hint}`)
 
   // 手动把开始日期拉到 730 天前：前端必须先自愈（收到 400 天），不能把红条甩给用户
-  const clampState = await page.evaluate(async () => {
+  // ★ 2026-12-12：原写法在浏览器上下文里 sleep(300)+sleep(3000)。
+  //   改为：输入完成后交给 Node 侧等「跨度自愈到合法范围」，不再固定等 3.3 秒。
+  await page.evaluate(() => {
     const row = document.querySelector('.time-row')
     const input = row.querySelectorAll('input')[0]
     input.focus(); input.click()
-    await new Promise(r => setTimeout(r, 300))
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
     setter.call(input, '2024-12-12')
     input.dispatchEvent(new Event('input', { bubbles: true }))
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     input.blur()
-    await new Promise(r => setTimeout(r, 3000))
+  })
+  const readClampState = (p) => p.evaluate(() => {
+    const row = document.querySelector('.time-row')
     const vals = Array.from(row.querySelectorAll('input')).map(i => i.value)
     const span = vals[0] && vals[1]
       ? Math.round((new Date(vals[1] + 'T00:00:00') - new Date(vals[0] + 'T00:00:00')) / 86400000) + 1
@@ -228,6 +248,11 @@ async function main() {
       warn: Array.from(document.querySelectorAll('.el-message--warning')).map(e => (e.textContent || '').trim())
     }
   })
+  const clampState = (await waitStable(page, readClampState, {
+    timeout: 20000, interval: 400, needSame: 2,
+    accept: (v) => v.span > 0 && v.span <= 400,
+    label: '前端把 730 天自愈到 400 天以内'
+  })) || (await readClampState(page))
   check('手动拉长到 730 天：前端自动收到 400 天以内，不发非法请求',
     clampState.err.length === 0 && clampState.span > 0 && clampState.span <= 400,
     `区间=${clampState.vals.join(' ~ ')} 跨度=${clampState.span} 报错=${clampState.err.join('/') || '无'} 提示=${clampState.warn.join('/') || '无'}`)
@@ -240,7 +265,9 @@ async function main() {
     const b = items.find(x => (x.textContent || '').includes('检测总数'))
     if (b) b.click()
   })
-  await sleep(2500)
+  // ★ 2026-12-12：原 sleep(2500) → 等侧栏维度项渲染出来
+  await waitFor(page, () => document.querySelectorAll('.side-item').length >= 6,
+    { timeout: 15000, label: '侧栏出现 ≥6 个统计维度', soft: true })
   const metricItems = await page.evaluate(() =>
     Array.from(document.querySelectorAll('.side-item')).map(x => (x.textContent || '').trim()))
   check('统计维度改多选：出现 6 个以上可选维度', metricItems.length >= 6, metricItems.join(' | '))
@@ -250,7 +277,9 @@ async function main() {
     const b = items.find(x => (x.textContent || '').trim().startsWith('缺陷数'))
     if (b) b.click()
   })
-  await sleep(2800)
+  // ★ 2026-12-12：原 sleep(2800) → 等「两个维度同时 active」
+  await waitFor(page, () => document.querySelectorAll('.side-item.active').length === 2,
+    { timeout: 15000, label: '两个统计维度同时选中', soft: true })
   const activeMetrics = await page.evaluate(() =>
     Array.from(document.querySelectorAll('.side-item.active')).map(x => (x.textContent || '').trim()))
   check('可同时选中多个统计维度', activeMetrics.length === 2, activeMetrics.join(' + '))
@@ -263,6 +292,12 @@ async function main() {
   check('多维度时汇总卡内按指标分行', multiSummary.length === 4
     && multiSummary[0].parts.length === 2, JSON.stringify(multiSummary[0]))
 
+  // ★ 2026-12-12：口径文案是随维度选择异步重算的，固定 sleep 会读到上一版文案。
+  //   等到「两个维度名都出现」再读；真没更新就由下面的 check 判红（soft 不抛错）。
+  await waitFor(page, () => {
+    const t = (document.querySelector('.ds-tag')?.textContent || '')
+    return t.includes('检测总数') && t.includes('缺陷数')
+  }, { timeout: 12000, label: '口径说明更新为双维度', soft: true })
   const multiCaliber = await page.evaluate(() =>
     (document.querySelector('.ds-tag')?.textContent || '').trim())
   check('口径说明同时包含两个维度',
@@ -283,7 +318,14 @@ async function main() {
     const off = chips.find(c => !c.classList.contains('on'))
     if (off) off.click()
   })
-  await sleep(2800)
+  // ★ 2026-12-12：原 sleep(2800) → 等图表重绘完成（画布数/高度稳定）
+  const readChart0 = () => page.evaluate(() => ({
+    canvases: document.querySelectorAll('.chart canvas').length,
+    h: document.querySelector('.chart')?.clientHeight || 0
+  }))
+  await waitStable(page, readChart0, {
+    timeout: 20000, interval: 400, needSame: 2, accept: (v) => v.canvases > 0, label: '选第二个对象后图表重绘完成'
+  })
 
   const readChart = () => page.evaluate(() => {
     const box = document.querySelector('.chart')
@@ -311,7 +353,9 @@ async function main() {
   })
   if (hoverAt) {
     await page.mouse.move(hoverAt.x, hoverAt.y)
-    await sleep(900)
+    // ★ 2026-12-12：原 sleep(900) → 等 tooltip 真的有内容
+    await waitFor(page, () => ((document.querySelector('.chart')?.innerText || '').trim().length > 0),
+      { timeout: 6000, label: '合并 tooltip 出现', soft: true })
   }
   const tipText = await page.evaluate(() =>
     (document.querySelector('.chart')?.innerText || '').replace(/\s+/g, ' ').trim())
@@ -322,8 +366,10 @@ async function main() {
     const b = Array.from(document.querySelectorAll('.seg button')).find(x => (x.textContent || '').trim() === '单独')
     if (b) b.click()
   })
-  await sleep(1500)
-  const side = await readChart()
+  // ★ 2026-12-12：原 sleep(1500) → 等图表状态稳定（标题/提示/画布一起就位）
+  const side = (await waitStable(page, readChart, {
+    timeout: 15000, interval: 400, needSame: 2, accept: (v) => v.canvases > 0, label: '「单独」视图渲染完成'
+  })) || (await readChart())
   check('「单独」= 同一张图内并排（单画布、不叠加、不拆格）',
     side.canvases === 1 && side.h === 340
       && side.title.includes('单独') && side.hint.includes('并排'),
@@ -332,7 +378,8 @@ async function main() {
   // 并排口径不该出现「合计」—— 那是叠加才有的口径
   if (hoverAt) {
     await page.mouse.move(hoverAt.x, hoverAt.y + 6)
-    await sleep(900)
+    await waitFor(page, () => ((document.querySelector('.chart')?.innerText || '').trim().length > 0),
+      { timeout: 6000, label: '单独 tooltip 出现', soft: true })
   }
   const tipSide = await page.evaluate(() =>
     (document.querySelector('.chart')?.innerText || '').replace(/\s+/g, ' ').trim())
@@ -343,8 +390,10 @@ async function main() {
     const b = Array.from(document.querySelectorAll('.seg button')).find(x => (x.textContent || '').trim() === '合并')
     if (b) b.click()
   })
-  await sleep(1200)
-  const backMerged = await readChart()
+  // ★ 2026-12-12：原 sleep(1200) → 等切回「合并」后的状态稳定
+  const backMerged = (await waitStable(page, readChart, {
+    timeout: 15000, interval: 400, needSame: 2, accept: (v) => v.canvases > 0, label: '「合并」视图渲染完成'
+  })) || (await readChart())
   check('切回「合并」仍是同一张 340 高画布', backMerged.canvases === 1 && backMerged.h === 340,
     `canvas=${backMerged.canvases} 高=${backMerged.h}`)
 
@@ -362,7 +411,11 @@ async function main() {
     const b = btns.find(x => (x.textContent || '').trim() === '环形')
     if (b) b.click()
   })
-  await sleep(1500)
+  // ★ 2026-12-12：原 sleep(1500) → 等画布真的出图（width>0）
+  await waitFor(page, () => {
+    const c = document.querySelector('.chart canvas')
+    return !!c && c.width > 0
+  }, { timeout: 12000, label: '环形图出图', soft: true })
   const pie = await page.evaluate(() => {
     const c = document.querySelector('.chart canvas')
     return { exists: !!c, w: c ? c.width : 0, title: (document.querySelector('.card-title span')?.textContent || '').trim() }
@@ -377,7 +430,10 @@ async function main() {
   //   所以全 0 的指标现在画灰色占位环。
   // ★ 2026-12-12 二次修正：期望值不能硬编码「缺陷数一定为 0」——区间一变它就有值了，
   //   那样断言的其实是数据而不是渲染。改成先从表格数据算出两个指标各自的合计，再决定期望。
-  const pieHalves = await page.evaluate(() => {
+  // ★ 2026-12-12：canvas.width>0 在 ECharts 初始化即成立，像素还是空的。
+  //   读像素类断言（环里有没有扇区）必须等真的画完，否则把"还没画"当成"画错"。
+  await waitCanvasPainted(page, '.chart canvas', { timeout: 15000, label: '环形图绘制完成' })
+  const readRing = (p) => p.evaluate(() => {
     const c = document.querySelector('.chart canvas')
     if (!c) return { halves: [0, 0], detect: 0, defect: 0 }
     const ctx = c.getContext('2d')
@@ -405,6 +461,14 @@ async function main() {
       }, 0)
     return { halves: [stat(0, half), stat(half, c.width - half)], detect: sumCol(idxDetect), defect: sumCol(idxDefect) }
   })
+  // ★ 2026-12-12：环形图是「数据到位 → 首帧（灰环占位）→ 二次渲染（真扇区）」两段式。
+  //   只等"画布画了东西"会落在首帧灰环上（实测左环 0.18% 被误判成扇区画错）。
+  //   这里等「表格合计 + 两侧饱和度」都停止变化，再交给断言判定 —— 不预设结论，只等稳定。
+  const pieHalves = (await waitStable(page, readRing, {
+    timeout: 20000, interval: 400, needSame: 2,
+    accept: (v) => v.detect > 0 || v.defect > 0,
+    label: '环形图数据与像素稳定'
+  })) || (await readRing(page))
   const [leftSat, rightSat] = pieHalves.halves
   // 左环 = 检测总数、右环 = 缺陷数；有合计 → 必须出扇区，合计为 0 → 必须只画灰环
   const expectRing = (sum, sat) => (sum > 0 ? sat > 2 : sat < 0.5)
@@ -418,13 +482,18 @@ async function main() {
     const b = btns.find(x => (x.textContent || '').trim() === '折线')
     if (b) b.click()
   })
-  await sleep(800)
+  // ★ 2026-12-12：原 sleep(800) → 等「良品数」筹码可点（视图切换后筹码会重建）
+  await waitFor(page, () => Array.from(document.querySelectorAll('.chip.sm'))
+    .some(x => (x.textContent || '').trim() === '良品数'),
+  { timeout: 10000, label: '「良品数」筹码出现', soft: true })
   await page.evaluate(() => {
     const chips = Array.from(document.querySelectorAll('.chip.sm'))
     const b = chips.find(x => (x.textContent || '').trim() === '良品数')
     if (b) b.click()
   })
-  await sleep(1200)
+  // ★ 2026-12-12：原 sleep(1200) → 等对比表表头渲染
+  await waitFor(page, () => document.querySelectorAll('.cmp-table .el-table__header-wrapper thead th').length >= 3,
+    { timeout: 15000, label: '对比表表头渲染完成', soft: true })
   const headers2 = await page.evaluate(() =>
     Array.from(document.querySelectorAll('.cmp-table .el-table__header-wrapper thead th'))
       .map(th => (th.textContent || '').trim()).filter(Boolean))

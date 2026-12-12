@@ -20,6 +20,7 @@
  */
 const puppeteer = require('puppeteer-core')
 const { login, resolveChrome } = require('./browser-helper.cjs')
+const { waitFor, waitRows, waitStable, waitText } = require('./wait-helper.cjs')
 
 const BASE = process.env.BASE_URL || 'http://10.2.77.72:8091'
 const USER = 'admin'
@@ -110,7 +111,8 @@ async function readStatusTags(page) {
  */
 async function pickLine(page, lineName) {
   await page.goto(`${BASE}/camera-status`, { waitUntil: 'networkidle2', timeout: 60000 })
-  await new Promise((r) => setTimeout(r, 3500))
+  // ★ 2026-12-12：原 sleep(3500) → 等表格真的有数据行（首屏要等 cameras + summaries 两个接口）
+  await waitRows(page, 1, { timeout: 30000, label: '相机表格出现数据行' })
   // ★ 必须点 **.el-select__wrapper** 才会展开；点 .el-select 外层不会触发，
   //   下拉项会一直是隐藏的（offsetParent === null）。
   const opened = await page.evaluate(() => {
@@ -126,7 +128,10 @@ async function pickLine(page, lineName) {
     return false
   })
   if (!opened) return false
-  await new Promise((r) => setTimeout(r, 1200))
+  // ★ 2026-12-12：原 sleep(1200) → 等**目标选项可见**（弹层有展开过渡，隐藏项 offsetParent 为 null）
+  await waitFor(page, (name) => Array.from(document.querySelectorAll('.el-select-dropdown__item'))
+    .some((o) => o.offsetParent !== null && (o.textContent || '').trim() === name),
+  { timeout: 10000, interval: 80, label: `下拉项可见：${lineName}`, soft: true }, lineName)
   const ok = await page.evaluate((name) => {
     // 只取**可见**的下拉项（隐藏项属于其它 select 的弹层）
     const opts = Array.from(document.querySelectorAll('.el-select-dropdown__item'))
@@ -135,61 +140,22 @@ async function pickLine(page, lineName) {
     if (hit) { hit.click(); return true }
     return false
   }, lineName)
-  await new Promise((r) => setTimeout(r, 3500))
-  // 校验筛选是否真的生效：顶栏产线下拉应显示所选产线
-  const applied = await page.evaluate((name) => {
+  // ★ 2026-12-12：原 sleep(3500) → 等「下拉回显所选产线」，这是筛选真正生效的第一手证据
+  const applied = await waitFor(page, (name) => {
     const sels = Array.from(document.querySelectorAll('.el-select'))
     for (const s of sels) {
       const t = (s.textContent || '')
       if (t.includes('全部产线') || t.includes('ZK')) return (t || '').trim().includes(name)
     }
     return false
-  }, lineName)
-  return ok && applied
-}
-
-async function pickLineUnused(page, lineName) {
-  const opened = await page.evaluate(() => {
-    const sels = Array.from(document.querySelectorAll('.el-select'))
-    for (const s of sels) {
-      const t = (s.textContent || '')
-      if (t.includes('全部产线') || t.includes('ZK')) {
-        const w = s.querySelector('.el-select__wrapper') || s
-        w.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
-        w.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
-        w.click()
-        return true
-      }
-    }
-    return false
-  })
-  if (!opened) return false
-  await new Promise((r) => setTimeout(r, 1000))
-  // 只取**可见**的下拉项（隐藏项属于其它 select 的弹层）
-  const ok = await page.evaluate((name) => {
-    const opts = Array.from(document.querySelectorAll('.el-select-dropdown__item'))
-      .filter((o) => o.offsetParent !== null)
-    const hit = opts.find((o) => (o.textContent || '').trim() === name)
-    if (hit) { hit.click(); return true }
-    return false
-  }, lineName)
-  await new Promise((r) => setTimeout(r, 3500))
-  // 校验筛选是否真的生效：顶栏产线下拉应显示所选产线
-  const applied = await page.evaluate((name) => {
-    const sels = Array.from(document.querySelectorAll('.el-select'))
-    for (const s of sels) {
-      const t = (s.textContent || '')
-      if (t.includes('全部产线') || t.includes('ZK')) return (t || '').trim().includes(name)
-    }
-    return false
-  }, lineName)
+  }, { timeout: 15000, label: `产线筛选回显 ${lineName}`, soft: true }, lineName)
   return ok && applied
 }
 
 /** 清掉产线筛选（选"全部产线"） */
 async function clearLine(page) {
   await page.goto(`${BASE}/camera-status`, { waitUntil: 'networkidle2', timeout: 60000 })
-  await new Promise((r) => setTimeout(r, 3500))
+  await waitRows(page, 1, { timeout: 30000, label: '相机表格出现数据行' })
   const opened = await page.evaluate(() => {
     const sels = Array.from(document.querySelectorAll('.el-select'))
     for (const s of sels) {
@@ -203,7 +169,9 @@ async function clearLine(page) {
     return false
   })
   if (!opened) return false
-  await new Promise((r) => setTimeout(r, 1200))
+  await waitFor(page, () => Array.from(document.querySelectorAll('.el-select-dropdown__item'))
+    .some((o) => o.offsetParent !== null && (o.textContent || '').trim() === '全部产线'),
+  { timeout: 10000, interval: 80, label: '下拉项可见：全部产线', soft: true })
   const ok = await page.evaluate(() => {
     const opts = Array.from(document.querySelectorAll('.el-select-dropdown__item'))
       .filter((o) => o.offsetParent !== null)
@@ -211,7 +179,15 @@ async function clearLine(page) {
     if (hit) { hit.click(); return true }
     return false
   })
-  await new Promise((r) => setTimeout(r, 3500))
+  // 等「回显为全部产线（即不再显示某个 ZK 产线）」
+  await waitFor(page, () => {
+    const sels = Array.from(document.querySelectorAll('.el-select'))
+    for (const s of sels) {
+      const t = (s.textContent || '')
+      if (t.includes('全部产线') || t.includes('ZK')) return t.includes('全部产线')
+    }
+    return false
+  }, { timeout: 15000, label: '产线筛选已清空', soft: true })
   return ok
 }
 
@@ -234,7 +210,17 @@ async function clearLine(page) {
     check('登录成功', lg.ok, lg.ok ? lg.url : `url=${lg.url}`)
 
     await page.goto(`${BASE}/camera-status`, { waitUntil: 'networkidle2', timeout: 60000 })
-    await new Promise((r) => setTimeout(r, 4000))
+    // ★ 2026-12-12：原 sleep(4000) → 等表格有行 + 首屏 KPI 数值落地稳定
+    await waitRows(page, 1, { timeout: 30000, label: '相机表格出现数据行' })
+    await waitStable(page, (p) => p.evaluate(() => {
+      const out = {}
+      document.querySelectorAll('.kpi').forEach((c) => {
+        const l = (c.querySelector('span')?.textContent || '').trim()
+        const v = (c.querySelector('strong')?.textContent || '').trim()
+        if (l) out[l] = v
+      })
+      return out
+    }), { timeout: 25000, interval: 400, needSame: 2, accept: (k) => Object.keys(k).length > 0, label: '首屏 KPI 稳定' })
 
     // ---- 不筛选 ----
     const allKpi = await readKpis(page)
@@ -348,7 +334,10 @@ async function clearLine(page) {
 
     // ---- 逐行归属检查：重名相机不得共享统计 ----
     await clearLine(page)
-    await new Promise((r) => setTimeout(r, 3000))
+    // ★ 2026-12-12：原 sleep(3000) → 等行级统计重新落地稳定（清空后会重拉 summaries）
+    await waitStable(page, (p) => readRows(p), {
+      timeout: 25000, interval: 500, needSame: 2, label: '清空后行数据稳定'
+    })
     const rowsNow = await readRows(page)
     const byCode = new Map()
     rowsNow.forEach((r) => { if (r.cameraCode) byCode.set(r.cameraCode, r) })

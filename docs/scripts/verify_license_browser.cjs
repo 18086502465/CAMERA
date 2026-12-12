@@ -14,6 +14,7 @@
  */
 const puppeteer = require('puppeteer-core')
 const { login, resolveChrome } = require('./browser-helper.cjs')
+const { gotoReady, waitPresent } = require('./wait-helper.cjs')
 
 const BASE = process.env.BASE_URL || 'http://10.2.77.72:8091'
 const PWD = process.env.ADMIN_PWD || 'admin123'
@@ -50,9 +51,13 @@ const check = (name, ok, detail) => {
 
   try {
     await page.goto(BASE + '/login', { waitUntil: 'networkidle2', timeout: 30000 })
-    await login(page, 'admin', PWD, 5000)
-    await page.goto(BASE + '/system/license', { waitUntil: 'networkidle2', timeout: 30000 })
-    await sleep(3000)
+    await login(page, 'admin', PWD)
+    // ★ 2026-12-12：原 sleep(3000) → 等「标题有字 + 状态横幅出现」。
+    //   授权页有三块异步数据（状态/到期/机器码），横幅出现即主请求已落地。
+    await gotoReady(page, BASE + '/system/license', {
+      ready: '.page-head h2', readyText: '.page-head h2', timeout: 45000
+    })
+    await waitPresent(page, '.status-banner', { timeout: 20000, label: '授权状态横幅', soft: true })
 
     // 1. 标题
     const title = await page.$eval('.page-head h2', e => (e.textContent || '').trim()).catch(() => '')

@@ -10,11 +10,11 @@
  */
 const puppeteer = require('puppeteer-core')
 const { login, resolveChrome } = require('./browser-helper.cjs')
+const { waitStable, gotoReady } = require('./wait-helper.cjs')
 
 const BASE = process.env.BASE_URL || 'http://10.2.77.72:8091'
 const PWD = process.env.ADMIN_PWD || 'admin123'
 const CHROME = resolveChrome()
-const sleep = ms => new Promise(r => setTimeout(r, ms))
 
 const results = []
 const check = (name, ok, detail) => {
@@ -35,14 +35,18 @@ const check = (name, ok, detail) => {
 
   try {
     await page.goto(BASE + '/login', { waitUntil: 'networkidle2', timeout: 30000 })
-    await login(page, 'admin', PWD, 5000)
-    await page.goto(BASE + '/camera-status', { waitUntil: 'networkidle2', timeout: 30000 })
+    await login(page, 'admin', PWD)
+    // ★ 等「KPI 容器出现 + 累计图片稳定」两个条件，取代原 sleep(3500)
+    await gotoReady(page, BASE + '/camera-status', { ready: '.kpi', timeout: 45000 })
     // ★ 2026-12-12：原来只 sleep(3500) 就读数，KPI 是异步取的，现场网络抖动时
     //   读到页面还是 0 → 断言假红（同一份代码两次运行结果不同即为此）。改为轮询等待。
     // ★ 2026-12-12 二改：原先用「.kpi span 列表」和「.kpi strong 列表」两次数组成员
     //   按 index 对齐取值，卡片里一旦多出第二个 span/strong（副标题之类）就会静默取错数。
     //   改为在同一个 evaluate 内按 .kpi 容器成对读，一次往返、无索引假设。
-    const readKpiMap = () => page.evaluate(() => {
+    // ★ 2026-12-12 三改：手写的 12 次 sleep 轮询换成 waitStable ——
+    //   「读到 >0」只能说明第一批数据到了，后续总量还在涨（现场每秒上传），
+    //   稳定读两次才能与接口对账；超时也返回最后值，由下面的 check 判定。
+    const readKpiMap = (p) => p.evaluate(() => {
       const m = {}
       document.querySelectorAll('.kpi').forEach((c) => {
         const label = (c.querySelector('span')?.textContent || '').trim()
@@ -51,12 +55,11 @@ const check = (name, ok, detail) => {
       })
       return m
     })
-    let kpiMap = await readKpiMap()
-    for (let i = 0; i < 12; i++) {
-      if (Number(kpiMap['累计图片']) > 0) break
-      await sleep(1000)
-      kpiMap = await readKpiMap()
-    }
+    const kpiMap = (await waitStable(page, (p) => readKpiMap(p), {
+      timeout: 25000, interval: 500, needSame: 2,
+      accept: (m) => Number(m['累计图片']) > 0,
+      label: '累计图片有值且稳定'
+    })) || {}
 
     const labels = Object.keys(kpiMap)
     console.log('  KPI 标签：', labels.join(' | '))

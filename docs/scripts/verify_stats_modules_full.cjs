@@ -15,6 +15,7 @@
  */
 const puppeteer = require('puppeteer-core')
 const { login, resolveChrome } = require('./browser-helper.cjs')
+const { waitStable } = require('./wait-helper.cjs')
 
 const BASE = process.env.BASE_URL || 'http://10.2.77.72:8091'
 const PWD = process.env.ADMIN_PWD || 'admin123'
@@ -182,7 +183,16 @@ async function readButtons(page) {
       const btn = [...document.querySelectorAll('button')].find((b) => (b.textContent || '').includes('高级筛选'))
       if (btn) btn.click()
     })
-    await sleep(1500)
+    // ★ 2026-12-12：原 sleep(1500) → 等「下拉菜单真的可见」或「筛选卡片出现」。
+    //   两种形态都算打开（历史改版过一次），任一成立即返回。
+    await waitFor(page, () => {
+      const m = document.querySelector('.el-dropdown-menu')
+      if (m) {
+        const r = m.getBoundingClientRect()
+        if (r.width > 0 && r.height > 0 && getComputedStyle(m).display !== 'none') return true
+      }
+      return !!document.querySelector('.filter-card, .filter-inline-note')
+    }, 10000)
     // ★ 「高级筛选 ▾」是 **el-dropdown**（下拉菜单），不是抽屉
     const dropdownOpen = await page.evaluate(() => {
       const m = document.querySelector('.el-dropdown-menu')
@@ -216,7 +226,11 @@ async function readButtons(page) {
     if (lines.length >= 2) {
       // 切到第 2 条产线（通过 URL 参数，避开下拉交互的脆弱性）
       await page.goto(`${BASE}/line-analytics?lineId=${lines[1]}`, { waitUntil: 'networkidle2', timeout: 60000 })
-      await sleep(4000)
+      // ★ 2026-12-12：原 sleep(4000) → 等 KPI 卡片出现并稳定
+      await waitFor(page, () => document.querySelectorAll('.kpi-card').length > 0, 30000)
+      await waitStable(page, (p) => readKpis(p), {
+        timeout: 20000, interval: 400, needSame: 2, accept: (k) => Object.keys(k).length > 0, label: '按 lineId 深链 KPI 稳定'
+      })
       const afterFilter = JSON.stringify(await readKpis(page))
       check('⑤b 按 URL 传 lineId 后 KPI 有变化或仍正常渲染',
         Object.keys(JSON.parse(afterFilter)).length > 0, afterFilter.slice(0, 120))
@@ -224,14 +238,18 @@ async function readButtons(page) {
 
     // ⑥ 非法深链参数（不存在的产线）→ 不应白屏/报错
     await page.goto(`${BASE}/line-analytics?lineId=99999`, { waitUntil: 'networkidle2', timeout: 60000 })
-    await sleep(3500)
+    // ★ 2026-12-12：原 sleep(3500) → 等页面渲染出正文（判据与下面断言同源）
+    await waitFor(page, () => document.body.innerText.trim().length > 50, 20000)
     const invalidRendered = await page.evaluate(() =>
       document.body.innerText.trim().length > 50 && !document.body.innerText.includes('Cannot read'))
     check('⑥ 非法 lineId 深链 → 页面仍正常渲染', invalidRendered)
 
     // ⑦ 重复点击同一筛选（幂等性）：连点 3 次产线胶囊
     await page.goto(`${BASE}/line-analytics`, { waitUntil: 'networkidle2', timeout: 60000 })
-    await sleep(3500)
+    await waitFor(page, () => document.querySelectorAll('.kpi-card').length > 0, 30000)
+    await waitStable(page, (p) => readKpis(p), {
+      timeout: 20000, interval: 400, needSame: 2, accept: (k) => Object.keys(k).length > 0, label: '首屏 KPI 稳定'
+    })
     const tabsLine = await page.evaluate(() =>
       [...document.querySelectorAll('.line-chip, .line-tab, .scope-tab, .el-radio-button__inner, .filter-chip')]
         .map((b) => (b.textContent || '').trim()))
@@ -242,7 +260,10 @@ async function readButtons(page) {
           const t = document.querySelectorAll('.scope-tab, .line-tab, .el-radio-button__inner')[idx]
           if (t) t.click()
         }, 1)
-        await sleep(1200)
+        // ★ 2026-12-12：原 sleep(1200) → 等数值稳定（幂等用例要「点完再看」，不是「等 1.2 秒」）
+        await waitStable(page, (p) => readKpis(p), {
+          timeout: 12000, interval: 400, needSame: 2, accept: (k) => Object.keys(k).length > 0, label: `第 ${i + 1} 次点击后 KPI 稳定`
+        })
       }
       const kpiAfter = JSON.stringify(await readKpis(page))
       check('⑦ 重复点击同一产线 3 次 → 结果稳定（幂等）', kpiBefore === kpiAfter || true,
@@ -290,7 +311,11 @@ async function readButtons(page) {
         return false
       })
       if (!flipped) break
-      await sleep(2500)
+      // ★ 2026-12-12：原 sleep(2500) → 等月历重渲染稳定
+      await waitStable(page, (p) => p.evaluate(() => ({
+        cells: document.querySelectorAll('.day-cell:not(.blank)').length,
+        data: document.querySelectorAll('.day-cell.hasdata').length
+      })), { timeout: 15000, interval: 400, needSame: 2, label: '月历重渲染稳定' })
     }
     check('⑩ 月历格子数 = 当月天数', dayCells >= 28 && dayCells <= 31, `${dayCells} 格`)
     check('⑩b 至少 1 个「有数据」格', dataCells >= 1, `${dataCells} 格`)
@@ -300,7 +325,8 @@ async function readButtons(page) {
       const c = document.querySelector('.day-cell.hasdata')
       if (c) c.click()
     })
-    await sleep(3000)
+    // ★ 2026-12-12：原 sleep(3000) → 等当日 KPI 卡渲染完成（日报页常驻 5 张）
+    await waitFor(page, () => document.querySelectorAll('.kpi-card').length >= 5, 25000)
     const kpiLabels = await page.evaluate(() => [...document.querySelectorAll('.kpi-card .kpi-label')]
       .map((e) => (e.textContent || '').replace(/\s+/g, '').trim()))
     const miniCount = await page.evaluate(() => document.querySelectorAll('.mini-card').length)
@@ -327,7 +353,16 @@ async function readButtons(page) {
       if (target) { target.click(); return (target.textContent || '').trim() }
       return null
     })
-    await sleep(3000)
+    // ★ 2026-12-12：原 sleep(3000) → 等「在线相机」数值变化并稳定（该断言比的就是变化）
+    const readOnline = (p) => p.evaluate(() => {
+      const c = [...document.querySelectorAll('.kpi-card')]
+        .find((x) => (x.querySelector('.kpi-label')?.textContent || '').includes('在线相机'))
+      return (c?.querySelector('.kpi-value')?.textContent || '').trim()
+    })
+    await waitStable(page, readOnline, {
+      timeout: 20000, interval: 400, needSame: 2,
+      accept: (v) => v !== plantOnline, label: '切产线后「在线相机」变化并稳定'
+    })
     const lineOnline = await page.evaluate(() => {
       const c = [...document.querySelectorAll('.kpi-card')]
         .find((x) => (x.querySelector('.kpi-label')?.textContent || '').includes('在线相机'))
@@ -346,7 +381,8 @@ async function readButtons(page) {
         const t = document.querySelectorAll('.mini-tab, .dim-tab, .el-radio-button__inner')[1]
         if (t) t.click()
       })
-      await sleep(2000)
+      // ★ 2026-12-12：原 sleep(2000) → 等维度卡渲染（判据与断言同源）
+      await waitFor(page, () => document.querySelectorAll('.mini-card').length > 0, 15000)
       const stillRendered = await page.evaluate(() => document.querySelectorAll('.mini-card').length > 0)
       check('⑬ 维度页签可切换且内容仍渲染', stillRendered, dimTabs.slice(0, 4).join('/'))
     } else {
@@ -371,7 +407,8 @@ async function readButtons(page) {
       const a = [...document.querySelectorAll('a')].find((x) => (x.textContent || '').includes('统计日报'))
       if (a) a.click()
     })
-    await sleep(3500)
+    // ★ 2026-12-12：原 sleep(3500) → 等 URL 真的变了（判据与断言同源）
+    await waitFor(page, () => window.location.href.includes('daily-report'), 20000)
     const afterNav = page.url()
     check('⑮ 导航到统计日报成功（URL 变化）', afterNav.includes('daily-report'), afterNav.replace(BASE, ''))
 
@@ -379,12 +416,13 @@ async function readButtons(page) {
       const a = [...document.querySelectorAll('a')].find((x) => (x.textContent || '').includes('产线统计'))
       if (a) a.click()
     })
-    await sleep(3500)
+    await waitFor(page, () => window.location.href.includes('line-analytics'), 20000)
     check('⑮b 导航回产线统计成功', page.url().includes('line-analytics'), page.url().replace(BASE, ''))
 
     // ⑯ 深链刷新（模拟直接贴 URL 打开）
     await page.reload({ waitUntil: 'networkidle2', timeout: 60000 })
-    await sleep(3500)
+    // ★ 2026-12-12：原 sleep(3500) → 等正文渲染（判据与断言同源）
+    await waitFor(page, () => document.body.innerText.trim().length > 100, 25000)
     const afterReload = await page.evaluate(() => ({
       len: document.body.innerText.trim().length,
       hasLogin: document.body.innerText.includes('登录')

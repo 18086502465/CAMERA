@@ -11,6 +11,7 @@
  */
 const puppeteer = require('puppeteer-core')
 const { login, resolveChrome } = require('./browser-helper.cjs')
+const { gotoReady, waitRows, waitVisible, waitText } = require('./wait-helper.cjs')
 
 const BASE = process.env.BASE_URL || 'http://10.2.77.72:8091'
 const USER = 'admin'
@@ -46,8 +47,12 @@ function check(name, ok, detail) {
     check('登录成功', lg.ok, lg.ok ? lg.url : `url=${lg.url} err=${lg.error}`)
 
     // 进入系统配置 → 相机菜单
-    await page.goto(`${BASE}/system/config?tab=camera`, { waitUntil: 'networkidle2', timeout: 60000 })
-    await new Promise((r) => setTimeout(r, 3000))
+    // ★ 2026-12-12：原 sleep(3000) → 等「配置页页签出现 + 相机表格有行」。
+    //   配置页是 tab 结构，tab=camera 时表格才是异步拉的，表格有行即数据到位。
+    await gotoReady(page, `${BASE}/system/config?tab=camera`, {
+      ready: '.el-table__body-wrapper', timeout: 45000
+    })
+    await waitRows(page, 1, { timeout: 25000, label: '相机列表出现数据行' })
 
     // ① 相机类型列
     const headers = await page.$$eval('.el-table__header th', (ths) =>
@@ -69,7 +74,10 @@ function check(name, ok, detail) {
       const edit = btns.find((b) => (b.textContent || '').includes('编辑'))
       if (edit) edit.click()
     })
-    await new Promise((r) => setTimeout(r, 1500))
+    // ★ 2026-12-12：原 sleep(1500) → 等弹窗**可见**（.el-dialog 会预先挂载再显示，
+    //   只判断存在会把"还没打开"当成"已打开"）。
+    await waitVisible(page, '.el-dialog', { timeout: 15000, label: '编辑弹窗打开', soft: true })
+    await waitText(page, '.el-dialog', { nonEmpty: true }, { timeout: 15000, soft: true })
 
     const dialogText = await page.evaluate(() => {
       const d = document.querySelector('.el-dialog')

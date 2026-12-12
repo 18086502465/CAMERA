@@ -67,6 +67,34 @@ evaluate 内 value setter 会被 v-model 同步回去（用真实键盘事件）
 统一约束：需 `CAMERA_ADMIN_PASSWORD`；Node 变量必须显式传参进 `page.evaluate`；
 401 场景清 token，进登录页前必须先清 token（路由守卫会重定向）。
 
+**等待辅助 `wait-helper.cjs`（2026-12-12 起，写新脚本必须用它）**
+
+> 背景：全目录原有 **99 处固定等待**（`sleep(3000)` 之类）。它同时制造两种故障：
+> 机器一忙就假红（实测 `stats_compare` 整页未渲染 → 40 项全红，单跑又全绿），
+> 机器空闲又白等（接口 200ms 回来仍等满 3.5 秒，一轮回归一半时间在等）。
+> 根因是**把"什么时候算就绪"写成了时长**。
+
+| 方法 | 等什么 | 替代原来 |
+|---|---|---|
+| `waitVisible(page, sel)` | 元素**可见**（含零尺寸/display:none 判定） | `sleep` 后 `$eval` |
+| `waitPresent(page, sel)` / `waitGone` | 元素出现 / 消失 | 同上 |
+| `waitText(page, sel, 字符串\|正则\|{nonEmpty:true})` | 文本满足条件 | 读空标题 |
+| `waitRows(page, n)` / `waitCount(page, sel, {min,exact})` | Element Plus 表格有行 / 元素数量 | `sleep` 后读表格 |
+| `waitFor(page, fn, {timeout,label,soft})` | 任意页面内条件 | 手写 `for + sleep` 轮询 |
+| `waitStable(page, read, {needSame,accept})` | 读数**连续 N 次一致**（KPI/累计值） | `sleep` 后读一次导致读到中间态 |
+| `waitUrlIncludes/Excludes` | 路由跳转完成 | `sleep` 后读 `page.url()` |
+| `waitNetworkIdle(page)` | 请求落地（**默认 soft**，仅辅助降速） | — |
+| `gotoReady(page, url, {ready, readyText})` | 打开页面并等到真的可用 | `waitUntil:'networkidle2'` + `sleep` |
+
+三条硬约定：
+1. **`sleep` 只用于轮询间隔**（`waitStable` 的 `interval`、手写循环的节拍），不再用于「等页面」。
+2. **不写死台数/条数**：断言尽量用自洽性（`在线+离线==总数`）或与接口独立复算对账。
+3. `soft: true` 只用于"不确定是否必现"的辅助等待；必现条件一律让它抛错，失败原因带 `label`。
+
+⚠️ 不用 `page.waitForFunction`：本项目 headless 下多次出现「元素已在 DOM、`waitForFunction` 却等到超时」
+（rAF 驱动不稳定）。`waitFor` 内部用 `evaluate + sleep` 朴素轮询，每轮重取上下文。
+
+
 ## 四、服务端运维脚本（真源在 `installer/linux/scripts/`）
 
 这一组是**装机后跑在服务器上**的脚本，本目录**没有任何副本**（2026-11-12 起全部只留 installer 一份）。
