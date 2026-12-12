@@ -128,6 +128,32 @@ public class CameraStatus implements Serializable {
     @TableField(exist = false)
     private String factoryName;
 
+    /**
+     * 通信在线状态（瞬态，非库列，值：ONLINE / OFFLINE）—— 由最后一次心跳时间推导。
+     *
+     * <p><b>为什么必须与 {@code status} 分开</b>（★ 2026-12-12）：
+     * {@code camera_status.status} 是**设备自报的工况**（RUNNING/STOPPED/FAULT/STANDBY），
+     * 只在心跳到达时被覆盖写入。设备一掉线，心跳链路就断了，**没有任何代码再去改这一列** ——
+     * 库里的值永久停在最后一次心跳时的工况。现场实测：35 台相机 status 全为 RUNNING，
+     * 其中 DA6560407/DA6560418 已失联 10 天、DB0269565 失联 20 天，页面仍显示「运行中」，
+     * 统计接口返回 running=35 / offline=0，与心跳事实完全矛盾。
+     *
+     * <p>「设备在不在线上」属于通信链路事实，只能由心跳时间判定；
+     * 「设备在干什么」属于设备自报工况。二者不是一回事，不能共用一个字段。
+     * 本字段与心跳超时告警（{@code CameraHeartbeatWatchTask}）**共用同一个阈值配置**
+     * （{@code camera.heartbeat-timeout.timeoutMinutes}，现场 5 分钟），
+     * 保证「页面显示离线」与「系统产生离线告警」发生在同一时刻，不再各算一套。
+     */
+    @TableField(exist = false)
+    private String onlineState;
+
+    /**
+     * 距最后一次心跳的秒数（瞬态，非库列）；从未上报过心跳时为 {@code null}。
+     * 供前端区分「延迟」与「离线」并显示离线时长，避免前端再自定一套阈值。
+     */
+    @TableField(exist = false)
+    private Integer heartbeatAgeSeconds;
+
     // ========== Getter/Setter ==========
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
@@ -227,5 +253,11 @@ public class CameraStatus implements Serializable {
 
     public String getFactoryName() { return factoryName; }
     public void setFactoryName(String factoryName) { this.factoryName = factoryName; }
+
+    public String getOnlineState() { return onlineState; }
+    public void setOnlineState(String onlineState) { this.onlineState = onlineState; }
+
+    public Integer getHeartbeatAgeSeconds() { return heartbeatAgeSeconds; }
+    public void setHeartbeatAgeSeconds(Integer heartbeatAgeSeconds) { this.heartbeatAgeSeconds = heartbeatAgeSeconds; }
 }
 

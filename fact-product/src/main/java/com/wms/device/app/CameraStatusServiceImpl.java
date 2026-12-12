@@ -11,6 +11,7 @@ import com.wms.device.infra.mapper.CameraStatusMapper;
 import com.wms.device.infra.repository.CameraDirectoryRepository;
 import com.wms.device.app.ICameraStatusService;
 import com.wms.device.app.event.CameraAlertEvent;
+import com.wms.shared.exception.AlertRuleService;
 import com.wms.shared.util.LogThrottle;
 import org.springframework.context.ApplicationEventPublisher;
 import lombok.extern.slf4j.Slf4j;
@@ -22,6 +23,7 @@ import org.springframework.util.StringUtils;
 import javax.annotation.PostConstruct;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
@@ -49,8 +51,22 @@ public class CameraStatusServiceImpl implements ICameraStatusService {
      */
     private static final long HEARTBEAT_LOG_THROTTLE_MS = 10 * 60 * 1000L;
 
+    /** 规则缺失/读取失败时的默认心跳超时（分钟），与现场 sys_alert_rule 配置一致 */
+    private static final int DEFAULT_HEARTBEAT_TIMEOUT_MINUTES = 5;
+
+    /** 在线状态取值（不落库，仅随接口返回） */
+    private static final String STATE_ONLINE = "ONLINE";
+    private static final String STATE_OFFLINE = "OFFLINE";
+
     @Autowired
     private CameraStatusMapper cameraStatusMapper;
+
+    /**
+     * ★ 2026-12-12：在线口径与离线告警共用同一个规则源。
+     * 旁路注入（required=false）：规则表缺失时退回默认 5 分钟，不影响主流程。
+     */
+    @Autowired(required = false)
+    private AlertRuleService alertRuleService;
 
     /** DDD P3 批次③：SQL 已下沉到各域 Repository，本类只保留业务编排 */
     @Autowired
@@ -530,36 +546,132 @@ public class CameraStatusServiceImpl implements ICameraStatusService {
             wrapper.and(w -> w.like(CameraStatus::getCameraName, keyword).or().like(CameraStatus::getCameraCode, keyword));
         }
         if (status != null) {
-            wrapper.eq(CameraStatus::getStatus, mapStatusParam(status));
+            LocalDateTime threshold = LocalDateTime.now().minusMinutes(heartbeatTimeoutMinutes());
+            if (status == 9) {
+                // ★ 2026-12-12：离线不再查 status 列（该列永远等不到 'OFFLINE' 写入），
+                //   改为与 getStats 同一判定：心跳超时，或从未上报过心跳。
+                wrapper.and(w -> w.isNull(CameraStatus::getLastHeartbeatAt)
+                        .or().lt(CameraStatus::getLastHeartbeatAt, threshold));
+            } else {
+                // 非离线状态必须同时在线：掉线设备最后一次自报的工况不能当作现状，
+                // 否则「筛选 运行」会把 10 天前失联的相机一起选出来。
+                wrapper.ge(CameraStatus::getLastHeartbeatAt, threshold)
+                        .eq(CameraStatus::getStatus, mapStatusParam(status));
+            }
         }
         wrapper.orderByDesc(CameraStatus::getLastHeartbeatAt).orderByDesc(CameraStatus::getUpdateTime);
         return cameraStatusMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
     }
 
     @Override
-    public Map<String, Object> getStats() {
-        List<Map<String, Object>> rows = cameraStatusMapper.countByStatus();
-        Map<String, Object> stats = new LinkedHashMap<>();
-        stats.put("total", 0);
-        stats.put("running", 0);
-        stats.put("stopped", 0);
-        stats.put("fault", 0);
-        stats.put("standby", 0);
-        stats.put("offline", 0);
+    public int heartbeatTimeoutMinutes() {
+        if (alertRuleService == null) {
+            return DEFAULT_HEARTBEAT_TIMEOUT_MINUTES;
+        }
+        try {
+            int value = alertRuleService.intValue(HEARTBEAT_RULE_KEY, "timeoutMinutes",
+                    DEFAULT_HEARTBEAT_TIMEOUT_MINUTES);
+            return Math.max(1, value);
+        } catch (Exception e) {
+            log.warn("读取心跳超时阈值失败，按默认 {} 分钟处理: {}", DEFAULT_HEARTBEAT_TIMEOUT_MINUTES, e.getMessage());
+            return DEFAULT_HEARTBEAT_TIMEOUT_MINUTES;
+        }
+    }
 
-        for (Map<String, Object> row : rows) {
-            String s = String.valueOf(row.get("status"));
-            int c = ((Number) row.get("count")).intValue();
-            String su = s.toUpperCase();
-            if (su.contains("RUN") || su.equals("ONLINE") || su.equals("1")) stats.put("running", ((Integer) stats.get("running")) + c);
-            else if (su.contains("STOP") || su.equals("0")) stats.put("stopped", ((Integer) stats.get("stopped")) + c);
-            else if (su.contains("FAULT") || su.equals("2")) stats.put("fault", ((Integer) stats.get("fault")) + c);
-            else if (su.contains("STANDBY") || su.contains("PAUSED") || su.equals("3")) stats.put("standby", ((Integer) stats.get("standby")) + c);
-            else stats.put("offline", ((Integer) stats.get("offline")) + c);
+    @Override
+    public void fillOnlineState(List<CameraStatus> cameras) {
+        if (cameras == null || cameras.isEmpty()) {
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime threshold = now.minusMinutes(heartbeatTimeoutMinutes());
+        for (CameraStatus camera : cameras) {
+            if (camera == null) {
+                continue;
+            }
+            LocalDateTime heartbeatAt = camera.getLastHeartbeatAt();
+            if (heartbeatAt == null) {
+                // 从未上报过心跳：不能算在线（现场 4 台属此类，原口径全部显示"运行中"）
+                camera.setOnlineState(STATE_OFFLINE);
+                camera.setHeartbeatAgeSeconds(null);
+                continue;
+            }
+            long ageSeconds = Duration.between(heartbeatAt, now).getSeconds();
+            if (ageSeconds < 0) {
+                // 设备时钟略快于服务器：按"刚刚上报"处理，避免页面上出现负数
+                ageSeconds = 0;
+            }
+            camera.setHeartbeatAgeSeconds((int) Math.min(Integer.MAX_VALUE, ageSeconds));
+            camera.setOnlineState(heartbeatAt.isBefore(threshold) ? STATE_OFFLINE : STATE_ONLINE);
+        }
+    }
+
+    /**
+     * 相机状态统计。
+     *
+     * <p><b>★ 2026-12-12 口径修正</b>——原实现只有一句
+     * {@code SELECT status, COUNT(*) FROM camera_status GROUP BY status}，
+     * 按设备**最后自报的工况**分组求和。问题是该列只在心跳到达时被覆盖：
+     * 设备一掉线，心跳链路就断了，没有任何代码会去改这一列 ——
+     * 于是掉线相机的工况永久冻结在最后一次心跳时的值。
+     *
+     * <p>现场后果（实测）：35 台 status 全为 RUNNING → 接口返回
+     * {@code running=35 / offline=0}，而按心跳事实其中 16 台早已离线
+     * （12 台心跳超时，其中 DA6560407 失联 10 天、DB0269565 失联 20 天；4 台从未上报过心跳）。
+     * 状态页因此长期显示"全部运行中"，把最需要发现的掉线设备掩盖掉了。
+     *
+     * <p><b>修正后的判定</b>：先判通信（{@code last_heartbeat_at} 是否超过心跳阈值），
+     * 离线的一律计入 {@code offline}，不再看它最后自报了什么；
+     * 只有在线设备才按其工况细分 run/stop/fault/standby。
+     * 五类互斥且 {@code running+stopped+fault+standby+offline == total}。
+     *
+     * <p>阈值与离线告警同源（{@link #heartbeatTimeoutMinutes()}），
+     * 因此"页面显示离线"与"系统产生离线告警"是同一时刻，不再各算一套。
+     */
+    @Override
+    public Map<String, Object> getStats() {
+        int timeoutMinutes = heartbeatTimeoutMinutes();
+        LocalDateTime threshold = LocalDateTime.now().minusMinutes(timeoutMinutes);
+        List<CameraStatus> all = cameraStatusMapper.selectList(
+                new LambdaQueryWrapper<CameraStatus>().eq(CameraStatus::getIsActive, 1));
+
+        int running = 0;
+        int stopped = 0;
+        int fault = 0;
+        int standby = 0;
+        int offline = 0;
+        for (CameraStatus camera : all) {
+            String su = camera.getStatus() == null ? "" : camera.getStatus().toUpperCase();
+            boolean online = camera.getLastHeartbeatAt() != null
+                    && !camera.getLastHeartbeatAt().isBefore(threshold);
+            if (!online) {
+                // 心跳超时（含从未上报）：无论最后自报什么工况，都只能算离线
+                offline++;
+            } else if (su.contains("RUN") || su.equals("ONLINE") || su.equals("1")) {
+                running++;
+            } else if (su.contains("STOP") || su.equals("0")) {
+                stopped++;
+            } else if (su.contains("FAULT") || su.equals("2")) {
+                fault++;
+            } else if (su.contains("STANDBY") || su.contains("PAUSED") || su.equals("3")) {
+                standby++;
+            } else {
+                // 仍在线但工况自报 OFFLINE/无法识别：归离线，保证五类互斥、求和等于总数
+                offline++;
+            }
         }
 
-        List<CameraStatus> all = cameraStatusMapper.selectList(null);
+        Map<String, Object> stats = new LinkedHashMap<>();
         stats.put("total", all.size());
+        stats.put("running", running);
+        stats.put("stopped", stopped);
+        stats.put("fault", fault);
+        stats.put("standby", standby);
+        stats.put("offline", offline);
+        // 在线台数 = 总数 - 离线；单独给一个字段，前端不必再做加法
+        stats.put("online", running + stopped + fault + standby);
+        // 把判定阈值一起返回，前端展示"离线 N 分钟"时用同一个数，不再自定 30s/120s
+        stats.put("heartbeatTimeoutMinutes", timeoutMinutes);
         stats.put("accuracyRate", 0);
         return stats;
     }

@@ -71,6 +71,10 @@ export function useCameraStatusTable({
   const stats = computed(() => {
     const result = {
       total: filteredRows.value.length,
+      // ★ 2026-12-12：在线 = 通信正常（心跳未超时）。statusCode 已由
+      //   CameraStatusView.toStatusCode 按后端 onlineState 推导：
+      //   心跳超时/从未上报一律为 9（离线），因此这里只做纯计数，不再看设备自报工况。
+      online: 0,
       running: 0,
       standby: 0,
       fault: 0,
@@ -89,10 +93,11 @@ export function useCameraStatusTable({
       lowCount: 0
     }
     filteredRows.value.forEach((row) => {
+      if (row.statusCode === 9) result.offline += 1
+      else result.online += 1
       if (row.statusCode === 1) result.running += 1
       else if (row.statusCode === 2) result.fault += 1
       else if (row.statusCode === 3) result.standby += 1
-      else if (row.statusCode === 9) result.offline += 1
       if (row.uploadState === 'normal') result.uploadNormal += 1
       else if (row.uploadState === 'delay') result.uploadDelay += 1
       else if (row.uploadState === 'offline') result.uploadOffline += 1

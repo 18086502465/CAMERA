@@ -53,8 +53,7 @@ async function readHeaders(page) {
 }
 
 /** 读取表格里每台相机的 编号 / 图数 / 高危数 */
-async function readRows(page) {
-  return page.evaluate(() => {
+async function readRows(page) {  return page.evaluate(() => {
     const rows = []
     document.querySelectorAll('.el-table__body-wrapper tbody tr').forEach((tr) => {
       const tds = Array.from(tr.querySelectorAll('td')).map((td) => (td.textContent || '').trim())
@@ -72,6 +71,31 @@ async function readRows(page) {
       })
     })
     return rows
+  })
+}
+
+/**
+ * 读取每行的「运行状态 / 心跳状态」标签文本（★ 2026-12-12 在线口径校验用）。
+ *
+ * <p>表格里 el-tag 的出现顺序固定为：运行状态 → 心跳状态 → 上传状态，
+ * 因此按顺序取前三枚即可，不必依赖列下标（列顺序历史上改过）。
+ */
+async function readStatusTags(page) {
+  return page.evaluate(() => {
+    const out = []
+    document.querySelectorAll('.el-table__body-wrapper tbody tr').forEach((tr) => {
+      const tds = Array.from(tr.querySelectorAll('td')).map((td) => (td.textContent || '').trim())
+      if (tds.length < 6) return
+      const code = tds.find((t) => /^D[A-Z]\d+$/i.test(t)) || ''
+      const tags = Array.from(tr.querySelectorAll('.el-tag')).map((t) => (t.textContent || '').trim())
+      out.push({
+        cameraCode: code,
+        runStatus: tags[0] || '',
+        heartbeatState: tags[1] || '',
+        uploadState: tags[2] || ''
+      })
+    })
+    return out
   })
 }
 
@@ -225,6 +249,61 @@ async function clearLine(page) {
     // ★ 2026-12-11 需求：产线列必须是第一个字段
     check('★ 表格第一列是「产线」', headers[0] === '产线', `实际第一列：${headers[0] || '(空)'}`)
     check('表格仍保留「严重度」列', headers.includes('严重度'), headers.join(' | '))
+
+    // ================= ★ 2026-12-12 在线口径 =================
+    // 原缺陷：camera_status.status 是**设备自报工况**，只在心跳到达时被覆盖写入。
+    // 设备一掉线，心跳链路就断了，没有任何代码再去改这一列 —— 工况永久冻结在
+    // 最后一次心跳时的值。现场 35 台全 RUNNING，其中 DA6560407 已失联 10 天，
+    // 页面仍显示「运行中」，统计接口返回 running=35 / offline=0。
+    // 判定已改为按心跳时间推导（阈值与离线告警同源：camera.heartbeat-timeout，5 分钟）。
+    check('★ KPI 改用「在线 / 离线」两张卡（原「运行中」取设备自报工况，恒为满）',
+      '在线' in allKpi && '离线' in allKpi, Object.keys(allKpi).join(' | '))
+    const numOf = (v) => Number(String(v || '').replace(/[^\d-]/g, ''))
+    const onlineN = numOf(allKpi['在线'])
+    const offlineN = numOf(allKpi['离线'])
+    const totalN = numOf(allKpi['相机总数'])
+    check('★ 在线 + 离线 === 相机总数', onlineN + offlineN === totalN,
+      `在线 ${onlineN} + 离线 ${offlineN} = ${onlineN + offlineN}，总数 ${totalN}`)
+
+    const token = await page.evaluate(() => localStorage.getItem('camera_token'))
+    const apiStats = await page.evaluate(async (tk) => {
+      const r = await fetch('/api/cameras/stats', { headers: { Authorization: 'Bearer ' + tk } })
+      return (await r.json()).data
+    }, token)
+    console.log('    [接口] /cameras/stats:', JSON.stringify(apiStats))
+    const apiOffline = Number(apiStats.offline || 0)
+    const apiSum = ['running', 'stopped', 'fault', 'standby', 'offline']
+      .reduce((a, k) => a + Number(apiStats[k] || 0), 0)
+    check('★ 接口五类互斥、求和 === total（不漏不重）', apiSum === Number(apiStats.total || 0),
+      `${apiSum} vs total=${apiStats.total}`)
+    check('★ 接口返回心跳阈值，前端不必自定一套', Number(apiStats.heartbeatTimeoutMinutes) >= 1,
+      String(apiStats.heartbeatTimeoutMinutes))
+
+    // 独立复算：直接用 /cameras/options 里每台的 onlineState 数一遍，与 stats 对账。
+    // 不写死"N 台离线"，避免哪天全场在线就变成假红。
+    const optState = await page.evaluate(async (tk) => {
+      const r = await fetch('/api/cameras/options', { headers: { Authorization: 'Bearer ' + tk } })
+      const list = (await r.json()).data || []
+      const missing = list.filter((c) => !c.onlineState).length
+      const offline = list.filter((c) => String(c.onlineState).toUpperCase() === 'OFFLINE').length
+      return { total: list.length, offline, missing }
+    }, token)
+    check('★ /cameras/options 每台都带 onlineState（前端据此判定运行/离线）',
+      optState.missing === 0, `${optState.missing}/${optState.total} 台缺少该字段`)
+    check('★ options 复算的离线台数 === stats.offline', optState.offline === apiOffline,
+      `options ${optState.offline} / stats ${apiOffline}`)
+    check('★ 页面离线卡与接口一致（容差 1 台，心跳实时漂移）',
+      Math.abs(offlineN - optState.offline) <= 1, `页面 ${offlineN} / 接口 ${optState.offline}`)
+
+    // 逐行自洽：心跳状态为离线的行，运行状态不得显示「运行」——
+    // 这正是原缺陷的正面证据（同一行两列互相打脸）。
+    const tagRows = await readStatusTags(page)
+    const contradictions = tagRows.filter((r) => r.heartbeatState === '离线' && r.runStatus === '运行')
+    check('★ 没有「心跳离线却仍显示运行」的行', contradictions.length === 0,
+      contradictions.length ? JSON.stringify(contradictions.slice(0, 5)) : `${tagRows.length} 行全部自洽`)
+    check('★ 表格仍保留「心跳状态」列（与运行状态分开表达通信/工况）',
+      headers.includes('心跳状态'), headers.join(' | '))
+    // ================= 在线口径校验结束 =================
 
     // ---- 逐产线累加 ----
     const lineNames = await page.evaluate(() => {

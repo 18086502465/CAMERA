@@ -95,10 +95,29 @@ public class CameraDashboardController {
 
         IPage<CameraStatus> result = cameraStatusService.pageQuery(safePage, safeSize, keyword, status, wsIds);
 
-        // ★ 维度填充已抽到 enrichCameraDimensions（list 与 options 共用，避免再次分叉）
-        enrichCameraDimensions(result.getRecords());
+        // ★ 维度填充已抽到 enrichForDisplay（list / options / detail 共用，避免再次分叉）
+        enrichForDisplay(result.getRecords());
 
         return ResultVO.success(result);
+    }
+
+    /**
+     * 展示字段的统一填充入口 —— **三个端点只许调这一个方法**。
+     *
+     * <p>★ 2026-12-12：本项目已因"某个端点忘了填充"出过三次同类缺陷
+     * （stationLabel 在 options/detail 为空 → 页面显示「未配置工位」）。
+     * 在线状态是同一类风险的第四个候选，因此不再分别调用两个方法，
+     * 而是收敛为单一入口：维度字段 + 在线口径一次填完。
+     *
+     * <p>包含两部分：
+     * <ol>
+     *   <li>{@link #enrichCameraDimensions} —— 工位/产线/工厂名称（关联主数据）；</li>
+     *   <li>{@link ICameraStatusService#fillOnlineState} —— 按心跳时间判定 ONLINE/OFFLINE。</li>
+     * </ol>
+     */
+    private void enrichForDisplay(List<CameraStatus> cameras) {
+        enrichCameraDimensions(cameras);
+        cameraStatusService.fillOnlineState(cameras);
     }
 
     /**
@@ -256,7 +275,7 @@ public class CameraDashboardController {
         //   全是 @TableField(exist=false) 瞬态字段，camera_status 表里根本没有这些列）
         //   → 前端 stationLabel() 全部落空 → 页面显示「未配置工位」。
         //   现与 list 端点共用 enrichCameraDimensions。
-        enrichCameraDimensions(all);
+        enrichForDisplay(all);
         List<Map<String, Object>> rows = new ArrayList<>();
         for (CameraStatus c : all) {
             if (factoryId != null && !Objects.equals(factoryId, c.getFactoryId())) {
@@ -281,6 +300,9 @@ public class CameraDashboardController {
             row.put("factoryId", c.getFactoryId());
             row.put("factoryName", c.getFactoryName());
             row.put("status", c.getStatus());
+            // ★ 2026-12-12：在线状态由心跳时间推导（status 是设备自报工况，掉线后不会更新）
+            row.put("onlineState", c.getOnlineState());
+            row.put("heartbeatAgeSeconds", c.getHeartbeatAgeSeconds());
             row.put("cameraType", c.getCameraType());
             row.put("productName", c.getProductName());
             row.put("totalCount", c.getTotalCount());
@@ -309,7 +331,7 @@ public class CameraDashboardController {
         }
         // ★ 2026-11-20：详情端点同样没做维度填充 —— stationLabel/stationName 等瞬态字段全 null
         //   → 相机详情页显示「未配置工位」（与 /cameras/options 同一个 bug 的第三个实例）。
-        enrichCameraDimensions(java.util.Collections.singletonList(c));
+        enrichForDisplay(java.util.Collections.singletonList(c));
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("id", c.getId());
         row.put("cameraCode", c.getCameraCode());
@@ -318,6 +340,9 @@ public class CameraDashboardController {
         row.put("workstationId", c.getWorkstationId());
         row.put("factoryId", c.getFactoryId());
         row.put("status", c.getStatus());
+        // ★ 2026-12-12：详情页同样返回在线口径，三个端点共用同一判定
+        row.put("onlineState", c.getOnlineState());
+        row.put("heartbeatAgeSeconds", c.getHeartbeatAgeSeconds());
         row.put("cameraType", c.getCameraType());
         row.put("productName", c.getProductName());
         row.put("totalCount", c.getTotalCount());

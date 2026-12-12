@@ -252,8 +252,14 @@ public class StatsController {
                     .collect(Collectors.toList());
         }
         int cameraTotal = cameras.size();
+        // ★ 2026-12-12：在线相机改用**心跳判定**，与相机状态页、心跳离线告警同源。
+        //   原按 status 字符串比 RUNNING —— 该列只在心跳到达时被覆盖写入，
+        //   设备掉线后永久冻结在最后一次自报值，于是"在线相机"恒等于总数、
+        //   在线率恒为 100%（现场实测 35/35，而按心跳事实仅 19 台在线）。
+        //   看板与状态页必须给同一个答案，否则两个页面互相打脸。
+        cameraStatusService.fillOnlineState(cameras);
         long cameraRunning = cameras.stream()
-                .filter(c -> "RUNNING".equalsIgnoreCase(c.getStatus()) || "ONLINE".equalsIgnoreCase(c.getStatus()))
+                .filter(c -> "ONLINE".equalsIgnoreCase(c.getOnlineState()))
                 .count();
         double runningRate = cameraTotal > 0 ? (double) cameraRunning / cameraTotal * 100 : 0.0;
 

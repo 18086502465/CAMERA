@@ -44,7 +44,13 @@ public class CameraHeartbeatWatchTask {
 
     private static final Logger log = LoggerFactory.getLogger(CameraHeartbeatWatchTask.class);
 
-    static final String RULE_KEY = "camera.heartbeat-timeout";
+    /**
+     * ★ 2026-12-12：改为引用 {@link com.wms.device.app.ICameraStatusService#HEARTBEAT_RULE_KEY}，
+     * 与相机状态页的在线/离线判定**共用同一个规则键与阈值** ——
+     * 原先是两处各自写死字面量，页面按 30s/120s 自算、本任务按 5 分钟算，
+     * 同一台相机可能"页面显示离线、系统不告警"。
+     */
+    static final String RULE_KEY = com.wms.device.app.ICameraStatusService.HEARTBEAT_RULE_KEY;
     static final String EVENT_TYPE = "HEARTBEAT_TIMEOUT";
     private static final String SQL =
             "SELECT s.camera_code, s.camera_name, s.last_heartbeat_at, s.line_id, s.workstation_id "

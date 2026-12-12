@@ -15,6 +15,15 @@ import java.util.Set;
 public interface ICameraStatusService {
 
     /**
+     * 心跳离线规则键。
+     *
+     * <p>★ 2026-12-12：在线/离线判定与离线告警共用这一个键。
+     * {@code CameraHeartbeatWatchTask} 也引用本常量（原先是各自写死字面量，
+     * 改一处忘另一处就会变成两套阈值）。
+     */
+    String HEARTBEAT_RULE_KEY = "camera.heartbeat-timeout";
+
+    /**
      * 处理相机心跳上报
      */
     CameraHeartbeatResponseDTO processHeartbeat(CameraStatusHeartbeatDTO dto, String deviceId);
@@ -45,6 +54,29 @@ public interface ICameraStatusService {
      * 获取状态统计数据
      */
     Map<String, Object> getStats();
+
+    /**
+     * 心跳超时阈值（分钟）—— 与心跳离线告警同源
+     * （规则 {@code camera.heartbeat-timeout} 的 {@code timeoutMinutes}，现场 5 分钟）。
+     *
+     * <p>★ 2026-12-12：在线/离线判定必须只有一个阈值来源。此前页面按 30s/120s 自算、
+     * 告警任务按 5 分钟算，两套口径互不相干，于是同一台相机可以"页面显示离线、系统不告警"。
+     *
+     * @return 超时分钟数，最小 1；规则缺失/读取失败时返回默认 5
+     */
+    int heartbeatTimeoutMinutes();
+
+    /**
+     * 按心跳时间填充每台相机的 {@code onlineState}（ONLINE/OFFLINE）与 {@code heartbeatAgeSeconds}。
+     *
+     * <p>★ 2026-12-12：{@code status} 是设备自报工况，掉线后不会更新，
+     * 不能用来判断在线。本方法把「在线」的判定**收敛到服务端一处**，
+     * 列表 / 下拉选项 / 详情 / 统计四个出口共用，避免再次出现
+     * "list 修了、options 漏了"式的分叉（同一类问题在本项目已发生过三次）。
+     *
+     * <p>入参为 {@code null} 或空集合时直接返回；逐台计算，不做数据库访问。
+     */
+    void fillOnlineState(List<CameraStatus> cameras);
 
     /**
      * 获取识别统计数据

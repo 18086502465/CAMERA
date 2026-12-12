@@ -13,9 +13,12 @@
 
     <div class="kpi-grid">
       <el-card shadow="never" class="kpi"><span>相机总数</span><strong>{{ stats.total }}</strong></el-card>
-      <el-card shadow="never" class="kpi success"><span>运行中</span><strong>{{ stats.running }}</strong></el-card>
+      <!-- ★ 2026-12-12：原「运行中」取的是库里的 status 列，而该列只在心跳到达时更新，
+           掉线相机永远停留在最后一次自报的 RUNNING → 页面长期"全部运行中"。
+           改为按心跳判定：在线 / 离线两张卡，合计等于总数。 -->
+      <el-card shadow="never" class="kpi success" title="按心跳超时判定为在线（阈值与离线告警同源）"><span>在线</span><strong>{{ stats.online }}</strong></el-card>
+      <el-card shadow="never" class="kpi danger" title="心跳超时或从未上报，含故障与停机设备"><span>离线</span><strong>{{ stats.offline }}</strong></el-card>
       <el-card shadow="never" class="kpi warning"><span>上传延迟/离线</span><strong>{{ stats.uploadDelay + stats.uploadOffline }}</strong></el-card>
-      <el-card shadow="never" class="kpi danger"><span>故障/离线</span><strong>{{ stats.fault + stats.offline }}</strong></el-card>
       <!-- 「累计图片」取自 camera-summaries，该接口不带时间参数 → 统计全部历史。
            文案必须写「累计」：曾叫「近批次」，与产线统计的时间窗口径对不上（4337 vs 2411）。 -->
       <el-card shadow="never" class="kpi" title="该相机自首次上报以来的全部图片数（不受时间窗限制）"><span>累计图片</span><strong>{{ stats.imageCount }}</strong></el-card>
@@ -85,7 +88,7 @@
         <el-table-column label="内存" width="92" align="center"><template #default="{ row }"><span class="metric-pill" :class="metricClass(row.memoryUsage, 'usage')">{{ formatPercent(row.memoryUsage) }}</span></template></el-table-column>
         <el-table-column label="温度" width="92" align="center"><template #default="{ row }"><span class="metric-pill" :class="metricClass(row.temperature, 'temperature')">{{ formatTemperature(row.temperature) }}</span></template></el-table-column>
         <el-table-column label="故障信息" min-width="180" show-overflow-tooltip><template #default="{ row }"><span v-if="row.errorMessage && row.errorMessage !== '-'" class="fault-text">{{ row.errorMessage }}</span><span v-else class="muted">-</span></template></el-table-column>
-        <el-table-column label="心跳状态" width="96" align="center"><template #default="{ row }"><el-tag :type="timelinessType(row.heartbeatState)" size="small">{{ timelinessText(row.heartbeatState) }}</el-tag></template></el-table-column>
+        <el-table-column label="心跳状态" width="96" align="center"><template #default="{ row }"><el-tag :type="timelinessType(row.heartbeatState)" size="small" :title="row.heartbeatAgeText ? '最后心跳 ' + row.heartbeatAgeText : ''">{{ timelinessText(row.heartbeatState) }}</el-tag></template></el-table-column>
         <el-table-column label="上传状态" width="96" align="center"><template #default="{ row }"><el-tag :type="timelinessType(row.uploadState)" size="small">{{ timelinessText(row.uploadState) }}</el-tag></template></el-table-column>
         <el-table-column prop="reportTime" label="最近心跳" width="160" />
         <el-table-column prop="lastUploadTime" label="最近上传" width="160" />
@@ -206,7 +209,41 @@ const deriveTimeliness = (value) => {
   return 'offline'
 }
 
+// ★ 2026-12-12：心跳状态改由**后端下发的 onlineState 与 heartbeatAgeSeconds** 判定，
+//   不再在前端另写一套 30s/120s 阈值。
+//   原先前端自算、后端离线告警按 5 分钟算 —— 同一台相机可以"页面显示离线、系统不告警"，
+//   也会出现"离线 4 分钟仍被算作运行"的错位。现在全系统只有一个阈值来源
+//   （sys_alert_rule.camera.heartbeat-timeout.timeoutMinutes，现场 5 分钟），
+//   页面拿到的就是告警用的那个判定结果。
+//   保留本地兜底：老版本后端不返回该字段时仍按时间差估算，不至于显示空白。
+const HEARTBEAT_NORMAL_SECONDS = 30
+const deriveHeartbeatState = (item, reportTime) => {
+  const onlineState = String(item.onlineState || '').toUpperCase()
+  if (onlineState === 'OFFLINE') return 'offline'
+  if (onlineState === 'ONLINE') {
+    const age = Number(item.heartbeatAgeSeconds)
+    // 在线但超过 30 秒未更新：链路仍在，显示「延迟」提示而不是「离线」
+    return Number.isFinite(age) && age > HEARTBEAT_NORMAL_SECONDS ? 'delay' : 'normal'
+  }
+  return deriveTimeliness(reportTime)
+}
+
+// 心跳年龄 → 「N 分钟前」提示，用于离线时长显示（后端判定，前端只做格式化）
+const heartbeatAgeText = (item) => {
+  const age = Number(item.heartbeatAgeSeconds)
+  if (!Number.isFinite(age)) return ''
+  if (age < 60) return `${age} 秒前`
+  if (age < 3600) return `${Math.floor(age / 60)} 分钟前`
+  if (age < 86400) return `${Math.floor(age / 3600)} 小时前`
+  return `${Math.floor(age / 86400)} 天前`
+}
+
 const toStatusCode = (row) => {
+  // ★ 2026-12-12：在线状态**优先于**设备自报工况。
+  //   库里的 status 只在心跳到达时被覆盖，设备掉线后永久冻结在最后一次自报值
+  //   （现场 35 台全 RUNNING，其中 10 天前失联的 DA6560407 也显示"运行中"）。
+  //   通信断了就无法断言它在运行，统一按离线显示。
+  if (String(row.onlineState || '').toUpperCase() === 'OFFLINE') return 9
   if (typeof row.cameraStatus === 'number') return row.cameraStatus
   if (typeof row.cameraStatusCode === 'number') return row.cameraStatusCode
   const status = String(row.status || '').toUpperCase()
@@ -317,7 +354,8 @@ const normalizeRows = (list) => {
     recognizeCount: item.recognizeCount ?? item.totalCount ?? 0,
     correctCount: item.correctCount ?? item.okCount ?? 0,
     abnormalCount: item.abnormalCount ?? item.ngCount ?? 0,
-    heartbeatState: deriveTimeliness(reportTime),
+    heartbeatState: deriveHeartbeatState(item, reportTime),
+    heartbeatAgeText: heartbeatAgeText(item),
     uploadState: deriveTimeliness(lastUploadTime),
     imageCount: imageSummary.imageCount || 0,
     defectCount: imageSummary.defectCount || 0,
