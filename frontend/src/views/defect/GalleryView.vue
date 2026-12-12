@@ -1,6 +1,6 @@
 <template>
   <div class="page gallery-page">
-    <h2>🖼 缺陷图库</h2>
+    <h2>缺陷图库</h2>
     <div class="filter-bar" style="margin-bottom:16px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
       <el-select v-model="filters.lineId" placeholder="产线" clearable size="small" style="width:140px">
         <el-option v-for="l in lineOptions" :key="l.value" :label="l.label" :value="l.value" />
