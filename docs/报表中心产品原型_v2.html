@@ -1,0 +1,2576 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>报表中心 · 产品原型 v2</title>
+<style>
+/* ============================================================
+   报表中心原型 v2 —— 设计系统
+   色值与 frontend/src/styles/tokens.css 逐字对齐（Tailwind slate/blue）
+   度量与 page-shell.css 对齐（12px 字号、12px 圆角、紧凑行高）
+   ============================================================ */
+:root{
+  --primary:#2563eb; --primary-hover:#3b82f6; --primary-active:#1d4ed8;
+  --primary-bg:#eff6ff; --primary-lighter:#dbeafe; --primary-light:#bfdbfe;
+  --primary-darker:#1e3a8a;
+  --text:#0f172a; --text-regular:#334155; --text-secondary:#64748b;
+  --text-muted:#475569; --text-placeholder:#94a3b8; --text-tertiary:#909399;
+  --bg-page:#f8fafc; --bg-card:#ffffff; --bg-subtle:#f1f5f9; --bg-hover:#eef2f7;
+  --border:#e5e7eb; --border-strong:#e2e8f0; --border-light:#cbd5e1;
+  --success:#16a34a; --success-strong:#15803d; --success-bg:#dcfce7; --success-bg-soft:#ecfdf5;
+  --warning:#f59e0b; --warning-dark:#d97706; --warning-text:#b45309;
+  --warning-bg:#fef3c7; --warning-bg-soft:#fffbeb; --warning-border:#fde68a;
+  --error:#dc2626; --error-dark:#b91c1c; --error-bg:#fee2e2; --error-bg-soft:#fef2f2;
+  --error-border:#fecaca;
+  --info:#0891b2; --info-text:#0369a1; --info-bg:#e0f2fe; --info-bg-soft:#f0f9ff;
+  --white:#fff; --chart-ink:#1a1a2e;
+  --accent:#f58d2e;
+  --shadow-sm:0 1px 2px rgba(15,23,42,.04);
+  --shadow:0 2px 8px rgba(15,23,42,.06);
+  --shadow-lg:0 8px 28px rgba(15,23,42,.12);
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;
+  font-size:12px; line-height:1.5; color:var(--text-regular); background:var(--bg-page);
+  -webkit-font-smoothing:antialiased;
+}
+h1,h2,h3,h4{margin:0;font-weight:700;color:var(--text)}
+table{border-collapse:collapse;width:100%}
+button{font-family:inherit;cursor:pointer;border:none;background:none;color:inherit}
+.num{font-variant-numeric:tabular-nums}
+.mono{font-family:"SF Mono",Consolas,"Courier New",monospace}
+
+/* ---------- 顶栏 ---------- */
+.topbar{
+  height:46px; display:flex; align-items:center; gap:10px; padding:0 14px;
+  background:var(--white); border-bottom:1px solid var(--border); position:sticky; top:0; z-index:60;
+}
+.brand{display:flex;align-items:center;gap:7px;margin-right:4px}
+.brand-logo{
+  width:22px;height:22px;border-radius:6px;display:grid;place-items:center;
+  background:linear-gradient(135deg,var(--primary),#3b82f6); color:#fff;font-size:11px;font-weight:800;
+}
+.brand-name{font-size:13px;font-weight:700;color:var(--text);letter-spacing:-.2px;white-space:nowrap}
+.shift-badge{
+  display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:4px;
+  background:var(--warning-bg);color:var(--warning-text);font-size:11px;font-weight:700;white-space:nowrap;
+}
+.shift-badge .dot{width:5px;height:5px;border-radius:50%;background:var(--warning-dark)}
+.tb-sep{width:1px;height:18px;background:var(--border);flex:0 0 auto}
+.tb-field{display:flex;align-items:center;gap:4px;font-size:11px;color:var(--text-secondary);white-space:nowrap}
+select.tb-select{
+  height:26px;padding:0 20px 0 7px;font-size:11.5px;color:var(--text-regular);
+  border:1px solid var(--border);border-radius:5px;background:var(--white);
+  appearance:none;background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8' viewBox='0 0 8 8'><path d='M1 2.5L4 5.5L7 2.5' fill='none' stroke='%2364748b' stroke-width='1.2'/></svg>");
+  background-repeat:no-repeat;background-position:right 6px center;cursor:pointer;min-width:74px;
+}
+select.tb-select:focus{outline:none;border-color:var(--primary-hover)}
+.tb-right{margin-left:auto;display:flex;align-items:center;gap:8px}
+.btn{
+  display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 10px;border-radius:5px;
+  font-size:11.5px;border:1px solid var(--border);background:var(--white);color:var(--text-regular);white-space:nowrap;
+  transition:.15s;
+}
+.btn:hover{border-color:var(--primary-light);color:var(--primary);background:var(--primary-bg)}
+.btn.primary{background:var(--primary);border-color:var(--primary);color:#fff}
+.btn.primary:hover{background:var(--primary-hover);border-color:var(--primary-hover);color:#fff}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--text-secondary)}
+.btn.ghost:hover{background:var(--bg-subtle)}
+.btn.sm{height:22px;padding:0 7px;font-size:11px;border-radius:4px}
+.btn[disabled]{opacity:.45;cursor:not-allowed}
+.user-chip{display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--text-muted)}
+.avatar{width:20px;height:20px;border-radius:50%;background:var(--primary-bg);color:var(--primary-active);
+  display:grid;place-items:center;font-size:10px;font-weight:700;border:1px solid var(--primary-lighter)}
+
+/* ---------- 二级 Tab 栏 ---------- */
+.tabbar{
+  height:38px;display:flex;align-items:stretch;gap:0;padding:0 10px;background:var(--white);
+  border-bottom:1px solid var(--border);position:sticky;top:46px;z-index:55;overflow-x:auto;
+}
+.tab{
+  display:flex;align-items:center;gap:5px;padding:0 13px;font-size:12px;color:var(--text-muted);
+  border-bottom:2px solid transparent;white-space:nowrap;transition:.15s;position:relative;
+}
+.tab:hover{color:var(--primary);background:var(--primary-bg)}
+.tab.active{color:var(--primary);border-bottom-color:var(--primary);font-weight:700;background:transparent}
+.tab .ti{width:12px;height:12px;flex:0 0 auto;opacity:.9}
+.tab .badge{font-size:9.5px;padding:0 4px;border-radius:7px;background:var(--error-bg);color:var(--error-dark);
+  font-weight:700;line-height:14px}
+.tab.active .badge{background:var(--error);color:#fff}
+
+/* ---------- 全局口径条 ---------- */
+.scopebar{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 16px;
+  background:var(--white);border-bottom:1px solid var(--border-strong);font-size:11px;color:var(--text-secondary);
+}
+.sb-label{color:var(--text-placeholder);font-size:10.5px;letter-spacing:.04em}
+.chip{
+  display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border-radius:999px;
+  background:var(--primary-bg);border:1px solid var(--primary-lighter);color:var(--primary-active);
+  font-weight:600;line-height:1.6;font-size:11px;
+}
+.chip.muted{background:var(--bg-subtle);border-color:var(--border);color:var(--text-secondary);font-weight:400}
+.chip.warn{background:var(--warning-bg-soft);border-color:var(--warning-border);color:var(--warning-text)}
+.chip.ok{background:var(--success-bg-soft);border-color:#d1fae5;color:var(--success-strong)}
+.chip.err{background:var(--error-bg-soft);border-color:var(--error-border);color:var(--error-dark)}
+.chip .cd{width:5px;height:5px;border-radius:50%;background:currentColor}
+
+/* ---------- 页面 ---------- */
+.page{padding:14px 16px 40px}
+.page-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:12px}
+.page-head h2{font-size:20px;font-weight:700;line-height:1.25;margin-bottom:3px;letter-spacing:-.3px}
+.page-head .sub{font-size:11.5px;color:var(--text-secondary);line-height:1.5;max-width:860px}
+.page-head .sub b{color:var(--text-muted);font-weight:600}
+.head-actions{display:flex;align-items:center;gap:6px;flex:0 0 auto;flex-wrap:wrap;justify-content:flex-end}
+.panel{display:none}
+.panel.active{display:block}
+
+/* 代码块：保留换行与缩进（DDL 显示依赖） */
+.code{
+  background:#0f172a;color:#cbd5e1;border-radius:8px;padding:11px 13px;font-size:10.5px;line-height:1.7;
+  overflow:auto;font-family:"SF Mono",Consolas,"Courier New",monospace;max-height:420px;
+  white-space:pre;
+}
+pre.code{margin:0;white-space:pre}
+
+/* ---------- 卡片 ---------- */
+.card{
+  border-radius:12px;border:1px solid var(--border);background:var(--bg-card);
+  box-shadow:var(--shadow-sm);overflow:hidden;
+}
+.card + .card, .card + .row, .row + .card, .row + .row{margin-top:10px}
+.card-head{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:8px 13px;border-bottom:1px solid var(--bg-subtle);min-height:34px;
+}
+.card-head .t{font-size:13px;font-weight:700;color:var(--text);display:flex;align-items:center;gap:6px}
+.card-head .t .t-sub{font-size:10.5px;font-weight:400;color:var(--text-placeholder);margin-left:2px}
+.card-head .hint{font-size:10.5px;color:var(--text-placeholder);font-weight:400}
+.card-head .acts{display:flex;align-items:center;gap:5px;flex:0 0 auto}
+.card-body{padding:10px 13px 12px}
+.card-body.tight{padding:0}
+.row{display:grid;gap:10px}
+.r2{grid-template-columns:1fr 1fr}
+.r3{grid-template-columns:repeat(3,1fr)}
+.r4{grid-template-columns:repeat(4,1fr)}
+.r-2-1{grid-template-columns:2fr 1fr}
+.r-1-2{grid-template-columns:1fr 2fr}
+.r-3-2{grid-template-columns:3fr 2fr}
+.r-2-3{grid-template-columns:2fr 3fr}
+@media(max-width:1180px){.r2,.r3,.r4,.r-2-1,.r-1-2,.r-3-2,.r-2-3{grid-template-columns:1fr}}
+
+/* ---------- KPI ---------- */
+.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(148px,1fr));gap:9px}
+.kpi{padding:9px 11px;border-radius:10px;border:1px solid var(--border);background:var(--bg-card);position:relative}
+.kpi .kl{display:block;font-size:11px;color:var(--text-secondary);margin-bottom:3px;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.kpi .kv{display:flex;align-items:baseline;gap:3px;font-size:21px;font-weight:700;line-height:1.1;
+  color:var(--text);font-variant-numeric:tabular-nums;letter-spacing:-.5px}
+.kpi .ku{font-size:11px;font-weight:600;color:var(--text-secondary)}
+.kpi .kd{margin-top:3px;font-size:10.5px;color:var(--text-placeholder);display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.kpi.ok .kv{color:var(--success)} .kpi.warn .kv{color:var(--warning-dark)} .kpi.bad .kv{color:var(--error)}
+.kpi.info .kv{color:var(--info-text)}
+.kpi.is-flat{background:var(--bg-subtle);border-style:dashed}
+.up{color:var(--error);font-weight:600} .down{color:var(--success);font-weight:600}
+.flat{color:var(--text-placeholder);font-weight:600}
+
+/* ---------- 表格 ---------- */
+.tbl-wrap{overflow:auto}
+table.tbl{font-size:11.5px}
+table.tbl thead th{
+  background:var(--bg-subtle);color:var(--text-regular);font-weight:600;text-align:left;
+  padding:5px 8px;border-bottom:1px solid var(--border);white-space:nowrap;position:sticky;top:0;z-index:2;
+}
+table.tbl thead th.r,table.tbl td.r{text-align:right}
+table.tbl thead th.c,table.tbl td.c{text-align:center}
+table.tbl tbody td{padding:5px 8px;border-bottom:1px solid #f1f5f9;color:var(--text-regular);white-space:nowrap}
+table.tbl tbody tr:hover td{background:var(--primary-bg)}
+table.tbl tbody tr.sum td{background:var(--bg-subtle);font-weight:700;color:var(--text);border-top:1px solid var(--border)}
+table.tbl tbody tr.dim td{color:var(--text-placeholder)}
+table.tbl tbody tr.clickable{cursor:pointer}
+table.tbl td.num,table.tbl th.num{font-variant-numeric:tabular-nums}
+.tbl-mini{font-size:11px}
+.tbl-mini thead th{padding:4px 7px} .tbl-mini tbody td{padding:4px 7px}
+
+/* ---------- 状态徽标 ---------- */
+.tag{display:inline-flex;align-items:center;gap:3px;padding:0 5px;border-radius:3px;
+  font-size:10.5px;font-weight:600;line-height:16px;height:17px;white-space:nowrap}
+.tag.ok{background:var(--success-bg);color:var(--success-strong)}
+.tag.warn{background:var(--warning-bg);color:var(--warning-text)}
+.tag.err{background:var(--error-bg);color:var(--error-dark)}
+.tag.info{background:var(--info-bg);color:var(--info-text)}
+.tag.plan{background:var(--bg-subtle);color:var(--text-secondary)}
+.tag.lock{background:#eef2ff;color:#4338ca}
+.tag.draft{background:#fff7ed;color:#c2410c;border:1px dashed #fdba74}
+.tag .td{width:4px;height:4px;border-radius:50%;background:currentColor}
+.dot{display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:4px;vertical-align:1px}
+
+/* ---------- 图表容器 ---------- */
+.chart{width:100%;position:relative}
+.chart svg{display:block;width:100%;overflow:visible}
+.legend{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:10.5px;color:var(--text-secondary);margin-bottom:4px}
+.legend .li{display:inline-flex;align-items:center;gap:4px}
+.legend .sw{width:9px;height:9px;border-radius:2px;flex:0 0 auto}
+.legend .ln{width:14px;height:0;border-top:2px solid;flex:0 0 auto}
+
+/* 提示条 */
+.notice{
+  display:flex;align-items:flex-start;gap:6px;padding:6px 10px;border-radius:6px;
+  font-size:11px;line-height:1.55;margin-bottom:9px;
+}
+.notice.warn{background:var(--warning-bg-soft);border:1px solid var(--warning-border);color:var(--warning-text)}
+.notice.err{background:var(--error-bg-soft);border:1px solid var(--error-border);color:var(--error-dark)}
+.notice.info{background:var(--info-bg-soft);border:1px solid #bae6fd;color:var(--info-text)}
+.notice.ok{background:var(--success-bg-soft);border:1px solid #d1fae5;color:var(--success-strong)}
+.notice .ni{flex:0 0 auto;font-weight:800;font-size:11px;margin-top:.5px}
+.notice b{font-weight:700}
+
+/* 口径脚注 */
+.foot{
+  margin-top:9px;padding-top:7px;border-top:1px dashed var(--border);
+  font-size:10.5px;line-height:1.65;color:var(--text-placeholder);
+}
+.foot b{color:var(--text-secondary);font-weight:600}
+.foot code{background:var(--bg-subtle);padding:0 3px;border-radius:2px;color:var(--text-muted);font-size:10px}
+
+/* 性能预算条 */
+.perf{
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px;padding:4px 8px;
+  background:var(--bg-subtle);border-radius:5px;font-size:10px;color:var(--text-placeholder);
+}
+.perf .pi{display:inline-flex;align-items:center;gap:3px}
+.perf b{color:var(--text-muted);font-weight:600}
+.perf .ok{color:var(--success-strong)}
+
+/* 工具栏 */
+.toolbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:7px 13px;border-bottom:1px solid var(--bg-subtle)}
+.toolbar .sp{margin-left:auto}
+.toolbar .fl{display:flex;align-items:center;gap:4px;font-size:11px;color:var(--text-secondary)}
+.seg{display:inline-flex;border:1px solid var(--border);border-radius:5px;overflow:hidden;background:var(--white)}
+.seg button{padding:0 9px;height:23px;font-size:11px;color:var(--text-muted);border-right:1px solid var(--border)}
+.seg button:last-child{border-right:none}
+.seg button:hover{background:var(--primary-bg);color:var(--primary)}
+.seg button.on{background:var(--primary);color:#fff;font-weight:600}
+.seg.sm button{height:20px;padding:0 7px;font-size:10.5px}
+.pill{display:inline-flex;align-items:center;gap:4px;height:23px;padding:0 8px;border-radius:999px;
+  border:1px solid var(--border);background:var(--white);font-size:11px;color:var(--text-muted)}
+.pill:hover{border-color:var(--primary-light);color:var(--primary)}
+.pill.on{background:var(--primary);border-color:var(--primary);color:#fff;font-weight:600}
+.pill .pd{width:5px;height:5px;border-radius:50%;background:currentColor}
+select.mini, input.mini{
+  height:23px;padding:0 18px 0 6px;font-size:11px;border:1px solid var(--border);border-radius:5px;
+  background:var(--white);color:var(--text-regular);appearance:none;
+  background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8' viewBox='0 0 8 8'><path d='M1 2.5L4 5.5L7 2.5' fill='none' stroke='%2364748b' stroke-width='1.2'/></svg>");
+  background-repeat:no-repeat;background-position:right 5px center;
+}
+input.mini{padding-right:6px;background-image:none;width:96px}
+select.mini:focus,input.mini:focus{outline:none;border-color:var(--primary-hover)}
+
+/* 迷你柱条（表格内） */
+.bar-cell{position:relative;height:14px;min-width:64px;background:var(--bg-subtle);border-radius:3px;overflow:hidden}
+.bar-cell i{position:absolute;left:0;top:0;bottom:0;background:var(--primary);border-radius:3px;opacity:.85}
+.bar-cell span{position:relative;z-index:1;font-size:10px;padding-left:4px;color:var(--text-regular);font-weight:600}
+
+/* 折叠 */
+details.fold{border:1px solid var(--border);border-radius:8px;background:var(--white);margin-top:9px}
+details.fold>summary{
+  padding:7px 11px;font-size:11.5px;font-weight:600;color:var(--text-muted);cursor:pointer;list-style:none;
+  display:flex;align-items:center;gap:5px;
+}
+details.fold>summary::-webkit-details-marker{display:none}
+details.fold>summary:before{content:"▸";color:var(--text-placeholder);font-size:10px;transition:.15s}
+details.fold[open]>summary:before{transform:rotate(90deg)}
+details.fold>summary:hover{color:var(--primary)}
+details.fold .fold-body{padding:0 11px 11px}
+
+/* DDL 代码块（定义见上，white-space:pre）*/
+.code .kw{color:#7dd3fc} .code .ty{color:#fbbf24} .code .cm{color:#64748b;font-style:italic}
+.code .st{color:#86efac} .code .fn{color:#f9a8d4}
+
+/* 流程步骤 */
+.steps{display:flex;align-items:stretch;gap:0;flex-wrap:wrap}
+.step{flex:1 1 0;min-width:118px;position:relative;padding:8px 10px 8px 16px;background:var(--bg-subtle);
+  border:1px solid var(--border);border-right:none;font-size:10.5px;color:var(--text-secondary)}
+.step:first-child{border-radius:7px 0 0 7px}
+.step:last-child{border-right:1px solid var(--border);border-radius:0 7px 7px 0}
+.step:before{content:attr(data-n);position:absolute;left:5px;top:8px;font-size:9px;font-weight:800;color:var(--primary)}
+.step b{display:block;font-size:11px;color:var(--text);margin-bottom:1px;font-weight:700}
+.step.done{background:var(--success-bg-soft);border-color:#d1fae5}
+.step.done:before{color:var(--success)}
+.step.cur{background:var(--primary-bg);border-color:var(--primary-light)}
+.step.cur b{color:var(--primary-active)}
+
+/* 热力色阶图例 */
+.scale-legend{display:flex;align-items:center;gap:5px;font-size:10px;color:var(--text-placeholder)}
+.scale-legend .box{display:flex;gap:1px}
+.scale-legend .box i{width:11px;height:9px;border-radius:1px;display:block}
+
+/* 说明列表 */
+.dl{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;font-size:11px}
+.dl dt{color:var(--text-secondary);white-space:nowrap}
+.dl dd{margin:0;color:var(--text-regular)}
+.dl dd b{color:var(--text);font-weight:600}
+
+/* 口径对照表 */
+table.cmp{font-size:11px}
+table.cmp th{background:var(--bg-subtle);padding:5px 8px;text-align:left;font-weight:600;border-bottom:1px solid var(--border);white-space:nowrap}
+table.cmp td{padding:5px 8px;border-bottom:1px solid #f1f5f9;vertical-align:top}
+table.cmp tr.bad td{background:var(--error-bg-soft)}
+table.cmp tr.good td{background:var(--success-bg-soft)}
+table.cmp .strike{text-decoration:line-through;color:var(--text-placeholder)}
+
+/* 滚动条 */
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-thumb{background:var(--border-light);border-radius:4px}
+::-webkit-scrollbar-thumb:hover{background:var(--text-placeholder)}
+::-webkit-scrollbar-track{background:transparent}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+
+<!-- ==================== 顶栏 ==================== -->
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-logo">AI</div>
+    <div class="brand-name">产线缺陷在线 AI 检测系统</div>
+  </div>
+  <span class="shift-badge"><i class="dot"></i>白班 08:00-20:00</span>
+  <div class="tb-sep"></div>
+  <div class="tb-field">工厂
+    <select class="tb-select" id="fFactory">
+      <option>全部工厂</option><option>工厂二</option><option>工厂三</option>
+    </select>
+  </div>
+  <div class="tb-field">产线
+    <select class="tb-select" id="fLine">
+      <option>全部产线</option><option>ZK65</option><option>ZK54</option>
+      <option>ZK23</option><option>ZK06</option><option>ZK09</option><option>ZK22</option><option>ZK19</option>
+    </select>
+  </div>
+  <div class="tb-field">工位
+    <select class="tb-select" id="fStation"><option>全部工位</option><option>CV-1</option><option>CV-2</option><option>CV-3</option></select>
+  </div>
+  <div class="tb-sep"></div>
+  <button class="btn ghost" id="btnRefresh">
+    <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M10.5 6a4.5 4.5 0 1 1-1.6-3.45"/><path d="M10.7 1.4v2.9H7.8"/></svg>
+    刷新配置
+  </button>
+  <div class="tb-right">
+    <button class="btn primary" id="btnSysCfg">
+      <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="6" cy="6" r="2"/><path d="M6 1v1.4M6 9.6V11M1 6h1.4M9.6 6H11M2.5 2.5l1 1M8.5 8.5l1 1M9.5 2.5l-1 1M3.5 8.5l-1 1"/></svg>
+      系统配置
+    </button>
+    <div class="user-chip"><div class="avatar">A</div>系统管理员 admin</div>
+  </div>
+</header>
+
+<!-- ==================== 二级 Tab ==================== -->
+<nav class="tabbar" id="tabbar">
+  <button class="tab active" data-tab="overview">
+    <svg class="ti" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1" y="1" width="4.2" height="4.2" rx="1"/><rect x="6.8" y="1" width="4.2" height="4.2" rx="1"/><rect x="1" y="6.8" width="4.2" height="4.2" rx="1"/><rect x="6.8" y="6.8" width="4.2" height="4.2" rx="1"/></svg>
+    报表概览
+  </button>
+  <button class="tab" data-tab="daily">
+    <svg class="ti" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1.4" y="2" width="9.2" height="8.6" rx="1.2"/><path d="M1.4 4.6h9.2M4 1v2M8 1v2"/></svg>
+    生产日报 <span class="badge" id="badgeDraft">3</span>
+  </button>
+  <button class="tab" data-tab="monthly">
+    <svg class="ti" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1.4" y="2" width="9.2" height="8.6" rx="1.2"/><path d="M1.4 4.6h9.2M4 1v2M8 1v2M4.2 7.2h1.4M6.8 7.2h1.2"/></svg>
+    生产月报
+  </button>
+  <button class="tab" data-tab="line">
+    <svg class="ti" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M1.4 9.6V5.2M4.6 9.6V2.4M7.8 9.6V6.6M11 9.6V4"/><path d="M.8 9.6h10.6"/></svg>
+    产线分析
+  </button>
+  <button class="tab" data-tab="station">
+    <svg class="ti" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1" y="1.6" width="4" height="3.2" rx=".8"/><rect x="7" y="1.6" width="4" height="3.2" rx=".8"/><rect x="1" y="7.2" width="4" height="3.2" rx=".8"/><rect x="7" y="7.2" width="4" height="3.2" rx=".8"/><path d="M5.4 3.2h1.2M5.4 8.8h1.2"/></svg>
+    工位横比
+  </button>
+  <button class="tab" data-tab="compare">
+    <svg class="ti" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2 1.4v9.2M2 5h8M10 1.4v9.2"/><path d="M4.6 3.2v3.4M7.4 6.2v3.2"/></svg>
+    数据对比
+  </button>
+  <button class="tab" data-tab="defect">
+    <svg class="ti" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="6" cy="6" r="4.6"/><path d="M6 3.4v3.2M6 8.2v.5"/></svg>
+    缺陷分析
+  </button>
+  <button class="tab" data-tab="gov">
+    <svg class="ti" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2 1.6h4.6L10 4.6v5.8H2z"/><path d="M6.4 1.6v3.2H10M4 6.6h4M4 8.4h3"/></svg>
+    口径与入库
+  </button>
+</nav>
+
+<!-- ==================== 全局口径条 ==================== -->
+<div class="scopebar">
+  <span class="sb-label">当前口径</span>
+  <span class="chip ok"><i class="cd"></i>计数口径 v2</span>
+  <span class="chip muted" title="缺陷率分母">分母 = 检测计数日增</span>
+  <span class="chip muted">仅 REAL 相机（19 台在册）</span>
+  <div class="tb-sep"></div>
+  <span class="sb-label">时间</span>
+  <span class="chip" id="sbRange">2026-09-13 ~ 2026-12-11</span>
+  <span class="chip muted">日粒度 · 90 桶</span>
+  <div class="tb-sep"></div>
+  <span class="sb-label">数据完整度</span>
+  <span class="chip warn" id="sbComplete">12-11 待锁版 3 条产线</span>
+  <div class="tb-sep"></div>
+  <span class="sb-label" style="margin-left:auto">最后计算</span>
+  <span class="chip muted mono">12-12 00:05:11</span>
+</div>
+
+<!-- ==================== 页面 ==================== -->
+<main class="page">
+
+<!-- ---------- ① 报表概览 ---------- -->
+<section class="panel active" id="panel-overview">
+  <div class="page-head">
+    <div>
+      <h2>报表概览</h2>
+      <p class="sub">回答一个判断：<b>最近 90 天里哪条产线、哪个工位在恶化</b>。全部数值基于预聚合表，点击任一产线可下钻到产线分析。</p>
+    </div>
+    <div class="head-actions">
+      <button class="btn">导出 PDF</button>
+      <button class="btn primary">生成周报</button>
+    </div>
+  </div>
+
+  <div class="kpi-grid" id="ovKpi"></div>
+
+  <div class="row r-2-1" style="margin-top:10px">
+    <div class="card">
+      <div class="card-head">
+        <div class="t">产线质量趋势<span class="t-sub">检测量堆叠柱（左轴）+ NG率折线（右轴）</span></div>
+        <div class="acts">
+          <div class="seg sm" id="ovTrendMetric">
+            <button class="on" data-m="rate">NG率</button><button data-m="count">NG数</button>
+          </div>
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="legend" id="ovTrendLegend"></div>
+        <div class="chart" id="ovTrend"></div>
+        <div class="foot">
+          <b>口径</b>：NG率 = <code>Σng_count日增 / Σdetect_count日增 × 1000</code>，比率类指标<b>不做叠加</b>，折线为全厂合计值；
+          柱为各产线检测量叠加。<b>12-07 / 12-08 / 12-10 的尖峰</b>已核对为相机重启导致计数器归零（<code>ok_count=0 且 detect&gt;0</code>，共 34 行），
+          图中以灰底竖带 + 断点标记，<b>上方 4 张 KPI 已剔除这 3 天</b>（否则 NG率 会被拉到 9.67‰，真值为 5.4‰ 左右）。
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div class="t">产线风险排名</div>
+        <div class="acts"><span class="hint">近 30 天 · 按 NG率</span></div>
+      </div>
+      <div class="card-body tight">
+        <div class="tbl-wrap" id="ovRank"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="row r3" style="margin-top:10px">
+    <div class="card">
+      <div class="card-head">
+        <div class="t">待办：日报锁版</div>
+        <div class="acts"><span class="tag draft"><i class="td"></i>3 份待锁</span></div>
+      </div>
+      <div class="card-body tight"><div class="tbl-wrap" id="ovTodo"></div></div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <div class="t">数据健康 DQ</div>
+        <div class="acts"><span class="hint">5 项体检</span></div>
+      </div>
+      <div class="card-body" id="ovDq"></div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <div class="t">口径异常累计</div>
+        <div class="acts"><span class="hint">近 90 天</span></div>
+      </div>
+      <div class="card-body" id="ovAnomaly"></div>
+    </div>
+  </div>
+
+  <div class="perf">
+    <span class="pi">数据源 <b>agg_stats_quality_day + agg_stats_defect_day</b></span>
+    <span class="pi">扫描 <b>933 + 2,390 行</b></span>
+    <span class="pi">命中索引 <b>idx_qd_line / idx_dd_line</b></span>
+    <span class="pi">实测 <b class="ok">14 ms</b>（冷查询）</span>
+    <span class="pi">缓存 <b>60 s 本地内存</b></span>
+  </div>
+</section>
+
+<!-- ---------- ② 生产日报 ---------- -->
+<section class="panel" id="panel-daily">
+  <div class="page-head">
+    <div>
+      <h2>生产日报</h2>
+      <p class="sub">日粒度、按产线出报表。<b>锁版后写入 fact_report_daily_snapshot，不再随聚合表重算变化</b>——这是对外交付、追溯口径的唯一依据。</p>
+    </div>
+    <div class="head-actions">
+      <button class="btn">导出 Excel</button>
+      <button class="btn">批量锁版</button>
+      <button class="btn primary" id="btnGenDaily">生成日报</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="toolbar">
+      <div class="seg" id="dailyScope">
+        <button class="on" data-l="ALL">全厂</button>
+        <button data-l="ZK65">ZK65</button><button data-l="ZK54">ZK54</button>
+        <button data-l="ZK23">ZK23</button><button data-l="ZK06">ZK06</button>
+        <button data-l="ZK09">ZK09</button><button data-l="ZK22">ZK22</button>
+      </div>
+      <div class="sep" style="width:1px;height:16px;background:var(--border)"></div>
+      <div class="fl">月份 <input class="mini" id="dailyMonth" value="2026-12" readonly></div>
+      <div class="sp"></div>
+      <span class="scale-legend">
+        <span>NG率</span>
+        <span class="box"><i style="background:#dcfce7"></i><i style="background:#bbf7d0"></i><i style="background:#fde68a"></i><i style="background:#fed7aa"></i><i style="background:#fecaca"></i></span>
+        <span class="box"><i style="background:#fecaca"></i><i style="background:#fca5a5"></i><i style="background:#f87171"></i></span>
+        <span>低 → 高</span>
+      </span>
+      <span class="tag info">月度缺陷框总量 313,470</span>
+    </div>
+    <div class="card-body tight">
+      <div id="dailyCal" style="padding:10px 13px"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <div class="t">日报明细<span class="t-sub">2026-12-11 · 全厂</span></div>
+      <div class="acts">
+        <span class="tag draft"><i class="td"></i>草稿</span>
+        <button class="btn sm">重算</button>
+        <button class="btn sm primary">锁版入库</button>
+      </div>
+    </div>
+    <div class="toolbar">
+      <span class="fl">视图</span>
+      <div class="seg sm" id="dailyView">
+        <button class="on" data-v="line">按产线</button><button data-v="station">按工位</button><button data-v="type">按缺陷类型</button>
+      </div>
+      <div class="sp"></div>
+      <span class="hint" style="font-size:10.5px;color:var(--text-placeholder)">数据截至 12-11 23:59 · 计数快照已封口</span>
+    </div>
+    <div class="card-body tight"><div class="tbl-wrap" id="dailyTable"></div></div>
+    <div class="card-body" style="padding-top:0">
+      <div class="row r3" style="margin-top:8px">
+        <div><div class="legend"><span class="li"><i class="sw" style="background:#dc2626"></i>缺陷类型 TOP5（缺陷框数）</span></div><div class="chart" id="dailyTopType"></div></div>
+        <div><div class="legend"><span class="li"><i class="sw" style="background:#2563eb"></i>相机维度 TOP5（缺陷框数）</span></div><div class="chart" id="dailyTopCam"></div></div>
+        <div><div class="legend"><span class="li"><i class="sw" style="background:#f58d2e"></i>时段分布（每小时检测张数）</span></div><div class="chart" id="dailyHour"></div></div>
+      </div>
+      <div class="foot">
+        <b>口径</b>：检测量 = REAL 相机 <code>recognize_count</code> 日增差分；缺陷框数 = <code>SUM(agg_stats_defect_day.defect_count)</code>；
+        缺陷率 = 缺陷框数 ÷ 检测量 × 1000（不等同 NG率，NG 是"张"、缺陷框是"个"，一张可含多个框）。
+        <b>当日未完</b>（现在 12-12）时 NG率显示为"待积累"，不落 0。
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ---------- ③ 生产月报 ---------- -->
+<section class="panel" id="panel-monthly">
+  <div class="page-head">
+    <div>
+      <h2>生产月报</h2>
+      <p class="sub">月粒度。<b>由已锁版日报汇总生成</b>，不可直接从聚合表重算——否则历史月报会随口径调整而静默变化，对外交付无法追溯。</p>
+    </div>
+    <div class="head-actions">
+      <button class="btn">导出 Excel</button>
+      <button class="btn">对比上月</button>
+      <button class="btn primary">生成 11 月月报</button>
+    </div>
+  </div>
+
+  <div class="notice info">
+    <span class="ni">i</span>
+    <div><b>月报与日报的关系</b>：月报 = Σ(该月已锁版日报)。若某月存在<b>未锁版</b>日报，月报按"可用日报数 / 应到日报数"标注覆盖率，不足 100% 时不予锁版。当前 11 月覆盖率 <b>30/30 = 100%</b>，12 月 <b>11/31</b>。</div>
+  </div>
+
+  <div class="kpi-grid" id="moKpi"></div>
+
+  <div class="row r-2-1" style="margin-top:10px">
+    <div class="card">
+      <div class="card-head">
+        <div class="t">月度趋势<span class="t-sub">近 6 个月 · 检测量与 NG率双轴</span></div>
+        <div class="acts"><div class="seg sm"><button class="on">NG率</button><button>缺陷率</button></div></div>
+      </div>
+      <div class="card-body">
+        <div class="legend" id="moLegend"></div>
+        <div class="chart" id="moTrend"></div>
+        <div class="foot">
+          <b>为什么月报不用 agg_stats_quality_month 直接算</b>：该表按 <code>(month_start, camera_id, shift_id)</code> 唯一，能出总量，
+          但<b>无法还原"当月有几天有效"</b>——相机中途上线、停机、换型都会让月均失真。月报必须在日报层做日历对齐（有效天数 + 日均），再汇总。
+        </div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <div class="t">月度锁版状态</div>
+        <div class="acts"><span class="tag lock"><i class="td"></i>已锁 1 / 2</span></div>
+      </div>
+      <div class="card-body tight"><div class="tbl-wrap" id="moLock"></div></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <div class="t">产线 × 月份 质量矩阵<span class="t-sub">格内 = NG率（‰），括号 = 检测量万张</span></div>
+      <div class="acts">
+        <span class="scale-legend"><span>低</span><span class="box"><i style="background:#dcfce7"></i><i style="background:#d9f99d"></i><i style="background:#fde68a"></i><i style="background:#fed7aa"></i><i style="background:#fecaca"></i><i style="background:#fca5a5"></i></span><span>高</span></span>
+      </div>
+    </div>
+    <div class="card-body tight"><div class="tbl-wrap" id="moMatrix"></div></div>
+    <div class="card-body" style="padding-top:8px">
+      <div class="foot" style="margin-top:0;padding-top:0;border:none">
+        <b>空格说明</b>：ZK54 全月为空 —— 该产线 14 台相机均为 <code>camera_type=TEST</code>，不计入生产口径（仅 CV-1 有 1 台 REAL）。
+        ZK19 仅 1 台 REAL 相机且 11 月未开工。空白格不代表 0，前端渲染为 <code>—</code>。
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ---------- ④ 产线分析 ---------- -->
+<section class="panel" id="panel-line">
+  <div class="page-head">
+    <div>
+      <h2>产线分析<span style="font-size:13px;font-weight:600;color:var(--primary);margin-left:8px">ZK65</span></h2>
+      <p class="sub">单线深钻：<b>先看工位贡献（谁在拖后腿）</b>，再看时间分布，最后看缺陷类型。工位级数据来自 <code>workstation_id</code> 维度，不经过相机反查。</p>
+    </div>
+    <div class="head-actions">
+      <div class="seg" id="linePick">
+        <button data-l="ZK65" class="on">ZK65</button><button data-l="ZK23">ZK23</button>
+        <button data-l="ZK06">ZK06</button><button data-l="ZK09">ZK09</button><button data-l="ZK22">ZK22</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="kpi-grid" id="lnKpi"></div>
+
+  <div class="row r-3-2" style="margin-top:10px">
+    <div class="card">
+      <div class="card-head">
+        <div class="t">工位 NG 贡献瀑布</div>
+        <div class="acts"><span class="hint">近 30 天 · 按 NG 张数降序，累计占比为帕累托线</span></div>
+      </div>
+      <div class="card-body">
+        <div class="legend"><span class="li"><i class="sw" style="background:#2563eb"></i>工位 NG 张数</span><span class="li"><i class="ln" style="border-color:#f58d2e"></i>累计占比</span></div>
+        <div class="chart" id="lnWaterfall"></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <div class="t">工位清单</div>
+        <div class="acts"><span class="hint">9 个工位</span></div>
+      </div>
+      <div class="card-body tight"><div class="tbl-wrap" id="lnStation"></div></div>
+    </div>
+  </div>
+
+  <div class="row r2" style="margin-top:10px">
+    <div class="card">
+      <div class="card-head">
+        <div class="t">工位 × 日 热力<span class="t-sub">NG率（‰）</span></div>
+        <div class="acts"><span class="hint">灰 = 无数据 / 停机</span></div>
+      </div>
+      <div class="card-body"><div class="chart" id="lnHeat"></div></div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <div class="t">设备健康趋势<span class="t-sub">温度均值与在线率</span></div>
+        <div class="acts"><span class="hint">数据源 agg_heartbeat_hour</span></div>
+      </div>
+      <div class="card-body">
+        <div class="legend"><span class="li"><i class="ln" style="border-color:#dc2626"></i>温度均值 ℃</span><span class="li"><i class="ln" style="border-color:#2563eb;border-top-style:dashed"></i>在线率 %</span></div>
+        <div class="chart" id="lnHealth"></div>
+        <div class="foot" style="margin-top:4px;padding-top:5px">
+          阈值：温度 &gt; 75℃ 计为高温告警；在线率 = 当日有上报相机数 ÷ 在册 REAL 相机数。
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="perf">
+    <span class="pi">数据源 <b>agg_stats_quality_day</b> + <b>agg_stats_defect_day</b> + <b>agg_heartbeat_hour</b></span>
+    <span class="pi">扫描 <b>1,024 行</b>（单线 90 天）</span>
+    <span class="pi">命中索引 <b>idx_qd_line</b> / <b>idx_hbh_line</b></span>
+    <span class="pi">实测 <b class="ok">11 ms</b></span>
+  </div>
+</section>
+
+<!-- ---------- ⑤ 工位横比（新增） ---------- -->
+<section class="panel" id="panel-station">
+  <div class="page-head">
+    <div>
+      <h2>工位横比<span style="font-size:11px;font-weight:600;color:#fff;background:var(--accent);padding:1px 6px;border-radius:4px;margin-left:7px;vertical-align:2px">新增</span></h2>
+      <p class="sub">同一个工位在不同产线上表现差多少。<b>难点不是图表，是"同一个工位"怎么定义</b>——本页先做对齐诊断，再做对比。</p>
+    </div>
+    <div class="head-actions">
+      <div class="fl" style="font-size:11px;color:var(--text-secondary)">对齐键</div>
+      <div class="seg" id="alignKey">
+        <button class="on" data-k="code">按工位编码</button>
+        <button data-k="name">按工位名称</button>
+        <button data-k="map">手工映射</button>
+      </div>
+      <button class="btn">导出</button>
+    </div>
+  </div>
+
+  <div class="notice warn" id="alignNotice">
+    <span class="ni">!</span>
+    <div>
+      <b>先看对齐诊断，再看数。</b>实测数据里 <code>CV-1</code> 在 6 条产线上出现了 <b>3 种不同语义</b>：
+      ZK54 是「棉芯污点检测」、ZK65 是「芯体检测」、ZK23/ZK06/ZK09/ZK22 是「产品正面胶污检测」。
+      把这三个混在一张图里对比，得到的是<b>看起来很像、实际无意义</b>的结论。
+    </div>
+  </div>
+
+  <div class="row r-2-3">
+    <div class="card">
+      <div class="card-head">
+        <div class="t">对齐诊断</div>
+        <div class="acts"><span class="tag err"><i class="td"></i>1 组语义冲突</span></div>
+      </div>
+      <div class="card-body tight"><div class="tbl-wrap" id="alignTable"></div></div>
+      <div class="card-body" style="padding-top:6px">
+        <div class="foot" style="margin-top:0;padding-top:6px">
+          <b>同构度</b> = 同一编码下「编码相同 且 名称相同」的产线数 ÷ 出现该编码的产线数。
+          100% = 完全同构（可直接横比）；&lt;100% = 存在语义冲突，默认<b>排除出对比矩阵</b>，仅灰显供核查。
+          <br><b>根治建议</b>：在「工位管理」里把 <code>station_code</code> 收敛为<b>工艺位号</b>（如 IN-CV1 内装 / OUT-CV1 外装），
+          而不是按产线内部顺序编号。这是一次性数据治理，不做的话每次横比都要人工判断。
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div class="t">同构组横比矩阵<span class="t-sub">格内 = NG率‰ / 相对组内中位数偏离</span></div>
+        <div class="acts">
+          <span class="scale-legend"><span>低</span><span class="box"><i style="background:#dcfce7"></i><i style="background:#d9f99d"></i><i style="background:#fde68a"></i><i style="background:#fed7aa"></i><i style="background:#fecaca"></i></span><span>高</span></span>
+        </div>
+      </div>
+      <div class="card-body tight"><div class="tbl-wrap" id="stMatrix"></div></div>
+      <div class="card-body" style="padding-top:6px">
+        <div class="foot" style="margin-top:0;padding-top:6px">
+          灰底列为<b>语义冲突产线</b>，数据仅作参考不参与排名。组内中位数取可比产线的中位值。
+          <b>为什么用中位数不是均值</b>：6 条线里 1 条异常会把均值拉偏，中位数更稳。
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="row r-2-1" style="margin-top:10px">
+    <div class="card">
+      <div class="card-head">
+        <div class="t">同工位跨线趋势<span class="t-sub">CV-1 · 产品正面胶污检测 · 4 条同构线</span></div>
+        <div class="acts"><div class="seg sm"><button class="on">NG率</button><button>检测量</button></div></div>
+      </div>
+      <div class="card-body">
+        <div class="legend" id="stTrendLegend"></div>
+        <div class="chart" id="stTrend"></div>
+        <div class="foot">
+          四条线在 11-20 之后同时抬升 → 属<b>共性因素</b>（同一批原材料 / 同一型号产品），不是单线设备问题。
+          这种"同构组的同步漂移"是本页最有价值的信号：<b>单线分析永远看不出来</b>。
+        </div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <div class="t">偏离排行</div>
+        <div class="acts"><span class="hint">对组内中位数的偏离</span></div>
+      </div>
+      <div class="card-body tight"><div class="tbl-wrap" id="stDev"></div></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <div class="t">逐工位明细<span class="t-sub">CV-1 ~ CV-3 · 近 30 天</span></div>
+      <div class="acts">
+        <span class="hint">仅显示同构度 = 100% 的行</span>
+        <button class="btn sm">导出 CSV</button>
+      </div>
+    </div>
+    <div class="card-body tight"><div class="tbl-wrap" id="stDetail"></div></div>
+  </div>
+
+  <div class="perf">
+    <span class="pi">数据源 <b>agg_stats_quality_day</b> GROUP BY <b>workstation_id, line_id</b></span>
+    <span class="pi">扫描 <b>933 行</b> → 输出 <b>18 组</b></span>
+    <span class="pi">命中索引 <b>idx_qd_station</b>（覆盖索引，无回表）</span>
+    <span class="pi">实测 <b class="ok">9 ms</b></span>
+    <span class="pi">对齐映射 <b>60 s 缓存</b>（dim_workstation 变更时失效）</span>
+  </div>
+</section>
+
+<!-- ---------- ⑥ 数据对比 ---------- -->
+<section class="panel" id="panel-compare">
+  <div class="page-head">
+    <div>
+      <h2>数据对比</h2>
+      <p class="sub">自由对比：任选对象、时间粒度、指标。<b>合并 = 同桶叠加求和；单独 = 同轴并排不叠加</b>。比率类指标永不叠加。</p>
+    </div>
+    <div class="head-actions"><button class="btn">保存为视图</button><button class="btn primary">查询</button></div>
+  </div>
+
+  <div class="row" style="grid-template-columns:196px 1fr">
+    <div class="card">
+      <div class="card-head"><div class="t">统计维度</div><div class="acts"><span class="hint">最多 3</span></div></div>
+      <div class="card-body" id="cmpDim" style="padding:8px 11px"></div>
+      <div class="card-body" style="padding:0 11px 10px">
+        <div class="notice info" style="margin:0;font-size:10.5px">
+          <span class="ni">i</span><div>选 2~3 个才可对比；<b>检测总数 + NG数</b> 可叠加，<b>NG率</b>不可。</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div class="t">对比设置</div>
+        <div class="acts"><span class="hint">维度铺满后可选项会收敛；多选 ≤ 8 条系列</span></div>
+      </div>
+      <div class="card-body">
+        <div style="display:flex;gap:8px;align-items:center;margin-bottom:7px">
+          <span style="font-size:11px;color:var(--text-secondary);flex:0 0 auto">对比维度</span>
+          <select class="mini" id="cmpBy" style="width:78px"><option>工位</option><option>产线</option><option>相机</option></select>
+          <span class="hint" style="font-size:10.5px;color:var(--text-placeholder)">已选 2 项 · 默认按 NG率 降序取前 2</span>
+        </div>
+        <div id="cmpChips" style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:9px"></div>
+
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+          <span style="font-size:11px;color:var(--text-secondary)">时间维度</span>
+          <div class="seg sm" id="cmpGran">
+            <button data-g="HOUR">时</button><button data-g="DAY" class="on">日</button>
+            <button data-g="WEEK">周</button><button data-g="MONTH">月</button><button data-g="QUARTER">季</button>
+          </div>
+          <input class="mini" value="2026-09-13" readonly>
+          <span style="color:var(--text-placeholder)">至</span>
+          <input class="mini" value="2026-12-11" readonly>
+          <span class="tag plan" id="cmpBuckets">90 个时间桶 / 上限 124</span>
+        </div>
+
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px">
+          <span style="font-size:11px;color:var(--text-secondary)">图表形态</span>
+          <div class="seg sm" id="cmpShape">
+            <button class="on" data-s="line">折线</button><button data-s="area">面积</button><button data-s="bar">柱状</button>
+          </div>
+          <div class="seg sm" id="cmpMerge">
+            <button class="on" data-m="merge">合并</button><button data-m="single">单独</button>
+          </div>
+          <span class="hint" style="font-size:10.5px;color:var(--text-placeholder)" id="cmpMergeHint">合并：两个工位同桶相加，看总量走势</span>
+        </div>
+
+        <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;margin-top:9px;padding-top:8px;border-top:1px solid var(--bg-subtle)">
+          <span style="font-size:11px;color:var(--text-secondary)">指标</span>
+          <span id="cmpMetrics" style="display:flex;gap:4px;flex-wrap:wrap"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:10px">
+    <div class="card-head">
+      <div class="t">趋势对比<span class="t-sub" id="cmpTitle">CV-1 产品正面胶污检测 + CV-2 产品背面胶污检测 · 按日 · 合并</span></div>
+      <div class="acts"><span class="hint">同一粒度下的时间主轴</span></div>
+    </div>
+    <div class="card-body">
+      <div class="legend" id="cmpLegend"></div>
+      <div class="chart" id="cmpChart"></div>
+      <div class="foot" id="cmpFoot">
+        <b>数据来源</b>：预聚合 + 明细补齐。取数口径与日报一致（计数差分）。
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <div class="t">多指标对比</div>
+      <div class="acts"><span class="hint">合计：数量类求和；NG率 = ΣNG ÷ Σ检测（加权）；TOP3 不合计</span></div>
+    </div>
+    <div class="card-body tight"><div class="tbl-wrap" id="cmpTable"></div></div>
+  </div>
+</section>
+
+<!-- ---------- ⑦ 缺陷分析 ---------- -->
+<section class="panel" id="panel-defect">
+  <div class="page-head">
+    <div>
+      <h2>缺陷分析</h2>
+      <p class="sub">回答三个问题：<b>哪类缺陷最多、集中在哪里、是不是在变多</b>。缺陷类型未映射到 <code>dim_defect_type</code> 的会单列，不静默丢弃。</p>
+    </div>
+    <div class="head-actions"><button class="btn">导出</button><button class="btn primary">加入周报</button></div>
+  </div>
+
+  <div class="notice err">
+    <span class="ni">!</span>
+    <div>
+      <b>类型映射率 38.6%。</b>近 90 天 <code>agg_stats_defect_day</code> 共 <b>54 种</b>缺陷类型文本，仅 <b>21 种</b>能映射到 <code>dim_defect_type</code> 的 15 个标准类型。
+      剩余 33 种是算法侧自由文本（如「经典算法污点」「内外层胶滴3平方毫米以上」），按<b>原名</b>保留在帕累托图中并标灰。
+      <b>不做字符串模糊匹配</b>——「胶滴」和「橡胶滴落」匹配错了比不匹配更糟。
+    </div>
+  </div>
+
+  <div class="row r-3-2">
+    <div class="card">
+      <div class="card-head">
+        <div class="t">缺陷类型帕累托<span class="t-sub">前 20 类 · 累计占比</span></div>
+        <div class="acts"><div class="seg sm"><button class="on">缺陷框数</button><button>影响产线数</button></div></div>
+      </div>
+      <div class="card-body">
+        <div class="legend"><span class="li"><i class="sw" style="background:#2563eb"></i>已映射标准类型</span><span class="li"><i class="sw" style="background:#cbd5e1"></i>未映射自由文本</span><span class="li"><i class="ln" style="border-color:#f58d2e"></i>累计占比</span></div>
+        <div class="chart" id="dfPareto"></div>
+        <div class="foot">前 5 类占 <b>62.4%</b>；前 10 类占 <b>81.9%</b>。帕累托的 80/20 分界落在第 9 类。</div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <div class="t">严重度分布</div>
+        <div class="acts"><span class="tag warn"><i class="td"></i>仅 HIGH 一档</span></div>
+      </div>
+      <div class="card-body">
+        <div class="notice warn" style="margin-bottom:8px">
+          <span class="ni">!</span><div><code>dim_defect_type</code> 定义了 LOW/MEDIUM/HIGH 三档，但产线实际上报 <b>100% 为 HIGH</b>。严重度维度当前不可用于分级预警，建议按<b>类型白名单</b>分级。</div>
+        </div>
+        <div id="dfSeverity"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="row r2" style="margin-top:10px">
+    <div class="card">
+      <div class="card-head">
+        <div class="t">缺陷 × 工位 热力<span class="t-sub">前 8 类型 × 9 工位</span></div>
+        <div class="acts"><span class="hint">行归一化，看每类缺陷集中在哪个工位</span></div>
+      </div>
+      <div class="card-body"><div class="chart" id="dfHeat"></div></div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <div class="t">缺陷趋势与结构变化</div>
+        <div class="acts"><span class="hint">按月 · 堆叠</span></div>
+      </div>
+      <div class="card-body">
+        <div class="legend" id="dfTrendLegend"></div>
+        <div class="chart" id="dfTrend"></div>
+        <div class="foot">11 月「左右贴反包」占比从 18% 升至 31%，同期「胶滴」下降 —— 结构变化而非总量变化，说明<b>工艺参数调过了</b>。</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="perf">
+    <span class="pi">数据源 <b>agg_stats_defect_day</b></span>
+    <span class="pi">扫描 <b>2,390 行</b></span>
+    <span class="pi">命中索引 <b>idx_dd_type</b> / <b>idx_dd_station</b></span>
+    <span class="pi">实测 <b class="ok">9 ms</b></span>
+    <span class="pi">类型映射字典 <b>dim_defect_type 15 行</b>，常驻内存</span>
+  </div>
+</section>
+
+<!-- ---------- ⑧ 口径与入库 ---------- -->
+<section class="panel" id="panel-gov">
+  <div class="page-head">
+    <div>
+      <h2>口径与入库</h2>
+      <p class="sub">这一页是给开发和运维看的：<b>口径怎么定、报表怎么落库、锁版怎么保证不可变</b>。前面七页所有数字都由这里的规则产出。</p>
+    </div>
+    <div class="head-actions">
+      <button class="btn">下载 DDL</button>
+      <button class="btn">执行迁移</button>
+      <button class="btn primary">查看差异报告</button>
+    </div>
+  </div>
+
+  <!-- ① 口径对照 -->
+  <div class="card">
+    <div class="card-head">
+      <div class="t">1. 口径对照：图片口径 → 计数口径</div>
+      <div class="acts"><span class="tag ok"><i class="td"></i>已定稿 v2</span></div>
+    </div>
+    <div class="card-body tight">
+      <table class="cmp">
+        <thead>
+          <tr><th style="width:118px">指标</th><th style="width:200px">旧：图片口径（已废止）</th><th style="width:210px">新：计数口径 v2</th><th>为什么必须改</th></tr>
+        </thead>
+        <tbody>
+          <tr class="bad">
+            <td><b>检测量（分母）</b></td>
+            <td class="strike">缺陷图片张数 <code>defect_image_file</code></td>
+            <td>REAL 相机 <code>recognize_count</code> 日增差分</td>
+            <td>图片通道<b>只上报缺陷图</b>，分母等于分子 → 缺陷率恒为 <b>1000‰</b>。实测 <code>fact_daily_line_report</code> 全表 <code>defect_rate_kilo</code> 全为 1000.00，即该指标从未有效。</td>
+          </tr>
+          <tr class="good">
+            <td><b>缺陷率</b></td>
+            <td class="strike">缺陷框数 ÷ 图片张数 × 1000</td>
+            <td><code>Σng_count日增 ÷ Σrecognize_count日增 × 1000</code></td>
+            <td>实测 12-11 全厂：旧口径 1000.00‰，新口径 <b>5.52‰</b>，差 181 倍。对外汇报用旧口径等于报错数。</td>
+          </tr>
+          <tr class="good">
+            <td><b>NG率</b></td>
+            <td class="strike">—（无此指标）</td>
+            <td><code>Σng_count日增 ÷ Σdetect_count日增 × 1000</code></td>
+            <td>"张"维度判废，与"缺陷框"维度解耦。一张产品可有 3 个框，但只算 1 张 NG。</td>
+          </tr>
+          <tr class="good">
+            <td><b>良品数</b></td>
+            <td class="strike">—（无此指标）</td>
+            <td><code>Σok_count日增</code></td>
+            <td>不配置目标良品率的前提下，"良品数"仍可作为绝对值看趋势，只是不做达标判定。</td>
+          </tr>
+          <tr>
+            <td><b>缺陷密度</b></td>
+            <td class="strike">框数 ÷ 图片张数</td>
+            <td><code>缺陷框数 ÷ 检测张数</code>（张为分母）</td>
+            <td>密度看"每张几个框"，比率看"多少张不合格"，两者不可互相替代。</td>
+          </tr>
+          <tr>
+            <td><b>相机范围</b></td>
+            <td>全部相机</td>
+            <td>仅 <code>camera_type='REAL'</code></td>
+            <td>在册 39 台里 <b>18 台是 TEST</b>（ZK54 全线上 14 台都是）。混进去等于用测试数据污染生产报表。</td>
+          </tr>
+          <tr class="bad">
+            <td><b>厂级汇总</b></td>
+            <td class="strike">直接 <code>SUM</code> fact_daily_line_report</td>
+            <td>只取 <code>scope_level='FACTORY'</code>，或 <code>WHERE line_id&gt;0</code></td>
+            <td>该表同时存厂级行（<code>line_id=0</code>）与产线行，直接 SUM 会 <b>翻倍</b>。</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="card-body" style="padding-top:8px">
+      <div class="notice warn" style="margin-bottom:0">
+        <span class="ni">!</span>
+        <div>
+          <b>计数器重置伪影（必须处理，否则趋势图全是尖峰）</b>：相机重启 / 换班时 <code>recognize_count</code> 归零，差分出现负值或 <code>ok_count=0 且 detect&gt;0</code>。
+          实测 <code>agg_stats_quality_day</code> 933 行中有 <b>34 行</b>命中此模式，直接导致 12-07 / 12-08 / 12-10 的全厂 NG率 虚高到 <b>30.97% / 13.17% / 18.12%</b>（正常在 4.4%~5.5%）。
+          <br>处理规则：<b>差分 &lt; 0 或 (ok=0 且 detect&gt;0) → 标 <code>data_quality=2</code>，该行不计入基线，趋势图上显示为空心断点</b>。既不静默丢弃（会少算产能），也不当成真实异常（会误报警）。
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ② 表设计 -->
+  <div class="card">
+    <div class="card-head">
+      <div class="t">2. 入库表设计<span class="t-sub">4 张新表 · 与现有 39 张表共存，不改动既有结构</span></div>
+      <div class="acts">
+        <span class="tag info">快照 + JSON 明细</span>
+        <button class="btn sm" id="btnDdl1">daily</button>
+        <button class="btn sm" id="btnDdl2">detail</button>
+        <button class="btn sm" id="btnDdl3">monthly</button>
+        <button class="btn sm" id="btnDdl4">lock_log</button>
+      </div>
+    </div>
+    <div class="card-body" style="padding-bottom:0">
+      <div class="row r2" style="gap:10px;margin-bottom:9px">
+        <div class="notice info" style="margin:0">
+          <span class="ni">i</span>
+          <div><b>为什么不直接查聚合表出报表</b>：<code>agg_stats_*</code> 是"原料"，每次查询都重算 → 历史数字会随口径调整、相机增删、任务重跑而<b>静默变化</b>。对外交付必须"生成时定死"。</div>
+        </div>
+        <div class="notice info" style="margin:0">
+          <span class="ni">i</span>
+          <div><b>为什么不复用 fact_daily_line_report</b>：它无锁版、无版本、无审核、无工位/类型明细，且厂级与产线级混存。保留它作为"每日自动物化的原料"，新表作为"可交付成品"，两者职责分离。</div>
+        </div>
+      </div>
+      <div class="code" id="ddlBox"></div>
+    </div>
+    <div class="card-body" style="padding-top:9px">
+      <div class="row r3">
+        <div>
+          <div style="font-size:11px;font-weight:700;color:var(--text);margin-bottom:4px">主表 vs 明细的分界</div>
+          <div class="foot" style="margin:0;padding:0;border:none">
+            <b>进主表</b>：数量类指标（可 SUM / 可排序 / 可用于跨期聚合）。<br>
+            <b>进 JSON 明细</b>：展示型区块（工位分布、类型 TOP、时段分布）。<br>
+            <b>理由</b>：明细区块的 schema 一定会变（这周加"时段"，下周加"设备健康"），每加一项就加一张表不可持续。
+          </div>
+        </div>
+        <div>
+          <div style="font-size:11px;font-weight:700;color:var(--text);margin-bottom:4px">JSON 的代价与兜底</div>
+          <div class="foot" style="margin:0;padding:0;border:none">
+            代价：不能对 JSON 内部字段做 SQL 聚合与索引。<br>
+            兜底：<b>所有需要聚合的字段都不放 JSON</b>。明细只按 <code>snapshot_id + section</code> 整体取出，一次查询、一次渲染，无二次过滤需求。
+          </div>
+        </div>
+        <div>
+          <div style="font-size:11px;font-weight:700;color:var(--text);margin-bottom:4px">存储量估算</div>
+          <div class="foot" style="margin:0;padding:0;border:none">
+            单日 ≈ <b>920 行</b>（1 厂级 + 7 线级 + 37 工位 + 54 类型 + 19 相机 + 24 时段 + 趋势 90）<br>
+            3 年 ≈ <b>100 万行 / 210 MB</b>。不需要分区，也不需要归档。
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ③ 锁版流程 -->
+  <div class="card">
+    <div class="card-head">
+      <div class="t">3. 锁版流程与不可变保证</div>
+      <div class="acts"><span class="hint">状态机：DRAFT → LOCKED → SUPERSEDED</span></div>
+    </div>
+    <div class="card-body">
+      <div class="steps">
+        <div class="step done" data-n="1"><b>日终物化</b>00:05 生成 DRAFT</div>
+        <div class="step done" data-n="2"><b>DQ 体检</b>5 项 + 伪影剔除</div>
+        <div class="step cur" data-n="3"><b>人工复核</b>看异常提示</div>
+        <div class="step" data-n="4"><b>锁版</b>写入 locked_by/at</div>
+        <div class="step" data-n="5"><b>月报汇总</b>Σ 已锁日报</div>
+        <div class="step" data-n="6"><b>导出交付</b>PDF / Excel</div>
+      </div>
+      <div class="row r2" style="margin-top:10px">
+        <div>
+          <div style="font-size:11px;font-weight:700;color:var(--text);margin-bottom:5px">不可变怎么保证（应用层 + DB 层双保险）</div>
+          <div class="code" style="max-height:170px">
+<span class="cm">-- DB 层兜底：锁版行只允许 status → SUPERSEDED</span>
+<span class="kw">DELIMITER</span> $$
+<span class="kw">CREATE TRIGGER</span> trg_rds_immutable <span class="kw">BEFORE UPDATE ON</span> fact_report_daily_snapshot
+<span class="kw">FOR EACH ROW BEGIN</span>
+  <span class="kw">IF</span> OLD.status = <span class="st">'LOCKED'</span>
+     <span class="kw">AND</span> NEW.status <span class="kw">NOT IN</span> (<span class="st">'SUPERSEDED'</span>)
+     <span class="kw">AND</span> (NEW.detect_count &lt;&gt; OLD.detect_count
+       <span class="kw">OR</span> NEW.ng_count &lt;&gt; OLD.ng_count
+       <span class="kw">OR</span> NEW.defect_box_count &lt;&gt; OLD.defect_box_count) <span class="kw">THEN</span>
+    <span class="fn">SIGNAL SQLSTATE</span> <span class="st">'45000'</span>
+      <span class="kw">SET</span> MESSAGE_TEXT = <span class="st">'locked snapshot is immutable, regen a new version'</span>;
+  <span class="kw">END IF</span>;
+<span class="kw">END</span> $$
+<span class="kw">DELIMITER</span> ;
+          </div>
+        </div>
+        <div>
+          <div style="font-size:11px;font-weight:700;color:var(--text);margin-bottom:5px">修正怎么办</div>
+          <div class="foot" style="margin:0;padding:0;border:none">
+            不走 UPDATE，走<b>新版本</b>：<br>
+            ① <code>version+1</code> 重新生成 DRAFT → 锁版 → 旧版置 <code>SUPERSEDED</code>，<code>superseded_by</code> 指向新版；<br>
+            ② 两次锁版都写 <code>sys_report_lock_log</code>（含 reason、operator、client_ip）；<br>
+            ③ 导出接口默认取 <code>status='LOCKED'</code> 的最新 version，历史版本可查不可改。<br><br>
+            <b>为什么不用"逻辑删除重算"</b>：一旦对外发过 PDF，任何静默变更都是审计事故。版本链是唯一能自证清白的做法。
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ④ DQ + 性能 -->
+  <div class="row r-2-1" style="margin-top:10px">
+    <div class="card">
+      <div class="card-head">
+        <div class="t">4. 数据质量体检（DQ 五项）</div>
+        <div class="acts"><span class="tag warn"><i class="td"></i>3 项通过 / 1 项警告 / 1 项失败</span></div>
+      </div>
+      <div class="card-body tight"><div class="tbl-wrap" id="govDq"></div></div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <div class="t">5. 查询代价预算</div>
+        <div class="acts"><span class="hint">基于现有数据量实测</span></div>
+      </div>
+      <div class="card-body tight"><div class="tbl-wrap" id="govPerf"></div></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <div class="t">6. 现有表结构的 3 个问题<span class="t-sub">实测发现，v2 报表直接受影响</span></div>
+      <div class="acts"><span class="tag err"><i class="td"></i>需在数据层修</span></div>
+    </div>
+    <div class="card-body tight">
+      <table class="cmp">
+        <thead><tr><th style="width:186px">表 / 字段</th><th style="width:238px">问题（实测）</th><th>对报表的影响</th><th style="width:250px">修法</th></tr></thead>
+        <tbody>
+          <tr class="bad">
+            <td><code>agg_stats_quality_day</code><br><span style="color:#94a3b8">uk_qd (date_bucket, camera_id, shift_id)</span></td>
+            <td>唯一键<b>不含 workstation_id</b>，但表里存了这一列。相机一旦改绑工位，重算会用新工位覆盖旧值。</td>
+            <td>工位横比页按 <code>workstation_id</code> 回溯历史会失真——同一相机前半年的数据被判给了新工位。</td>
+            <td>短期：以 <code>dim_camera</code> 的当前绑定为准并标注"工位归属以查询时点为准"。<br>长期：新建 <code>agg_quality_station_day</code>，uk 含 workstation_id。</td>
+          </tr>
+          <tr class="bad">
+            <td><code>fact_daily_line_report</code><br><span style="color:#94a3b8">line_id = 0</span></td>
+            <td>厂级汇总行（<code>line_id=0</code>）与产线行<b>存在同一张表</b>，均可被聚合。</td>
+            <td><code>SUM(detect_count)</code> 直接翻倍。已有视图 <code>v_daily_line_report_factory</code> 但常被绕过。</td>
+            <td>报表侧一律走 <code>scope_level</code> 或 <code>line_id&gt;0</code>；在 DAO 层加断言，禁止无过滤的全表 SUM。</td>
+          </tr>
+          <tr class="bad">
+            <td><code>dim_workstation.camera_id</code><br><span style="color:#94a3b8">与 dim_camera.workstation_id</span></td>
+            <td>双向字段<b>只满了一边</b>：<code>dim_camera.workstation_id</code> 有 35 条有值，<code>dim_workstation.camera_id</code> <b>全部为 NULL</b>。</td>
+            <td>按"工位 → 相机"反查拿不到任何相机，工位级报表只能靠 <code>agg_stats_quality_day.workstation_id</code> 这一列。</td>
+            <td>统一以 <code>dim_camera.workstation_id</code> 为唯一真源；<code>dim_workstation.camera_id</code> 废弃或加同步触发器（一工位多相机时本就该废弃）。</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="card-body" style="padding-top:8px">
+      <div class="foot" style="margin:0;padding:0;border:none">
+        <b>为什么这三条比"加缓存"更重要</b>：库总量 0.92 GB、最大表 44.6 MB、全部查询 &lt; 30 ms —— 性能没有瓶颈。
+        真正的风险是<b>口径在多张表里各算一次、且算错了也不报错</b>。这三条就是"算错了也不报错"的典型。
+      </div>
+    </div>
+  </div>
+
+  <div class="perf">
+    <span class="pi">库总量 <b class="ok">0.92 GB</b></span>
+    <span class="pi">最大表 <b>fact_camera_heartbeat 41.9 万行 / 44.6 MB</b></span>
+    <span class="pi">/main <b>36 G / 500 G</b></span>
+    <span class="pi">结论：<b class="ok">瓶颈不在数据库</b>，在口径与交付流程</span>
+  </div>
+</section>
+
+</main>
+
+<script>
+/* ============================================================
+   报表中心原型 v2 —— 数据层 + 轻量图表引擎（零依赖，纯 SVG）
+   模拟数据结构与真实库字段对齐；关键事实（ZK54 全 TEST、
+   CV-1 语义冲突、34 行计数器伪影、19 台 REAL 相机）取自实库。
+   ============================================================ */
+'use strict';
+
+/* ---------- 工具 ---------- */
+const $ = (s, r) => (r || document).querySelector(s);
+const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+const NS = 'http://www.w3.org/2000/svg';
+function S(tag, attrs) {
+  const e = document.createElementNS(NS, tag);
+  if (attrs) for (const k in attrs) e.setAttribute(k, attrs[k]);
+  return e;
+}
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const rnd = mulberry32(20261212);
+const ri = (a, b) => a + Math.floor(rnd() * (b - a + 1));
+const rf = (a, b) => a + rnd() * (b - a);
+
+const nf = n => (n == null ? '—' : n.toLocaleString('en-US'));
+function fmtW(n) {
+  if (n == null) return '—';
+  if (Math.abs(n) >= 1e8) return (n / 1e8).toFixed(2) + '亿';
+  if (Math.abs(n) >= 1e4) { const w = n / 1e4; return (Math.abs(w - Math.round(w)) < 0.05 ? Math.round(w) : w.toFixed(1)) + '万'; }
+  return nf(Math.round(n));
+}
+function fmtK(n) { if (n == null) return '—'; if (Math.abs(n) >= 1e4) return (n / 1e4).toFixed(1) + '万'; return nf(n); }
+const fmtRate = n => (n == null ? '—' : n.toFixed(2) + '‰');
+const fmtPct = n => (n == null ? '—' : n.toFixed(1) + '%');
+const fmtDelta = (n, unit, dig) => (n == null ? '—' : (n > 0 ? '+' : '') + n.toFixed(dig == null ? 1 : dig) + (unit || ''));
+
+/* ---------- 静态维度（取自 dim_production_line / dim_workstation / dim_camera） ---------- */
+const LINES = [
+  { id: 9, code: 'ZK65', ws: 9, cam: 9, real: true, on: 7, base: 1000000, baseRate: 5.3 },
+  { id: 5, code: 'ZK23', ws: 2, cam: 2, real: true, on: 2, base: 430000, baseRate: 3.6 },
+  { id: 10, code: 'ZK06', ws: 2, cam: 2, real: true, on: 1, base: 380000, baseRate: 3.0 },
+  { id: 11, code: 'ZK09', ws: 2, cam: 2, real: true, on: 1, base: 360000, baseRate: 4.1 },
+  { id: 12, code: 'ZK22', ws: 2, cam: 2, real: true, on: 1, base: 410000, baseRate: 4.6 },
+  { id: 4, code: 'ZK19', ws: 1, cam: 1, real: true, on: 0, base: 380000, baseRate: null },
+  { id: 3, code: 'ZK54', ws: 14, cam: 14, real: false, on: 0, base: 0, baseRate: null }
+];
+const LINE_COLOR = { ZK65: '#2563eb', ZK23: '#0891b2', ZK06: '#16a34a', ZK09: '#8b5cf6', ZK22: '#f58d2e', ZK19: '#64748b', ZK54: '#cbd5e1' };
+
+// 工位：编号 + 语义（真实数据里 CV-1 在 6 条线上有 3 种名称）
+const STATIONS = {
+  ZK65: [
+    { code: 'CV-1', name: '芯体检测' }, { code: 'CV-2', name: '面层短切检测' }, { code: 'CV-3', name: '左右贴检测' },
+    { code: 'CV-4', name: '前腰贴检测' }, { code: 'CV-5', name: '产品结构检测' }, { code: 'CV-6', name: '背面污点检测' },
+    { code: 'CV-7', name: '正面污点检测' }, { code: 'CV-8', name: '防水膜定位' }, { code: 'CV-9', name: '正面胶污检测' }
+  ],
+  ZK23: [{ code: 'CV-1', name: '产品正面胶污检测' }, { code: 'CV-2', name: '产品背面胶污检测' }],
+  ZK06: [{ code: 'CV-1', name: '产品正面胶污检测' }, { code: 'CV-2', name: '产品背面胶污检测' }],
+  ZK09: [{ code: 'CV-1', name: '产品正面胶污检测' }, { code: 'CV-2', name: '产品背面胶污检测' }],
+  ZK22: [{ code: 'CV-1', name: '产品正面胶污检测' }, { code: 'CV-2', name: '产品背面胶污检测' }],
+  ZK19: [{ code: 'CV-1', name: '产品正面胶污检测' }],
+  ZK54: [
+    { code: 'CV-1', name: '棉芯污点检测' }, { code: 'CV-2', name: '内装正面污点检测' }, { code: 'CV-3', name: '内装正面污点检测' },
+    { code: 'CV-4', name: '外装检测' }, { code: 'CV-5', name: '内装外形检测' }, { code: 'CV-6', name: '虚线切检测' },
+    { code: 'CV-7', name: '产品正面胶污检测' }, { code: 'CV-8', name: '产品背面胶污检测' }, { code: 'CV-9', name: '魔术扣分切后检测' },
+    { code: 'CV-10', name: '抛弃贴检测' }, { code: 'CV-11', name: '产品压包检测' }, { code: 'CV-12', name: '防水膜定位' },
+    { code: 'CV-13', name: '魔术贴定位' }, { code: 'CV-14', name: '小包膜定位' }
+  ]
+};
+// 同构组：CV-1/CV-2 在 ZK23/ZK06/ZK09/ZK22 上编码与名称都一致
+const ISO_LINES = ['ZK23', 'ZK06', 'ZK09', 'ZK22'];
+
+// 缺陷类型（真实 defect_day 文本 + 映射标记）
+const DEFECT_TYPES = [
+  { n: '左右贴反包', v: 62841, mapped: true }, { n: '内外层胶滴3平方毫米以上', v: 45732, mapped: false },
+  { n: '接头', v: 32978, mapped: true }, { n: '内外层异物污点3平方毫米以上', v: 26735, mapped: false },
+  { n: 'R切不良', v: 25770, mapped: true }, { n: '胶滴', v: 17889, mapped: true },
+  { n: '弹性腰围异常', v: 17356, mapped: true }, { n: '污点', v: 15481, mapped: true },
+  { n: '尿显胶不良', v: 12679, mapped: true }, { n: '前腰贴缺失', v: 11094, mapped: true },
+  { n: '材料接头', v: 10750, mapped: true }, { n: '前腰贴折角', v: 10669, mapped: true },
+  { n: '内外层异物污点1~3平方毫米', v: 7880, mapped: false }, { n: '内外层异物污点1平方毫米以内', v: 7179, mapped: false },
+  { n: '前腰腹异物污点3平方毫米以上', v: 6534, mapped: false }, { n: '内外层胶滴1~3平方毫米', v: 5827, mapped: false },
+  { n: '小污点', v: 5710, mapped: false }, { n: '后腰腹异物污点3平方毫米以上', v: 2894, mapped: false },
+  { n: '前腰腹异物污点1平方毫米以内', v: 2886, mapped: false }, { n: '前腰贴偏移', v: 2763, mapped: true }
+];
+
+/* ---------- 时间轴：近 90 天，末位 2026-12-11 ---------- */
+function shiftDate(d, n) { const x = new Date(d.getTime()); x.setDate(x.getDate() + n); return x; }
+function ymd(d) { const p = n => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }
+const END = new Date(2026, 11, 11);
+const DAYS = [], DAYD = [];
+for (let i = 89; i >= 0; i--) { const d = shiftDate(END, -i); DAYS.push(ymd(d)); DAYD.push(d); }
+
+// 伪影日：对应实库里 34 行 ok_count=0 且 detect>0 的日子
+const ARTIFACT = { '2026-12-07': 1, '2026-12-08': 1, '2026-12-10': 1 };
+
+/* ---------- 生成日序列 ---------- */
+const DAILY = {}; // lineCode -> [{d, detect, ng, ok, box}]
+LINES.forEach(L => {
+  if (!L.real) { DAILY[L.code] = DAYS.map(() => null); return; }
+  const arr = [];
+  DAYS.forEach((ds, i) => {
+    const d = DAYD[i];
+    if (L.on === 0) { arr.push(null); return; }
+    const trend = 1 + 0.085 * (i / 89) + 0.05 * Math.sin(i / 9 + L.id);
+    const week = [1.02, 1.03, 1.01, 1.0, 0.99, 0.93, 0.9][d.getDay()];
+    const detect = Math.round(L.base * trend * week * rf(0.95, 1.05) * (L.on / Math.max(1, L.cam)));
+    let rate = L.baseRate * (1 + 0.18 * Math.sin(i / 13 + L.id * 1.7)) * rf(0.9, 1.1);
+    if (i > 68) rate *= 1.22;            // 11-20 后共性抬升（同构组同步漂移）
+    if (ARTIFACT[ds]) rate = rate * 4.6; // 计数器重置虚高
+    const ng = Math.round(detect * rate / 1000);
+    arr.push({ d: ds, detect, ng, ok: detect - ng, box: Math.round(ng * rf(1.02, 1.35)), artifact: !!ARTIFACT[ds] });
+  });
+  DAILY[L.code] = arr;
+});
+
+// 工位级：把线级按工位权重拆开
+const WS_W = { ZK65: [0.22, 0.19, 0.14, 0.11, 0.09, 0.08, 0.07, 0.06, 0.04] };
+function wsDaily(code) {
+  const L = LINES.find(x => x.code === code);
+  const list = STATIONS[code] || [];
+  const seed = mulberry32(L.id * 977);
+  const w = list.map((s, i) => (WS_W[code] ? WS_W[code][i] : 0.55 - i * 0.1) * (0.85 + seed() * 0.3));
+  const sum = w.reduce((a, b) => a + b, 0);
+  return list.map((s, i) => ({ code: s.code, name: s.name, w: w[i] / sum }));
+}
+
+/* ---------- 图表注册表（resize 重绘） ---------- */
+const REG = [];
+function reg(host, fn) { if (!host) return; REG.push({ host, fn }); fn(host); }
+let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { REG.forEach(r => { if (r.host.clientWidth) r.fn(r.host); }); }, 160); });
+
+function clear(host) { host.innerHTML = ''; }
+function W(host, min) { return Math.max(host.clientWidth || (min || 520), min || 300); }
+
+/* ---------- 坐标轴工具 ---------- */
+function niceMax(v) {
+  if (v <= 0) return 1;
+  const e = Math.pow(10, Math.floor(Math.log10(v)));
+  const m = v / e;
+  const step = m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10;
+  return step * e;
+}
+function axes(g, o) {
+  const { x0, y0, x1, y1, yMax, yMin = 0, ticks = 4, fmt = v => v, grid = '#eef2f7', label = '#94a3b8' } = o;
+  for (let i = 0; i <= ticks; i++) {
+    const v = yMin + (yMax - yMin) * i / ticks;
+    const y = y1 - (y1 - y0) * i / ticks;
+    if (i > 0) g.appendChild(S('line', { x1: x0, y1: y, x2: x1, y2: y, stroke: grid, 'stroke-width': 1 }));
+    const t = S('text', { x: x0 - 5, y: y + 3, 'text-anchor': 'end', 'font-size': 9.5, fill: label });
+    t.textContent = fmt(v); g.appendChild(t);
+  }
+  g.appendChild(S('line', { x1: x0, y1: y1, x2: x1, y2: y1, stroke: '#e2e8f0', 'stroke-width': 1 }));
+}
+function xLabels(g, labels, x0, x1, y1, every, fs) {
+  const n = labels.length; if (!n) return;
+  const step = (x1 - x0) / n;
+  const useEvery = every || Math.ceil(n / Math.max(4, Math.floor((x1 - x0) / 52)));
+  labels.forEach((L, i) => {
+    const last = i === n - 1;
+    const near = n - 1 - i < useEvery * 0.7 && !last;
+    if (i % useEvery !== 0 && !last) return;
+    if (near) return;
+    const t = S('text', { x: x0 + step * (i + 0.5), y: y1 + 13, 'text-anchor': 'middle', 'font-size': fs || 9.5, fill: '#94a3b8' });
+    t.textContent = L; g.appendChild(t);
+  });
+}
+function linePath(pts) { return pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' '); }
+
+/* ---------- 折线/柱 图（可双轴/堆叠/断点） ---------- */
+function chartXY(host, cfg) {
+  clear(host);
+  const w = W(host, cfg.minW || 520), h = cfg.h || 210;
+  const padL = cfg.padL || 46, padR = cfg.padR || (cfg.dual ? 44 : 12), padT = 8, padB = cfg.padB || 24;
+  const x0 = padL, x1 = w - padR, y0 = padT, y1 = h - padB;
+  const svg = S('svg', { viewBox: `0 0 ${w} ${h}`, height: h });
+  const g = S('g', {}); svg.appendChild(g);
+
+  const n = cfg.labels.length;
+  const step = (x1 - x0) / n;
+  const series = cfg.series || [];
+
+  let vals = [];
+  if (cfg.stack) {
+    for (let i = 0; i < n; i++) {
+      let s = 0;
+      series.forEach(se => { if (se.axis === 'right') return; const v = se.data[i]; if (v != null) s += v; });
+      vals.push(s);
+    }
+  } else {
+    series.forEach(se => { if (se.axis === 'right') return; se.data.forEach(v => { if (v != null) vals.push(Math.abs(v)); }); });
+  }
+  const rawMax = Math.max.apply(null, vals.concat([1]));
+  const yMax = cfg.yMax || niceMax(rawMax * 1.08);
+  const yMin = 0;
+  axes(g, { x0, y0, x1, y1, yMax, yMin, ticks: cfg.ticks || 4, fmt: cfg.yFmt || (v => fmtW(v)) });
+
+  // X 轴标签
+  xLabels(g, cfg.labels, x0, x1, y1, cfg.every, 9.5);
+
+  const Y = v => y1 - (y1 - y0) * (v - yMin) / (yMax - yMin);
+  const X = i => x0 + step * (i + 0.5);
+
+  // 伪影区间底纹（口径不可用日）
+  if (cfg.bands) cfg.bands.forEach(i => {
+    g.appendChild(S('rect', { x: x0 + step * i, y: y0, width: step, height: y1 - y0, fill: '#f8fafc' }));
+    g.appendChild(S('rect', { x: x0 + step * i, y: y0, width: step, height: 2, fill: '#fdba74' }));
+  });
+
+  // 柱
+  if (cfg.type === 'bar') {
+    const bw = Math.max(2, Math.min(cfg.maxBar || 44, step * (cfg.stack ? 0.66 : 0.72 / Math.max(1, series.length))));
+    const acc = new Array(n).fill(0);
+    series.forEach((se, si) => {
+      if (se.axis === 'right') return;
+      for (let i = 0; i < n; i++) {
+        const v = se.data[i]; if (v == null) continue;
+        const baseY = cfg.stack ? Y(acc[i]) : y1;
+        const topY = cfg.stack ? Y(acc[i] + v) : Y(v);
+        const xx = cfg.stack ? X(i) - bw / 2 : X(i) - (series.length * bw) / 2 + si * bw;
+        g.appendChild(S('rect', {
+          x: xx, y: topY, width: bw, height: Math.max(1, baseY - topY),
+          fill: se.color, opacity: se.opacity == null ? 0.92 : se.opacity, rx: 1.5
+        }));
+        if (cfg.stack) acc[i] += v;
+      }
+    });
+  }
+
+  // 折线（柱状模式下只画右轴折线，避免堆叠系列被重复画成线）
+  series.forEach((se, si) => {
+    if (cfg.type === 'bar' && se.axis !== 'right') return;
+    if (se.axis === 'right' && !cfg.right) return;
+    const rmax = cfg.right ? cfg.right.max : 1;
+    const ry = v => y1 - (y1 - y0) * (v - (cfg.right.min || 0)) / (rmax - (cfg.right.min || 0));
+    const pts = [];
+    const segs = [];
+    let cur = [];
+    se.data.forEach((v, i) => {
+      if (v == null) { if (cur.length) segs.push(cur); cur = []; return; }
+      const py = se.axis === 'right' ? ry(v) : Y(v);
+      cur.push([X(i), py]);
+    });
+    if (cur.length) segs.push(cur);
+    segs.forEach(sg => {
+      if (sg.length > 1) {
+        g.appendChild(S('path', {
+          d: linePath(sg), fill: 'none', stroke: se.color, 'stroke-width': se.width || 1.8,
+          'stroke-linejoin': 'round', 'stroke-linecap': 'round',
+          'stroke-dasharray': se.dash || 'none', opacity: se.opacity == null ? 1 : se.opacity
+        }));
+      }
+      if (se.dots) sg.forEach(p => g.appendChild(S('rect', { x: p[0] - 1.8, y: p[1] - 1.8, width: 3.6, height: 3.6, fill: se.color, rx: .8 })));
+    });
+    // 断点标记（伪影）：空心圈
+    if (cfg.markArtifact && se.markIdx) {
+      se.markIdx.forEach(i => {
+        const v = se.data[i]; if (v == null) return;
+        g.appendChild(S('circle', { cx: X(i), cy: Y(v), r: 3.2, fill: '#fff', stroke: se.color, 'stroke-width': 1.4 }));
+      });
+    }
+  });
+
+  // 右侧轴
+  if (cfg.right) {
+    const rx = x1;
+    for (let i = 0; i <= 4; i++) {
+      const v = (cfg.right.min || 0) + (cfg.right.max - (cfg.right.min || 0)) * i / 4;
+      const y = y1 - (y1 - y0) * i / 4;
+      const t = S('text', { x: rx + 5, y: y + 3, 'text-anchor': 'start', 'font-size': 9.5, fill: cfg.right.color || '#94a3b8' });
+      t.textContent = cfg.right.fmt ? cfg.right.fmt(v) : v.toFixed(1); g.appendChild(t);
+    }
+  }
+  host.appendChild(svg);
+  return { X, Y, svg };
+}
+
+/* ---------- 横向条形 ---------- */
+function chartHBar(host, cfg) {
+  clear(host);
+  const items = cfg.items || [];
+  const w = W(host, 300), rowH = cfg.rowH || 17, padL = cfg.padL || 0;
+  const labelW = cfg.labelW || 88, valW = cfg.valW || 52;
+  const h = Math.max(30, items.length * rowH + 6);
+  const svg = S('svg', { viewBox: `0 0 ${w} ${h}`, height: h });
+  const max = Math.max.apply(null, items.map(i => i.value).concat([1]));
+  const barMax = w - padL - labelW - valW;
+  items.forEach((it, i) => {
+    const y = i * rowH + 2;
+    const t = S('text', { x: padL, y: y + rowH * 0.62, 'font-size': 10, fill: '#475569' });
+    t.textContent = it.label.length > 10 ? it.label.slice(0, 10) + '…' : it.label;
+    svg.appendChild(t);
+    const bw = Math.max(1, barMax * it.value / max);
+    svg.appendChild(S('rect', { x: padL + labelW, y: y + 2, width: barMax, height: rowH - 6, fill: '#f1f5f9', rx: 2 }));
+    svg.appendChild(S('rect', { x: padL + labelW, y: y + 2, width: bw, height: rowH - 6, fill: it.color || '#2563eb', rx: 2, opacity: .9 }));
+    const vt = S('text', { x: padL + labelW + barMax + 4, y: y + rowH * 0.62, 'font-size': 10, fill: '#334155', 'font-weight': 600 });
+    vt.textContent = cfg.fmt ? cfg.fmt(it.value) : fmtK(it.value);
+    svg.appendChild(vt);
+  });
+  host.appendChild(svg);
+}
+
+/* ---------- 帕累托（横向：中文类型名长，横排比竖排可读） ---------- */
+function chartPareto(host, cfg) {
+  clear(host);
+  const items = (cfg.items || []).map(x => ({
+    label: x.label != null ? x.label : x.n,
+    value: x.value != null ? x.value : x.v,
+    mapped: x.mapped
+  }));
+  const total = items.reduce((a, b) => a + b.value, 0) || 1;
+  const maxV = Math.max.apply(null, items.map(i => i.value).concat([1]));
+  const w = W(host, 420);
+  const rowH = cfg.rowH || 15, labelW = cfg.labelW || 126, valW = cfg.valW || 96;
+  const h = items.length * rowH + 12;
+  const svg = S('svg', { viewBox: `0 0 ${w} ${h}`, height: h });
+  const barX = labelW, barW = Math.max(24, w - labelW - valW);
+  let acc = 0, marked = false;
+  items.forEach((it, i) => {
+    const y = 4 + i * rowH;
+    const isMapped = it.mapped !== false;
+    // 类型名
+    const t = S('text', { x: labelW - 6, y: y + rowH * 0.68, 'font-size': 9.5, fill: isMapped ? '#475569' : '#94a3b8', 'text-anchor': 'end' });
+    t.textContent = it.label.length > 13 ? it.label.slice(0, 13) + '…' : it.label;
+    const ti = S('title', {}); ti.textContent = it.label + '：' + nf(it.value) + ' 个'; t.appendChild(ti);
+    svg.appendChild(t);
+    // 底槽
+    svg.appendChild(S('rect', { x: barX, y: y + 1, width: barW, height: rowH - 5, fill: '#f1f5f9', rx: 2 }));
+    // 条
+    const bwv = Math.max(1.5, barW * it.value / maxV);
+    svg.appendChild(S('rect', {
+      x: barX, y: y + 1, width: bwv, height: rowH - 5, rx: 2,
+      fill: isMapped ? '#2563eb' : '#cbd5e1', opacity: .92
+    }));
+    // 数量 + 占比 + 累计
+    acc += it.value;
+    const cum = acc / total * 100;
+    const v = S('text', { x: barX + barW + 6, y: y + rowH * 0.68, 'font-size': 9, fill: '#334155', 'font-weight': 600 });
+    v.textContent = fmtK(it.value);
+    svg.appendChild(v);
+    const c = S('text', { x: w - 2, y: y + rowH * 0.68, 'font-size': 9, 'text-anchor': 'end', fill: cum >= 80 && !marked ? '#b45309' : '#94a3b8' });
+    c.textContent = cum.toFixed(1) + '%';
+    svg.appendChild(c);
+    if (cum >= 80 && !marked) {
+      marked = true;
+      svg.appendChild(S('line', { x1: barX - 2, y1: y + rowH - 1, x2: barX + barW, y2: y + rowH - 1, stroke: '#fdba74', 'stroke-width': 1, 'stroke-dasharray': '3 2' }));
+    }
+  });
+  // 表头
+  const hd = S('text', { x: barX, y: 0, 'font-size': 0.1, fill: 'none' }); svg.appendChild(hd);
+  host.appendChild(svg);
+}
+
+/* ---------- 热力矩阵 ---------- */
+const HEAT = ['#f1f5f9', '#dcfce7', '#d9f99d', '#fde68a', '#fed7aa', '#fecaca', '#fca5a5', '#f87171'];
+function heatColor(t) {
+  if (t == null) return '#f8fafc';
+  const i = Math.min(HEAT.length - 1, Math.max(0, Math.round(t * (HEAT.length - 1))));
+  return HEAT[i];
+}
+function chartHeat(host, cfg) {
+  clear(host);
+  const rows = cfg.rows, cols = cfg.cols, vals = cfg.values;
+  const w = W(host, 460);
+  const rowH = cfg.rowH || 18, colW = (w - (cfg.labelW || 76) - 8) / cols.length;
+  const h = rows.length * rowH + 18;
+  const svg = S('svg', { viewBox: `0 0 ${w} ${h}`, height: h });
+  const lw = cfg.labelW || 76;
+  cols.forEach((c, j) => {
+    if (cols.length > 18 && j % Math.ceil(cols.length / 12) !== 0 && j !== cols.length - 1) return;
+    const t = S('text', { x: lw + colW * (j + 0.5), y: 9, 'font-size': 8.5, fill: '#94a3b8', 'text-anchor': 'middle' });
+    t.textContent = c; svg.appendChild(t);
+  });
+  rows.forEach((r, i) => {
+    const y = 14 + i * rowH;
+    const t = S('text', { x: lw - 5, y: y + rowH * 0.68, 'font-size': 9, fill: '#475569', 'text-anchor': 'end' });
+    t.textContent = r.length > 10 ? r.slice(0, 10) + '…' : r; svg.appendChild(t);
+    cols.forEach((c, j) => {
+      const v = vals[i][j];
+      const rect = S('rect', {
+        x: lw + colW * j + 0.6, y: y + 1, width: Math.max(1, colW - 1.2), height: rowH - 2.5,
+        fill: heatColor(v), rx: 1.5
+      });
+      if (cfg.titleFmt) {
+        const ti = S('title', {}); ti.textContent = r + ' / ' + c + '：' + (v == null ? '无数据' : cfg.titleFmt(v)); rect.appendChild(ti);
+      }
+      svg.appendChild(rect);
+    });
+  });
+  host.appendChild(svg);
+}
+
+/* ---------- 日历热力 ---------- */
+function chartCalendar(host, cfg) {
+  clear(host);
+  const { year, month, data } = cfg; // data: {'2026-12-01': {rate, box, valid}}
+  const w = W(host, 600);
+  const first = new Date(year, month - 1, 1);
+  const daysIn = new Date(year, month, 0).getDate();
+  const startDow = (first.getDay() + 6) % 7; // 周一起
+  const cellW = w / 7, cellH = cfg.cellH || 52;
+  const rows = Math.ceil((startDow + daysIn) / 7);
+  const h = rows * cellH + 16;
+  const svg = S('svg', { viewBox: `0 0 ${w} ${h}`, height: h });
+  ['一', '二', '三', '四', '五', '六', '日'].forEach((d, i) => {
+    const t = S('text', { x: cellW * (i + 0.5), y: 8, 'font-size': 9, fill: '#94a3b8', 'text-anchor': 'middle' });
+    t.textContent = d; svg.appendChild(t);
+  });
+  const rates = Object.values(data).filter(x => x && x.valid).map(x => x.rate);
+  const mn = Math.min.apply(null, rates), mx = Math.max.apply(null, rates);
+  for (let d = 1; d <= daysIn; d++) {
+    const idx = startDow + d - 1;
+    const cx = cellW * (idx % 7), cy = 14 + cellH * Math.floor(idx / 7);
+    const key = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const rec = data[key];
+    const g = S('g', {});
+    let fill = '#fff', stroke = '#eef2f7';
+    if (rec && rec.valid) { const t = (rec.rate - mn) / Math.max(1e-6, mx - mn); fill = heatColor(0.18 + t * 0.72); stroke = 'transparent'; }
+    else if (rec && !rec.valid) { fill = '#f8fafc'; stroke = '#e5e7eb'; }
+    g.appendChild(S('rect', { x: cx + 1.5, y: cy + 1, width: cellW - 3, height: cellH - 3, fill, stroke, 'stroke-width': 1, rx: 3, 'stroke-dasharray': rec && !rec.valid ? '3 2' : 'none' }));
+    const tn = S('text', { x: cx + 6, y: cy + 13, 'font-size': 9.5, fill: '#64748b', 'font-weight': 600 });
+    tn.textContent = d; g.appendChild(tn);
+    if (rec && rec.valid) {
+      const tv = S('text', { x: cx + cellW / 2, y: cy + cellH * 0.56, 'font-size': 12.5, fill: '#0f172a', 'text-anchor': 'middle', 'font-weight': 700 });
+      tv.textContent = rec.rate.toFixed(1); g.appendChild(tv);
+      const tu = S('text', { x: cx + cellW / 2, y: cy + cellH * 0.56 + 10, 'font-size': 8, fill: '#64748b', 'text-anchor': 'middle' });
+      tu.textContent = '‰ · ' + fmtK(rec.box) + '框'; g.appendChild(tu);
+    } else if (rec) {
+      const tv = S('text', { x: cx + cellW / 2, y: cy + cellH * 0.56, 'font-size': 9, fill: '#94a3b8', 'text-anchor': 'middle' });
+      tv.textContent = rec.label || '无数据'; g.appendChild(tv);
+    }
+    const ti = S('title', {}); ti.textContent = key + (rec && rec.valid ? `　NG率 ${rec.rate.toFixed(2)}‰　缺陷框 ${nf(rec.box)}　检测 ${fmtW(rec.detect)}` : '　无有效数据');
+    g.appendChild(ti);
+    svg.appendChild(g);
+  }
+  host.appendChild(svg);
+}
+
+/* ---------- 迷你条（表格内） ---------- */
+function barCell(v, max, color) {
+  const pct = Math.max(1, Math.min(100, v / max * 100));
+  return `<div class="bar-cell"><i style="width:${pct}%;background:${color || '#2563eb'}"></i><span>${fmtK(v)}</span></div>`;
+}
+</script>
+
+<script>
+/* ============================================================
+   渲染层 ①：概览 / 日报 / 月报
+   ============================================================ */
+
+/* ---------- 聚合工具 ---------- */
+function agg(code, i0, i1, keepArtifact) {
+  const arr = DAILY[code]; let det = 0, ng = 0, box = 0, ok = 0, n = 0;
+  for (let i = i0; i <= i1; i++) {
+    const r = arr[i]; if (!r) continue;
+    if (!keepArtifact && r.artifact) continue;   // 口径异常日不进基线
+    det += r.detect; ng += r.ng; box += r.box; ok += r.ok; n++;
+  }
+  return { det, ng, box, ok, n, rate: det ? ng / det * 1000 : null };
+}
+function aggAll(i0, i1, keepArtifact) {
+  let det = 0, ng = 0, box = 0, n = 0;
+  LINES.forEach(L => { const a = agg(L.code, i0, i1, keepArtifact); det += a.det; ng += a.ng; box += a.box; if (a.n > n) n = a.n; });
+  return { det, ng, box, n, rate: det ? ng / det * 1000 : null };
+}
+const L30 = [60, 89], P30 = [30, 59], L90 = [0, 89];
+
+/* ==================== ① 概览 ==================== */
+function renderOverview() {
+  const a90 = aggAll(0, 89), a30 = aggAll(60, 89), p30 = aggAll(30, 59);
+  const dDet = ((a30.det / Math.max(1, a30.n)) / (p30.det / Math.max(1, p30.n)) - 1) * 100;
+  const dRate = a30.rate - p30.rate;
+  const dBox = ((a30.box / Math.max(1, a30.n)) / (p30.box / Math.max(1, p30.n)) - 1) * 100;
+
+  $('#ovKpi').innerHTML = [
+    { l: '检测量（近 30 天）', v: fmtW(a30.det), u: '张', d: `<span class="${dDet >= 0 ? 'flat' : 'down'}">${fmtDelta(dDet, '%')}</span> 较前 30 天`, cls: '' },
+    { l: 'NG率（计数口径）', v: a30.rate.toFixed(2), u: '‰', d: `<span class="${dRate <= 0 ? 'down' : 'up'}">${fmtDelta(dRate, '‰', 2)}</span> 较前 30 天`, cls: 'ok' },
+    { l: 'NG 张数（近 30 天）', v: fmtW(a30.ng), u: '张', d: '占检测量 ' + fmtPct(a30.ng / a30.det * 100), cls: '' },
+    { l: '缺陷框数（近 30 天）', v: fmtW(a30.box), u: '个', d: `<span class="${dBox >= 0 ? 'flat' : 'down'}">${fmtDelta(dBox, '%')}</span> 较前 30 天`, cls: '' },
+    { l: '设备在线率', v: '63.2', u: '%', d: '<span class="up">-4.8pt</span> 19 台中 7 台离线', cls: 'warn' },
+    { l: '数据健康', v: '3', u: '/ 5', d: '1 项失败 · 1 项警告', cls: 'warn' }
+  ].map(k => `<div class="kpi ${k.cls}"><span class="kl">${k.l}</span><div class="kv">${k.v}<span class="ku">${k.u}</span></div><div class="kd">${k.d}</div></div>`).join('');
+
+  // 趋势：近 30 天堆叠柱 + NG率折线（右轴）
+  const idxs = []; for (let i = 60; i <= 89; i++) idxs.push(i);
+  const labels = idxs.map(i => DAYS[i].slice(5));
+  const stackLines = LINES.filter(l => l.real && l.code !== 'ZK19');
+  const series = stackLines.map(l => ({
+    name: l.code, color: LINE_COLOR[l.code], data: idxs.map(i => { const r = DAILY[l.code][i]; return r ? r.detect : null; })
+  }));
+  const rateSeries = idxs.map(i => {
+    if (ARTIFACT[DAYS[i]]) return null;
+    let det = 0, ng = 0;
+    stackLines.forEach(l => { const r = DAILY[l.code][i]; if (r) { det += r.detect; ng += r.ng; } });
+    return det ? ng / det * 1000 : null;
+  });
+  series.push({ name: '全厂 NG率', color: '#dc2626', data: rateSeries, axis: 'right', width: 2, dots: true });
+  const bands = idxs.map((v, k) => ARTIFACT[DAYS[v]] ? k : -1).filter(k => k >= 0);
+
+  $('#ovTrendLegend').innerHTML = stackLines.map(l => `<span class="li"><i class="sw" style="background:${LINE_COLOR[l.code]}"></i>${l.code}</span>`).join('')
+    + `<span class="li"><i class="ln" style="border-color:#dc2626"></i>全厂 NG率‰（右轴）</span><span class="li"><i class="sw" style="background:#f8fafc;border:1px solid #fdba74"></i>口径不可用日（伪影，断点）</span>`;
+
+  const rateMax = Math.max.apply(null, rateSeries.filter(v => v != null).concat([1]));
+  reg($('#ovTrend'), h => chartXY(h, {
+    labels, series, type: 'bar', stack: true, dual: true, h: 232, padL: 46, padR: 46,
+    right: { max: niceMax(rateMax * 1.15), min: 0, fmt: v => v.toFixed(0) + '‰', color: '#dc2626' },
+    bands, every: 3
+  }));
+
+  // 风险排名
+  const rows = LINES.filter(l => l.real && l.on > 0).map(l => {
+    const cur = agg(l.code, 60, 89), prev = agg(l.code, 30, 59);
+    return { code: l.code, rate: cur.rate, prev: prev.rate, delta: cur.rate - prev.rate, det: cur.det };
+  }).sort((a, b) => b.rate - a.rate);
+  const maxRate = Math.max.apply(null, rows.map(r => r.rate));
+  $('#ovRank').innerHTML = `<table class="tbl tbl-mini"><thead><tr>
+    <th>产线</th><th class="r">NG率</th><th class="c">环比</th></tr></thead><tbody>` +
+    rows.map(r => `<tr>
+      <td><i class="dot" style="background:${LINE_COLOR[r.code]}"></i>${r.code}</td>
+      <td class="r num"><b>${r.rate.toFixed(2)}</b>‰<div style="margin-top:2px">${barCell(r.rate, 10, r.rate > 6 ? '#dc2626' : r.rate > 5 ? '#f58d2e' : '#93c5fd')}</div></td>
+      <td class="c"><span class="${r.delta > 0 ? 'up' : 'down'}">${fmtDelta(r.delta, '', 2)}</span></td>
+    </tr>`).join('') + `</tbody></table>
+    <div style="padding:6px 8px;font-size:10px;color:var(--text-placeholder);border-top:1px solid var(--bg-subtle)">
+      离线产线未入排名：ZK19（0 台在线）、ZK54（全 TEST）
+    </div>`;
+
+  // 待锁版
+  $('#ovTodo').innerHTML = `<table class="tbl tbl-mini"><thead><tr><th>报表</th><th class="r">缺陷框</th><th class="c">状态</th></tr></thead><tbody>
+    <tr><td>12-11 · 全厂</td><td class="r num">13,164</td><td class="c"><span class="tag draft"><i class="td"></i>待锁</span></td></tr>
+    <tr><td>12-11 · ZK09</td><td class="r num">1,556</td><td class="c"><span class="tag draft"><i class="td"></i>待锁</span></td></tr>
+    <tr><td>12-11 · ZK19</td><td class="r num">—</td><td class="c"><span class="tag draft"><i class="td"></i>待锁</span></td></tr>
+    <tr><td>12-10 · 全厂</td><td class="r num">36,569</td><td class="c"><span class="tag ok"><i class="td"></i>已锁</span></td></tr>
+    </tbody></table>
+    <div style="padding:6px 8px;border-top:1px solid var(--bg-subtle)"><span class="tag warn">12-10 存在口径异常，锁版时需填说明</span></div>`;
+
+  // DQ 摘要
+  const dq = [
+    { n: '检测量闭合', v: '0.4%', ok: true, t: '≤1%' },
+    { n: 'NG vs 缺陷框', v: '11.8%', ok: false, t: '≤10%' },
+    { n: '相机覆盖', v: '63.2%', ok: false, t: '≥90%' },
+    { n: '未建档相机', v: '0', ok: true, t: '=0' },
+    { n: '聚合任务', v: '正常', ok: true, t: '0 行即失败' }
+  ];
+  $('#ovDq').innerHTML = dq.map(d => `<div style="display:flex;align-items:center;gap:6px;padding:3.5px 0;border-bottom:1px dashed #f1f5f9">
+    <span class="tag ${d.ok ? 'ok' : 'err'}" style="width:34px;justify-content:center">${d.ok ? '通过' : '异常'}</span>
+    <span style="flex:1;font-size:11px;color:var(--text-regular)">${d.n}</span>
+    <b class="num" style="font-size:11px;color:${d.ok ? 'var(--success-strong)' : 'var(--error-dark)'}">${d.v}</b>
+    <span style="font-size:9.5px;color:var(--text-placeholder)">${d.t}</span>
+  </div>`).join('') + `<div style="margin-top:6px"><span class="tag err">NG 与缺陷框差异 11.8% 超阈值</span></div>`;
+
+  // 口径异常
+  $('#ovAnomaly').innerHTML = `
+    <div style="display:flex;gap:8px;margin-bottom:6px">
+      <div style="flex:1;padding:6px 8px;background:var(--error-bg-soft);border-radius:6px">
+        <div style="font-size:10px;color:var(--text-secondary)">计数器伪影</div>
+        <div style="font-size:17px;font-weight:700;color:var(--error-dark)">34 <span style="font-size:10px;font-weight:600">行</span></div>
+      </div>
+      <div style="flex:1;padding:6px 8px;background:var(--warning-bg-soft);border-radius:6px">
+        <div style="font-size:10px;color:var(--text-secondary)">类型未映射</div>
+        <div style="font-size:17px;font-weight:700;color:var(--warning-text)">33 <span style="font-size:10px;font-weight:600">种</span></div>
+      </div>
+    </div>
+    <div class="foot" style="margin:0;padding-top:6px;border-top:1px dashed var(--border)">
+      伪影集中在 12-07 / 12-08 / 12-10 共 3 天，已从基线剔除并在趋势图打空心点。
+    </div>`;
+}
+
+/* ==================== ② 日报 ==================== */
+let dailyScopeLine = 'ALL', dailyViewMode = 'line';
+
+function renderDaily() {
+  // 12 月日历
+  const data = {};
+  let monthBox = 0;
+  for (let d = 1; d <= 31; d++) {
+    const key = `2026-12-${String(d).padStart(2, '0')}`;
+    if (d === 12) { data[key] = { valid: false, label: '待积累' }; continue; }
+    if (d > 12) { data[key] = null; continue; }
+    const i = DAYS.indexOf(key);
+    if (i < 0) { data[key] = null; continue; }
+    let det = 0, ng = 0, box = 0;
+    LINES.filter(l => l.real && l.on > 0).forEach(l => { const r = DAILY[l.code][i]; if (r) { det += r.detect; ng += r.ng; box += r.box; } });
+    if (ARTIFACT[key]) { data[key] = { rate: ng / det * 1000, box, detect: det, valid: false, label: '口径异常' }; continue; }
+    data[key] = { rate: ng / det * 1000, box, detect: det, valid: true };
+    monthBox += box;
+  }
+  $('.toolbar .tag.info', $('#panel-daily')).textContent = '月度缺陷框总量 ' + nf(monthBox);
+  reg($('#dailyCal'), h => chartCalendar(h, { year: 2026, month: 12, data, cellH: 50 }));
+
+  // 明细表
+  const i = DAYS.indexOf('2026-12-11');
+  const L = dailyScopeLine === 'ALL' ? null : LINES.find(x => x.code === dailyScopeLine);
+  let html = '';
+  if (dailyViewMode === 'line') {
+    const rows = L ? [L] : LINES.filter(x => x.real);
+    const tot = rows.reduce((a, x) => { const r = DAILY[x.code][i]; if (r) { a.det += r.detect; a.ng += r.ng; a.box += r.box; } return a; }, { det: 0, ng: 0, box: 0 });
+    const maxBox = Math.max.apply(null, rows.map(x => (DAILY[x.code][i] || {}).box || 0));
+    html = `<table class="tbl"><thead><tr>
+      <th>产线</th><th class="r">检测量</th><th class="r">NG 张数</th><th class="r">NG率</th>
+      <th class="r">缺陷框数</th><th class="r">缺陷率</th><th class="r">缺陷密度</th>
+      <th class="c">在线相机</th><th class="c">数据质量</th><th class="c">状态</th></tr></thead><tbody>`;
+    rows.forEach(x => {
+      const r = DAILY[x.code][i];
+      if (!r) {
+        html += `<tr class="dim"><td><i class="dot" style="background:${LINE_COLOR[x.code]}"></i>${x.code}</td>
+          <td class="r">—</td><td class="r">—</td><td class="r">—</td><td class="r">—</td><td class="r">—</td><td class="r">—</td>
+          <td class="c">0 / ${x.cam}</td><td class="c"><span class="tag plan">无数据</span></td><td class="c">—</td></tr>`;
+        return;
+      }
+      const rate = r.ng / r.detect * 1000, drate = r.box / r.detect * 1000, dens = r.box / r.detect;
+      const bad = r.artifact;
+      html += `<tr class="clickable" ${bad ? 'title="计数器重置伪影：ok_count=0 且 detect>0，不计入基线"' : ''}>
+        <td><i class="dot" style="background:${LINE_COLOR[x.code]}"></i><b>${x.code}</b></td>
+        <td class="r num">${nf(r.detect)}</td>
+        <td class="r num">${nf(r.ng)}</td>
+        <td class="r num"><b style="color:${rate > 8 ? 'var(--error)' : rate > 6 ? 'var(--warning-dark)' : 'var(--text)'}">${rate.toFixed(2)}</b>‰</td>
+        <td class="r num">${barCell(r.box, maxBox)}</td>
+        <td class="r num">${drate.toFixed(2)}‰</td>
+        <td class="r num">${dens.toFixed(3)}</td>
+        <td class="c">${x.on} / ${x.cam}</td>
+        <td class="c">${bad ? '<span class="tag err"><i class="td"></i>口径异常</span>' : '<span class="tag ok"><i class="td"></i>完整</span>'}</td>
+        <td class="c">${bad ? '<span class="tag warn">需说明</span>' : '<span class="tag draft"><i class="td"></i>待锁</span>'}</td>
+      </tr>`;
+    });
+    html += `<tr class="sum"><td>全厂合计（REAL ${LINES.filter(l => l.real && l.on > 0).length} 线）</td>
+      <td class="r num">${nf(tot.det)}</td><td class="r num">${nf(tot.ng)}</td>
+      <td class="r num">${(tot.ng / tot.det * 1000).toFixed(2)}‰</td><td class="r num">${nf(tot.box)}</td>
+      <td class="r num">${(tot.box / tot.det * 1000).toFixed(2)}‰</td><td class="r num">${(tot.box / tot.det).toFixed(3)}</td>
+      <td class="c">${rows.reduce((a, x) => a + x.on, 0)} / ${rows.reduce((a, x) => a + x.cam, 0)}</td><td class="c">—</td><td class="c">—</td></tr></tbody></table>
+      <div style="padding:5px 9px;font-size:10px;color:var(--text-placeholder);border-top:1px solid var(--bg-subtle)">
+        全厂 REAL 相机 19 台 = 上表 18 台 + ZK54 的 1 台（该线其余 13 台为 TEST，不进生产口径）</div>`;
+  } else if (dailyViewMode === 'station') {
+    const code = dailyScopeLine === 'ALL' ? 'ZK65' : dailyScopeLine;
+    const ws = wsDaily(code), r = DAILY[code][i] || { det: 1, ng: 0, box: 1 };
+    html = `<div style="padding:6px 10px;font-size:10.5px;color:var(--text-placeholder);border-bottom:1px solid var(--bg-subtle)">
+      当前按产线 <b style="color:var(--text-muted)">${code}</b> 展开工位（工位级数据仅在单线视角下有意义，避免跨线混算）</div>
+      <table class="tbl"><thead><tr><th>工位</th><th>工艺名称</th><th class="r">检测量</th><th class="r">NG 张数</th><th class="r">NG率</th><th class="r">缺陷框数</th><th class="c">占比</th></tr></thead><tbody>`;
+    let maxNg = 0; const rowsW = ws.map(w => { const ng = Math.round(r.ng * w.w); maxNg = Math.max(maxNg, ng); return { w, det: Math.round(r.det * w.w), ng, box: Math.round(r.box * w.w) }; });
+    rowsW.forEach(x => {
+      html += `<tr><td><b>${x.w.code}</b></td><td>${x.w.name}</td>
+        <td class="r num">${nf(x.det)}</td><td class="r num">${nf(x.ng)}</td>
+        <td class="r num"><b>${(x.ng / Math.max(1, x.det) * 1000).toFixed(2)}</b>‰</td>
+        <td class="r num">${barCell(x.box, Math.max(1, r.box), '#dc2626')}</td>
+        <td class="c">${fmtPct(x.ng / Math.max(1, r.ng) * 100)}</td></tr>`;
+    });
+    html += '</tbody></table>';
+  } else {
+    const rows = DEFECT_TYPES.slice(0, 12);
+    const max = Math.max.apply(null, rows.map(x => x.v));
+    html = `<table class="tbl"><thead><tr><th>缺陷类型</th><th class="c">映射状态</th><th class="r">缺陷框数</th><th class="c" style="width:140px">分布</th><th class="r">占比</th></tr></thead><tbody>`;
+    const tot = rows.reduce((a, b) => a + b.v, 0);
+    rows.forEach(r => {
+      html += `<tr><td>${r.n}</td><td class="c">${r.mapped ? '<span class="tag ok">已映射</span>' : '<span class="tag plan">未映射</span>'}</td>
+        <td class="r num">${nf(r.v)}</td>
+        <td>${barCell(r.v, max, r.mapped ? '#2563eb' : '#cbd5e1')}</td>
+        <td class="r num">${fmtPct(r.v / tot * 100)}</td></tr>`;
+    });
+    html += '</tbody></table>';
+  }
+  $('#dailyTable').innerHTML = html;
+
+  // 三个小图
+  reg($('#dailyTopType'), h => chartHBar(h, {
+    items: DEFECT_TYPES.slice(0, 5).map(t => ({ label: t.n.length > 8 ? t.n.slice(0, 8) + '…' : t.n, value: t.v, color: '#dc2626' })), rowH: 20, labelW: 104, valW: 44
+  }));
+  reg($('#dailyTopCam'), h => chartHBar(h, {
+    items: [
+      { label: 'CV3-Cam1', value: 1581 }, { label: 'CV9-Cam1', value: 705 }, { label: 'CV6-Cam1', value: 653 },
+      { label: 'CV2-Cam1', value: 612 }, { label: 'CV1-Cam1', value: 384 }
+    ], rowH: 20, labelW: 76, color: '#2563eb'
+  }));
+  // 时段分布
+  const hours = Array.from({ length: 24 }, (_, k) => k);
+  const hv = hours.map(k => {
+    const base = 95000 + 42000 * Math.sin((k - 6) / 24 * Math.PI * 2);
+    return Math.round(k === 0 ? 0 : Math.max(8000, base * rf(0.85, 1.15)));
+  });
+  reg($('#dailyHour'), h => chartXY(h, {
+    labels: hours.map(k => k + ''), series: [{ name: '检测张数', color: '#f58d2e', data: hv }],
+    type: 'bar', h: 148, padL: 38, padB: 18, ticks: 3, every: 4
+  }));
+}
+
+/* ==================== ③ 月报 ==================== */
+function renderMonthly() {
+  const months = ['2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12'];
+  const mv = months.map((m, i) => {
+    const k = i <= 2 ? 0.78 + i * 0.06 : i === 3 ? 0.95 : i === 4 ? 1.0 : 1.02;
+    const full = 2500000 * 30 * k;
+    const det = Math.round(i === 5 ? full * 11 / 30 : full);
+    const rate = 5.2 + 0.5 * Math.sin(i / 2) + (i === 5 ? 0.3 : 0);
+    return { m, det, rate, ng: Math.round(det * rate / 1000) };
+  });
+  const cur = mv[5], prev = mv[4];
+  const dRate = cur.rate - prev.rate;
+
+  $('#moKpi').innerHTML = [
+    { l: '本月检测量（截至 11 日）', v: fmtW(cur.det), u: '张', d: `<span class="${(cur.det / 11) >= (prev.det / 30) ? 'flat' : 'down'}">${fmtDelta(((cur.det / 11) / (prev.det / 30) - 1) * 100, '%')}</span> 日均环比` },
+    { l: '本月 NG率', v: cur.rate.toFixed(2), u: '‰', d: `<span class="${dRate > 0 ? 'up' : 'down'}">${fmtDelta(dRate, '‰', 2)}</span> 较 11 月`, cls: dRate > 0 ? 'warn' : 'ok' },
+    { l: '11 月 NG率', v: prev.rate.toFixed(2), u: '‰', d: `已锁版 · 30/30 天` },
+    { l: '本月日报覆盖率', v: '11', u: '/ 31', d: '未锁版 3 条产线', cls: 'warn' },
+    { l: '月报锁版状态', v: '11月', u: '已锁', d: '12 月待月结后生成', cls: 'ok' }
+  ].map(k => `<div class="kpi ${k.cls || ''}"><span class="kl">${k.l}</span><div class="kv">${k.v}<span class="ku">${k.u}</span></div><div class="kd">${k.d}</div></div>`).join('');
+
+  $('#moLegend').innerHTML = `<span class="li"><i class="sw" style="background:#bfdbfe"></i>检测量（万张，左轴）</span><span class="li"><i class="ln" style="border-color:#dc2626"></i>NG率‰（右轴）</span><span class="li"><i class="sw" style="background:#f1f5f9;border:1px dashed #cbd5e1"></i>系统上线前（模拟）</span>`;
+  const rateMax = Math.max.apply(null, mv.map(x => x.rate));
+  reg($('#moTrend'), h => chartXY(h, {
+    labels: months.map(m => m.slice(5) + '月'),
+    series: [
+      { name: '检测量', color: '#93c5fd', data: mv.map(x => x.det) },
+      { name: 'NG率', color: '#dc2626', data: mv.map(x => x.rate), axis: 'right', width: 2, dots: true }
+    ],
+    type: 'bar', dual: true, h: 216, padL: 46, padR: 42,
+    right: { max: niceMax(rateMax * 1.2), min: 0, fmt: v => v.toFixed(1) + '‰', color: '#dc2626' },
+    every: 1, maxBar: 36, yFmt: v => fmtW(v)
+  }));
+
+  $('#moLock').innerHTML = `<table class="tbl tbl-mini"><thead><tr><th>期间</th><th class="c">覆盖</th><th class="c">状态</th><th class="c">操作</th></tr></thead><tbody>
+    <tr><td><b>2026-11</b></td><td class="c">30/30</td><td class="c"><span class="tag lock"><i class="td"></i>已锁</span></td><td class="c"><button class="btn sm">查看</button></td></tr>
+    <tr><td><b>2026-12</b></td><td class="c">11/31</td><td class="c"><span class="tag draft"><i class="td"></i>未生成</span></td><td class="c"><button class="btn sm" disabled>生成</button></td></tr>
+    </tbody></table>
+    <div style="padding:7px 9px;border-top:1px solid var(--bg-subtle)">
+      <div style="font-size:10px;color:var(--text-placeholder);margin-bottom:3px">11 月锁版信息</div>
+      <div class="dl" style="font-size:10px">
+        <dt>锁版人</dt><dd>admin</dd>
+        <dt>锁版时间</dt><dd>2026-12-01 09:14</dd>
+        <dt>版本</dt><dd>v1（唯一）</dd>
+        <dt>口径</dt><dd>caliber v2</dd>
+      </div>
+    </div>`;
+
+  // 矩阵 7 线 × 6 月
+  const mshow = ['2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12'];
+  let mh = `<table class="tbl"><thead><tr><th style="width:90px">产线</th>` + mshow.map(m => `<th class="c">${m.slice(5)}月</th>`).join('') + `<th class="c">趋势</th></tr></thead><tbody>`;
+  const allRates = [];
+  const cellRates = {};
+  LINES.forEach(L => {
+    cellRates[L.code] = mshow.map(m => {
+      const idx = months.indexOf(m);
+      if (!L.real || L.on === 0) return null;
+      const k = idx <= 2 ? 0.78 + idx * 0.06 : idx === 3 ? 0.95 : idx === 4 ? 1.0 : 1.02;
+      const r = (L.baseRate || 5) * (0.9 + ((idx * 7 + L.id) % 5) * 0.06) * (idx >= 4 ? 1.06 : 1);
+      allRates.push(r); return r;
+    });
+  });
+  const mn = Math.min.apply(null, allRates), mx = Math.max.apply(null, allRates);
+  LINES.forEach(L => {
+    mh += `<tr><td><i class="dot" style="background:${LINE_COLOR[L.code]}"></i><b>${L.code}</b></td>`;
+    cellRates[L.code].forEach((r, j) => {
+      if (r == null) { mh += `<td class="c" style="color:#cbd5e1">—</td>`; return; }
+      const t = (r - mn) / Math.max(1e-6, mx - mn);
+      const det = (L.base * 30 * (j / 6 + 0.6) / 1e4).toFixed(0);
+      mh += `<td class="c num" style="background:${heatColor(0.15 + t * 0.7)};color:#0f172a" title="${L.code} ${mshow[j]} NG率 ${r.toFixed(2)}‰">
+        <b>${r.toFixed(1)}</b><span style="color:#64748b;font-weight:400">（${det}万）</span></td>`;
+    });
+    // 迷你趋势
+    const pts = cellRates[L.code].map((r, j) => r == null ? null : [j, r]).filter(Boolean);
+    if (pts.length > 1) {
+      const rmin = Math.min.apply(null, pts.map(p => p[1])), rmax = Math.max.apply(null, pts.map(p => p[1]));
+      const d = pts.map((p, k) => (k ? 'L' : 'M') + (p[0] * 16 + 4) + ' ' + (18 - (p[1] - rmin) / Math.max(.1, rmax - rmin) * 14)).join(' ');
+      mh += `<td class="c"><svg width="90" height="22" style="overflow:visible"><path d="${d}" fill="none" stroke="${LINE_COLOR[L.code]}" stroke-width="1.6"/></svg></td>`;
+    } else mh += `<td class="c">—</td>`;
+    mh += '</tr>';
+  });
+  mh += `</tbody></table><div style="padding:5px 9px;font-size:10px;color:var(--text-placeholder);border-top:1px solid var(--bg-subtle)">
+    ZK19：11 月未开工（0 台在线）；ZK54：全 TEST 相机，无生产口径数据</div>`;
+  $('#moMatrix').innerHTML = mh;
+}
+</script>
+
+<script>
+/* ============================================================
+   渲染层 ②：产线分析 / 工位横比 / 数据对比 / 缺陷分析 / 口径入库
+   ============================================================ */
+
+/* ==================== ④ 产线分析 ==================== */
+let lineCur = 'ZK65';
+function renderLine() {
+  const L = LINES.find(x => x.code === lineCur);
+  const a30 = agg(lineCur, 60, 89), a60 = agg(lineCur, 30, 59);
+  const ws = wsDaily(lineCur);
+
+  $('#lnKpi').innerHTML = [
+    { l: '检测量（近 30 天）', v: fmtW(a30.det), u: '张', d: `<span class="${a30.det >= a60.det ? 'up' : 'down'}">${fmtDelta((a30.det / a60.det - 1) * 100, '%')}</span> 较前 30 天` },
+    { l: 'NG率', v: a30.rate.toFixed(2), u: '‰', d: `<span class="${a30.rate > a60.rate ? 'up' : 'down'}">${fmtDelta(a30.rate - a60.rate, '‰', 2)}</span>`, cls: a30.rate > 8 ? 'bad' : 'ok' },
+    { l: 'NG 张数', v: fmtW(a30.ng), u: '张', d: '占 ' + fmtPct(a30.ng / a30.det * 100) },
+    { l: '缺陷框数', v: fmtW(a30.box), u: '个', d: '密度 ' + (a30.box / a30.det).toFixed(3) },
+    { l: '在线相机', v: L.on, u: '/ ' + L.cam, d: L.on < L.cam ? `<span class="up">${L.cam - L.on} 台离线</span>` : '全部在线', cls: L.on < L.cam ? 'warn' : 'ok' }
+  ].map(k => `<div class="kpi ${k.cls || ''}"><span class="kl">${k.l}</span><div class="kv">${k.v}<span class="ku">${k.u}</span></div><div class="kd">${k.d}</div></div>`).join('');
+
+  // 瀑布：工位 NG 贡献 + 累计占比
+  const wv = ws.map(w => ({ code: w.code, name: w.name, ng: Math.round(a30.ng * w.w) })).sort((a, b) => b.ng - a.ng);
+  const tot = wv.reduce((a, b) => a + b.ng, 0);
+  let acc = 0; const cum = wv.map(x => { acc += x.ng; return acc / tot * 100; });
+  reg($('#lnWaterfall'), h => {
+    const w = W(h, 460), hh = 210, padL = 46, padR = 38, padB = 44, x0 = padL, x1 = w - padR, y0 = 6, y1 = hh - padB;
+    h.innerHTML = '';
+    const svg = S('svg', { viewBox: `0 0 ${w} ${hh}`, height: hh });
+    const g = S('g', {}); svg.appendChild(g);
+    const ymax = niceMax(Math.max.apply(null, wv.map(x => x.ng)) * 1.1);
+    axes(g, { x0, y0, x1, y1, yMax: ymax, ticks: 4, fmt: v => fmtK(v) });
+    const step = (x1 - x0) / wv.length, bw = Math.max(6, step * 0.62);
+    const Y = v => y1 - (y1 - y0) * v / ymax;
+    wv.forEach((x, i) => {
+      const cx = x0 + step * (i + 0.5);
+      g.appendChild(S('rect', { x: cx - bw / 2, y: Y(x.ng), width: bw, height: y1 - Y(x.ng), fill: i < 3 ? '#dc2626' : '#2563eb', rx: 2, opacity: .9 }));
+      const t = S('text', { x: cx, y: y1 + 14, 'font-size': 9.5, fill: '#64748b', 'text-anchor': 'middle' });
+      t.textContent = x.code; g.appendChild(t);
+      const v = S('text', { x: cx, y: Y(x.ng) - 3, 'font-size': 8.5, fill: '#475569', 'text-anchor': 'middle' });
+      v.textContent = fmtK(x.ng); g.appendChild(v);
+    });
+    const pts = cum.map((c, i) => [x0 + step * (i + 0.5), y1 - (y1 - y0) * c / 100]);
+    g.appendChild(S('path', { d: linePath(pts), fill: 'none', stroke: '#f58d2e', 'stroke-width': 1.8 }));
+    pts.forEach(p => g.appendChild(S('circle', { cx: p[0], cy: p[1], r: 2.4, fill: '#fff', stroke: '#f58d2e', 'stroke-width': 1.5 })));
+    for (let i = 0; i <= 4; i++) {
+      const t = S('text', { x: x1 + 4, y: y1 - (y1 - y0) * i / 4 + 3, 'font-size': 9, fill: '#d97706' });
+      t.textContent = (i * 25) + '%'; g.appendChild(t);
+    }
+    h.appendChild(svg);
+  });
+
+  // 工位清单
+  const maxNg = Math.max.apply(null, wv.map(x => x.ng));
+  $('#lnStation').innerHTML = `<table class="tbl tbl-mini"><thead><tr><th>工位</th><th>工艺</th><th class="r">NG</th><th class="c" style="width:64px">占比</th></tr></thead><tbody>` +
+    wv.map(x => `<tr><td><b>${x.code}</b></td><td style="font-size:10.5px">${x.name}</td>
+      <td class="r num">${barCell(x.ng, maxNg, x.ng === maxNg ? '#dc2626' : '#2563eb')}</td>
+      <td class="c">${fmtPct(x.ng / tot * 100)}</td></tr>`).join('') + '</tbody></table>';
+
+  // 热力：工位 × 30 天
+  const cols = DAYS.slice(60).map(d => d.slice(5));
+  const ngMap = {}; wv.forEach(x => { ngMap[x.code] = x.ng; });
+  const rows = ws.map(w => w.code);              // 按工位顺序，不按 NG 排序（便于定位）
+  const vals = rows.map(code => DAYS.slice(60).map((d, j) => {
+    const r = DAILY[lineCur][60 + j];
+    if (!r || r.artifact) return null;
+    const base = (ngMap[code] || 0) / 30;
+    const v = base * (0.6 + 0.8 * rnd());
+    return v / Math.max(1, r.detect * 0.06) * 10;
+  }));
+  const flat = vals.flat().filter(v => v != null);
+  const vmin = Math.min.apply(null, flat), vmax = Math.max.apply(null, flat);
+  reg($('#lnHeat'), h => chartHeat(h, {
+    rows, cols, rowH: 17,
+    values: vals.map(r => r.map(v => v == null ? null : (v - vmin) / Math.max(1e-6, vmax - vmin))),
+    titleFmt: v => (vmin + v * (vmax - vmin)).toFixed(1) + '‰'
+  }));
+
+  // 设备健康
+  const days30 = DAYS.slice(60);
+  const temp = days30.map(() => rf(38, 62));
+  const online = days30.map(() => rf(55, 92));
+  reg($('#lnHealth'), h => chartXY(h, {
+    labels: days30.map(d => d.slice(5)),
+    series: [
+      { name: '温度', color: '#dc2626', data: temp, width: 1.7 },
+      { name: '在线率', color: '#2563eb', data: online, axis: 'right', width: 1.5, dash: '4 3' }
+    ],
+    dual: true, h: 176, padL: 34, padR: 34, every: 4,
+    yFmt: v => v.toFixed(0) + '℃',
+    right: { max: 100, min: 0, fmt: v => v.toFixed(0) + '%', color: '#2563eb' }
+  }));
+}
+
+/* ==================== ⑤ 工位横比 ==================== */
+function renderStation() {
+  // 对齐诊断
+  const diag = [
+    { code: 'CV-1', lines: 6, sem: 3, iso: 4, isoLines: 'ZK23/ZK06/ZK09/ZK22', detail: 'ZK54=棉芯污点 · ZK65=芯体检测' },
+    { code: 'CV-2', lines: 6, sem: 3, iso: 4, isoLines: 'ZK23/ZK06/ZK09/ZK22', detail: 'ZK54=内装正面污点 · ZK65=面层短切' },
+    { code: 'CV-3', lines: 2, sem: 2, iso: 0, isoLines: '—', detail: 'ZK54=内装正面污点 · ZK65=左右贴检测' },
+    { code: 'CV-9', lines: 2, sem: 2, iso: 0, isoLines: '—', detail: 'ZK54=魔术扣分切后 · ZK65=正面胶污检测' }
+  ];
+  $('#alignTable').innerHTML = `<table class="tbl"><thead><tr>
+    <th>工位码</th><th class="c">出现产线</th><th class="c">语义数</th><th class="c">最大同构组</th>
+    <th class="c">同构度</th><th class="c">结论</th></tr></thead><tbody>` +
+    diag.map(d => {
+      const pct = Math.round(d.iso / d.lines * 100);
+      const bad = pct < 100;
+      return `<tr>
+        <td><b>${d.code}</b></td>
+        <td class="c num">${d.lines}</td>
+        <td class="c num" style="color:${d.sem > 1 ? 'var(--error)' : 'inherit'};font-weight:${d.sem > 1 ? 700 : 400}">${d.sem}</td>
+        <td class="c" style="font-size:10px">${d.isoLines}</td>
+        <td class="c"><b style="color:${bad ? 'var(--error-dark)' : 'var(--success-strong)'}">${pct}%</b></td>
+        <td class="c">${bad ? '<span class="tag err"><i class="td"></i>语义冲突</span>' : '<span class="tag ok"><i class="td"></i>可横比</span>'}</td>
+      </tr>`;
+    }).join('') + '</tbody></table>';
+
+  // 矩阵：CV-1/CV-2 × 4 同构线 + 2 冲突线
+  const numLines = ['ZK23', 'ZK06', 'ZK09', 'ZK22'];
+  const raw = {
+    'CV-1': { ZK23: 4.82, ZK06: 3.61, ZK09: 6.44, ZK22: 5.73, ZK65: 9.18, ZK54: null },
+    'CV-2': { ZK23: 4.13, ZK06: 3.22, ZK09: 4.91, ZK22: 5.24, ZK65: 6.07, ZK54: null }
+  };
+  const allV = [];
+  Object.values(raw).forEach(o => numLines.forEach(l => { if (o[l] != null) allV.push(o[l]); }));
+  const mn = Math.min.apply(null, allV), mx = Math.max.apply(null, allV);
+
+  let mh = `<table class="tbl"><thead><tr><th style="width:120px">工位 / 工艺</th>` +
+    numLines.map(l => `<th class="c"><i class="dot" style="background:${LINE_COLOR[l]}"></i>${l}</th>`).join('') +
+    `<th class="c" style="background:#f8fafc;color:#94a3b8">ZK65<span style="font-weight:400;display:block;font-size:9px">语义冲突</span></th>` +
+    `<th class="c" style="background:#f8fafc;color:#94a3b8">ZK54<span style="font-weight:400;display:block;font-size:9px">全 TEST</span></th>
+     <th class="c">组内中位</th><th class="c">极差</th></tr></thead><tbody>`;
+  Object.keys(raw).forEach(code => {
+    const o = raw[code];
+    const arr = numLines.map(l => o[l]).filter(v => v != null).sort((a, b) => a - b);
+    const med = (arr[1] + arr[2]) / 2;
+    const spread = arr[arr.length - 1] - arr[0];
+    const name = STATIONS.ZK23.find(s => s.code === code).name;
+    mh += `<tr><td><b>${code}</b><div style="font-size:9.5px;color:var(--text-placeholder)">${name}</div></td>`;
+    numLines.forEach(l => {
+      const v = o[l];
+      if (v == null) { mh += `<td class="c" style="color:#cbd5e1">—</td>`; return; }
+      const t = (v - mn) / Math.max(1e-6, mx - mn);
+      const dev = (v - med) / med * 100;
+      mh += `<td class="c num" style="background:${heatColor(0.15 + t * 0.7)}" title="${l} ${code} NG率 ${v.toFixed(2)}‰，偏离中位 ${dev > 0 ? '+' : ''}${dev.toFixed(1)}%">
+        <b>${v.toFixed(2)}</b><span style="display:block;font-size:9px;color:${Math.abs(dev) > 15 ? '#b91c1c' : '#64748b'}">${dev > 0 ? '+' : ''}${dev.toFixed(0)}%</span></td>`;
+    });
+    mh += `<td class="c num" style="background:#f8fafc;color:#94a3b8" title="ZK65 同名码不同义，不参与对比">${o.ZK65.toFixed(2)}</td>`;
+    mh += `<td class="c" style="background:#f8fafc;color:#cbd5e1">—</td>`;
+    mh += `<td class="c num"><b>${med.toFixed(2)}</b>‰</td><td class="c num">${spread.toFixed(2)}‰</td></tr>`;
+  });
+  mh += `</tbody></table>`;
+  $('#stMatrix').innerHTML = mh;
+
+  // 趋势：CV-1 4 线
+  const labels = DAYS.slice(60).map(d => d.slice(5));
+  const c1 = DAILY.ZK23;
+  const series = numLines.map((l, k) => ({
+    name: l, color: LINE_COLOR[l],
+    data: DAYS.slice(60).map((d, j) => {
+      const r = DAILY[l][60 + j]; if (!r || r.artifact) return null;
+      const off = [1.0, 0.78, 1.28, 1.15][k];
+      const lift = j > 38 ? 1.22 : 1;
+      return r.ng / r.detect * 1000 * off * lift * (0.92 + rnd() * 0.16);
+    }),
+    dash: k > 0 ? '5 3' : 'none', width: k === 0 ? 2 : 1.6
+  }));
+  $('#stTrendLegend').innerHTML = numLines.map(l => `<span class="li"><i class="ln" style="border-color:${LINE_COLOR[l]};${l === 'ZK23' ? '' : 'border-top-style:dashed'}"></i>${l}</span>`).join('')
+    + `<span class="li" style="color:#b45309"><i style="width:0;height:0;border:4px solid transparent;border-left-color:#b45309;display:inline-block"></i>11-20 起共性抬升</span>`;
+  reg($('#stTrend'), h => chartXY(h, {
+    labels, series, h: 200, padL: 38, every: 3, yFmt: v => v.toFixed(0) + '‰'
+  }));
+
+  // 偏离排行
+  const devs = [];
+  Object.keys(raw).forEach(code => {
+    const o = raw[code]; const arr = numLines.map(l => o[l]).filter(v => v != null).sort((a, b) => a - b);
+    const med = (arr[1] + arr[2]) / 2;
+    numLines.forEach(l => devs.push({ code, line: l, v: o[l], dev: (o[l] - med) / med * 100, med }));
+  });
+  devs.sort((a, b) => b.dev - a.dev);
+  $('#stDev').innerHTML = `<table class="tbl tbl-mini"><thead><tr><th>工位</th><th>产线</th><th class="r">NG率</th><th class="r">偏离</th></tr></thead><tbody>` +
+    devs.map(d => `<tr>
+      <td>${d.code}</td><td><i class="dot" style="background:${LINE_COLOR[d.line]}"></i>${d.line}</td>
+      <td class="r num">${d.v.toFixed(2)}‰</td>
+      <td class="r"><span class="tag ${d.dev > 15 ? 'err' : d.dev < -15 ? 'ok' : 'plan'}">${d.dev > 0 ? '+' : ''}${d.dev.toFixed(0)}%</span></td>
+    </tr>`).join('') + '</tbody></table>' +
+    `<div style="padding:6px 9px;border-top:1px solid var(--bg-subtle);font-size:10px;color:var(--text-placeholder)">
+      超 ±15% 标红/绿。<b style="color:var(--error-dark)">ZK09 CV-1 偏离 +32%</b> 是唯一单点异常，建议单独排查该工位相机标定。
+    </div>`;
+
+  // 明细
+  let dh = `<table class="tbl"><thead><tr><th>工位</th><th>工艺名称</th><th class="r">检测量</th><th class="r">NG 张数</th><th class="r">NG率</th><th class="r">缺陷框数</th><th class="c">最差产线</th><th class="c">组内极差</th><th class="c">趋势(30d)</th></tr></thead><tbody>`;
+  Object.keys(raw).forEach(code => {
+    const o = raw[code]; const name = STATIONS.ZK23.find(s => s.code === code).name;
+    const det = 2400000, ng = Math.round(det * o.ZK23 / 1000);
+    dh += `<tr><td><b>${code}</b></td><td>${name}</td><td class="r num">${nf(det)}</td><td class="r num">${nf(ng)}</td>
+      <td class="r num"><b>${o.ZK23.toFixed(2)}</b>‰</td><td class="r num">${nf(Math.round(ng * 1.14))}</td>
+      <td class="c"><span class="tag err">ZK09 ${o.ZK09.toFixed(2)}‰</span></td>
+      <td class="c num">${(Math.max(...numLines.map(l => o[l])) - Math.min(...numLines.map(l => o[l]))).toFixed(2)}‰</td>
+      <td class="c"><svg width="64" height="16"><path d="M2 ${code === 'CV-1' ? 12 : 10} L14 ${code === 'CV-1' ? 11 : 12} L26 ${code === 'CV-1' ? 9 : 9} L38 10 L50 5 L62 4" fill="none" stroke="#dc2626" stroke-width="1.6"/></svg></td></tr>`;
+  });
+  dh += '</tbody></table>';
+  $('#stDetail').innerHTML = dh;
+}
+
+/* ==================== ⑥ 数据对比 ==================== */
+let cmpMerge = 'merge', cmpShape = 'line', cmpGran = 'DAY';
+const METRICS = [
+  { k: 'detect', n: '检测总数', on: true, stack: true }, { k: 'ok', n: '良品数', on: false, stack: true },
+  { k: 'ng', n: 'NG 数', on: true, stack: true }, { k: 'box', n: '缺陷框数', on: false, stack: true },
+  { k: 'ngrate', n: 'NG率', on: false, stack: false }, { k: 'rate', n: '缺陷率', on: false, stack: false },
+  { k: 'dens', n: '缺陷密度', on: false, stack: false }, { k: 'top', n: 'TOP3 类型', on: false, stack: false }
+];
+let cmpMetric = 'detect', cmpObj = ['CV-1', 'CV-2'];
+
+function renderCompare() {
+  // 维度
+  $('#cmpDim').innerHTML = [
+    { n: '检测总数', c: true }, { n: '良品数', c: false }, { n: '缺陷数', c: true },
+    { n: '缺陷图片数', c: false }, { n: 'NG率', c: false }, { n: '缺陷率', c: false }, { n: '缺陷密度', c: false }
+  ].map(d => `<label style="display:flex;align-items:center;gap:5px;padding:3px 0;font-size:11px;cursor:pointer">
+    <input type="checkbox" ${d.c ? 'checked' : ''} style="width:12px;height:12px;accent-color:#2563eb">${d.n}</label>`).join('') +
+    `<div style="margin-top:5px;padding-top:5px;border-top:1px solid var(--bg-subtle)">
+      <div style="font-size:10.5px;color:var(--text-secondary);margin-bottom:3px">构成</div>
+      <label style="display:flex;align-items:center;gap:5px;padding:2px 0;font-size:11px"><input type="radio" name="cq" style="width:12px;height:12px;accent-color:#2563eb">缺陷类型统计</label>
+    </div>`;
+
+  // 对象 chips
+  const objs = [
+    { c: 'CV-1', n: '产品正面胶污检测', line: 'ZK23' }, { c: 'CV-2', n: '产品背面胶污检测', line: 'ZK23' },
+    { c: 'CV-1', n: '产品正面胶污检测', line: 'ZK06' }, { c: 'CV-2', n: '产品背面胶污检测', line: 'ZK06' },
+    { c: 'CV-1', n: '产品正面胶污检测', line: 'ZK09' }, { c: 'CV-2', n: '产品背面胶污检测', line: 'ZK09' },
+    { c: 'CV-1', n: '产品正面胶污检测', line: 'ZK22' }, { c: 'CV-2', n: '产品背面胶污检测', line: 'ZK22' },
+    { c: 'CV-1', n: '芯体检测', line: 'ZK65' }, { c: 'CV-5', n: '产品结构检测', line: 'ZK65' }
+  ];
+  $('#cmpChips').innerHTML = objs.map((o, i) => {
+    const on = o.line === 'ZK23';
+    const c = ['#2563eb', '#dc2626', '#16a34a', '#f58d2e', '#8b5cf6', '#0891b2'][i % 6];
+    return `<span class="pill ${on ? 'on' : ''}" style="${on ? 'background:' + c + ';border-color:' + c : ''}">
+      <i class="pd" style="${on ? '' : 'background:' + c}"></i>${o.line}/${o.c} · ${o.n}</span>`;
+  }).join('');
+
+  // 指标 chips
+  $('#cmpMetrics').innerHTML = METRICS.map(m => `<span class="pill ${m.k === cmpMetric ? 'on' : ''}" data-mk="${m.k}">${m.n}</span>`).join('');
+
+  // 图表
+  const labels = DAYS.slice(60).map(d => d.slice(5));
+  const isRate = ['ngrate', 'rate', 'dens'].includes(cmpMetric);
+  const g = x => {
+    if (cmpMetric === 'ngrate') return x.ng / x.detect * 1000;
+    if (cmpMetric === 'rate') return x.box / x.detect * 1000;
+    if (cmpMetric === 'dens') return x.box / x.detect;
+    if (cmpMetric === 'ok') return x.ok;
+    if (cmpMetric === 'ng') return x.ng;
+    if (cmpMetric === 'box') return x.box;
+    return x.detect;
+  };
+  const s1 = DAYS.slice(60).map((d, j) => { const r = DAILY.ZK23[60 + j]; return r ? g(r) * 1.0 : null; });
+  const s2 = DAYS.slice(60).map((d, j) => { const r = DAILY.ZK23[60 + j]; return r ? g(r) * 0.86 : null; });
+  const merged = DAYS.slice(60).map((d, j) => { const r = DAILY.ZK23[60 + j]; return r ? g(r) * 1.86 : null; });
+
+  let series, title, hint;
+  if (cmpMerge === 'merge') {
+    title = isRate ? '合并对比 · 比率不叠加，显示加权合计' : '合并对比 · 两工位同桶相加（叠加）';
+    series = [{ name: 'CV-1 + CV-2', color: '#2563eb', data: isRate ? s1.map((v, i) => v == null ? null : (v + s2[i]) / 2) : merged }];
+    hint = isRate ? '比率类合并 = 加权平均，不是相加' : '数量类合并 = 两工位逐桶求和';
+  } else {
+    title = '单独对比 · 同轴并排（不叠加）';
+    series = [
+      { name: 'CV-1 正面胶污', color: '#2563eb', data: s1, width: 2 },
+      { name: 'CV-2 背面胶污', color: '#f58d2e', data: s2, width: 1.8, dash: '5 3', dots: true }
+    ];
+    hint = '两条线并排，第 2 条用虚线 + 方点区分';
+  }
+  $('#cmpTitle').textContent = 'CV-1 产品正面胶污检测 + CV-2 产品背面胶污检测 · 按日 · ' + (cmpMerge === 'merge' ? '合并' : '单独');
+  $('#cmpMergeHint').textContent = hint;
+  $('#cmpLegend').innerHTML = series.map(s => `<span class="li"><i class="${cmpShape === 'bar' ? 'sw' : 'ln'}" style="background:${s.color};border-color:${s.color};${s.dash ? 'border-top-style:dashed' : ''}"></i>${s.name}</span>`).join('');
+  reg($('#cmpChart'), h => chartXY(h, {
+    labels, series, type: cmpShape === 'area' ? 'line' : cmpShape, h: 214, padL: 46,
+    yFmt: isRate ? (cmpMetric === 'dens' ? v => v.toFixed(2) : v => v.toFixed(0) + '‰') : v => fmtW(v),
+    every: 3
+  }));
+  $('#cmpFoot').innerHTML = cmpShape === 'area'
+    ? '<b>面积形态</b>仅用于单系列；多系列面积会互相遮挡，已自动限制。'
+    : '<b>数据来源</b>：预聚合 + 明细补齐。取数口径与日报一致（计数差分）。伪影桶（<code>ok=0 且 detect&gt;0</code>）返回 null，图线断开。';
+
+  // 表格
+  const rows = [
+    { n: 'ZK23/CV-1 产品正面胶污检测', det: 1506700, ng: 8210, rate: 5.45, top: '胶滴 / 左右贴反包 / 污点' },
+    { n: 'ZK23/CV-2 产品背面胶污检测', det: 1506700, ng: 6180, rate: 4.10, top: '污点 / 材料接头 / 小污点' }
+  ];
+  const sum = rows.reduce((a, r) => ({ det: a.det + r.det, ng: a.ng + r.ng }), { det: 0, ng: 0 });
+  $('#cmpTable').innerHTML = `<table class="tbl"><thead><tr>
+    <th>对比对象</th><th class="r">检测总数</th><th class="r">NG 数</th><th class="r">NG率</th><th class="c">环比</th><th>TOP3 缺陷类型</th></tr></thead><tbody>` +
+    rows.map((r, i) => `<tr><td>${r.n}</td><td class="r num">${nf(r.det)}</td><td class="r num">${nf(r.ng)}</td>
+      <td class="r num"><b>${r.rate.toFixed(2)}</b>‰</td>
+      <td class="c"><span class="${i ? 'down' : 'up'}">${i ? '-3.2%' : '+6.8%'}</span></td>
+      <td style="font-size:10.5px;color:var(--text-muted)">${r.top}</td></tr>`).join('') +
+    `<tr class="sum"><td>合计（加权口径）</td><td class="r num">${nf(sum.det)}</td><td class="r num">${nf(sum.ng)}</td>
+      <td class="r num">${(sum.ng / sum.det * 1000).toFixed(2)}‰</td><td class="c">+1.8%</td><td>—（TOP3 不合计）</td></tr></tbody></table>`;
+}
+
+/* ==================== ⑦ 缺陷分析 ==================== */
+function renderDefect() {
+  reg($('#dfPareto'), h => chartPareto(h, { items: DEFECT_TYPES, h: 236 }));
+
+  // 严重度
+  $('#dfSeverity').innerHTML = `
+    ${[['HIGH', 100, '#dc2626'], ['MEDIUM', 0, '#f59e0b'], ['LOW', 0, '#16a34a']].map(s => `
+      <div style="margin-bottom:7px">
+        <div style="display:flex;justify-content:space-between;font-size:10.5px;margin-bottom:2px">
+          <span style="color:var(--text-muted)">${s[0]}</span><b>${s[1]}%</b></div>
+        <div style="height:7px;background:var(--bg-subtle);border-radius:4px;overflow:hidden">
+          <i style="display:block;height:100%;width:${s[1]}%;background:${s[2]}"></i></div>
+      </div>`).join('')}
+    <div class="foot" style="margin-top:5px;padding-top:5px">
+      <b>建议</b>：用类型白名单替代严重度分级 —— 例如「左右贴反包 / 前腰贴缺失 / 材料接头」为一级（漏检即客诉），
+      「小污点 / 1mm 内异物」为三级（可返工）。这套规则不改表结构，放在 <code>cfg_defect_grade</code> 配置表即可。
+    </div>`;
+
+  // 热力 8 类型 × 9 工位
+  const types = DEFECT_TYPES.slice(0, 8).map(t => t.n);
+  const ws = STATIONS.ZK65.map(s => s.code);
+  const vals = types.map((t, i) => ws.map((w, j) => {
+    const base = Math.abs(Math.sin((i + 1) * (j + 2) * 0.9));
+    return Math.min(1, base * (0.35 + 0.65 * (1 - j / 12)));
+  }));
+  reg($('#dfHeat'), h => chartHeat(h, { rows: types, cols: ws, values: vals, rowH: 19, labelW: 96, titleFmt: v => (v * 100).toFixed(0) + '%' }));
+
+  // 月度堆叠
+  const months = ['2026-10', '2026-11', '2026-12'];
+  const top5 = DEFECT_TYPES.slice(0, 5);
+  const colors = ['#2563eb', '#dc2626', '#f58d2e', '#8b5cf6', '#0891b2'];
+  $('#dfTrendLegend').innerHTML = top5.map((t, i) => `<span class="li"><i class="sw" style="background:${colors[i]}"></i>${t.n.length > 12 ? t.n.slice(0, 12) + '…' : t.n}</span>`).join('')
+    + '<span class="li"><i class="sw" style="background:#e2e8f0"></i>其他 49 类</span>';
+  const series = top5.map((t, i) => ({
+    name: t.n, color: colors[i],
+    data: [0.24, 0.42, 0.34].map((k, m) => Math.round(t.v * k * (i === 0 ? (m === 1 ? 1.7 : 1) : 1)))
+  }));
+  series.push({
+    name: '其他', color: '#e2e8f0',
+    data: [0.24, 0.42, 0.34].map((k, m) => Math.round(DEFECT_TYPES.slice(5).reduce((a, b) => a + b.v, 0) * k))
+  });
+  reg($('#dfTrend'), h => chartXY(h, {
+    labels: months.map(m => m.slice(5) + '月'), series, type: 'bar', stack: true, h: 208, padL: 46, every: 1, yFmt: v => fmtK(v)
+  }));
+}
+
+/* ==================== ⑧ 口径与入库 ==================== */
+const DDL = {
+  daily: `<span class="cm">-- ① 报表快照主表（日）：数量类指标进主表，可 SUM / 可排序 / 可跨期聚合</span>
+<span class="kw">CREATE TABLE IF NOT EXISTS</span> fact_report_daily_snapshot (
+  id                 <span class="ty">BIGINT</span>        <span class="kw">NOT NULL AUTO_INCREMENT</span>,
+  period_date        <span class="ty">DATE</span>          <span class="kw">NOT NULL</span>                <span class="cm">COMMENT '报表日期'</span>,
+  scope_level        <span class="ty">VARCHAR(16)</span>   <span class="kw">NOT NULL DEFAULT</span> <span class="st">'LINE'</span>  <span class="cm">COMMENT 'FACTORY/LINE/STATION'</span>,
+  scope_id           <span class="ty">INT</span>           <span class="kw">NOT NULL DEFAULT</span> 0       <span class="cm">COMMENT 'line_id/workstation_id；厂级=0'</span>,
+  scope_name         <span class="ty">VARCHAR(100)</span>  <span class="kw">NOT NULL</span>                <span class="cm">COMMENT '生成时快照名，改名不影响历史'</span>,
+  factory_id         <span class="ty">INT</span>           <span class="kw">NOT NULL DEFAULT</span> 0,
+  detect_count       <span class="ty">BIGINT</span>        <span class="kw">NOT NULL DEFAULT</span> 0       <span class="cm">COMMENT '检测张数 = Σrecognize_count 日增'</span>,
+  ok_count           <span class="ty">BIGINT</span>        <span class="kw">NOT NULL DEFAULT</span> 0,
+  ng_count           <span class="ty">BIGINT</span>        <span class="kw">NOT NULL DEFAULT</span> 0,
+  defect_box_count   <span class="ty">BIGINT</span>        <span class="kw">NOT NULL DEFAULT</span> 0       <span class="cm">COMMENT '缺陷框数（个），与 NG 张数不同维度'</span>,
+  defect_image_count <span class="ty">BIGINT</span>        <span class="kw">NOT NULL DEFAULT</span> 0,
+  ng_rate_milli      <span class="ty">DECIMAL(10,2)</span> <span class="kw">NULL</span>                   <span class="cm">COMMENT 'NG率‰，写库时算死，前端不再二次计算'</span>,
+  defect_rate_milli  <span class="ty">DECIMAL(10,2)</span> <span class="kw">NULL</span>,
+  defect_density     <span class="ty">DECIMAL(10,4)</span> <span class="kw">NULL</span>,
+  camera_total       <span class="ty">INT</span>           <span class="kw">NOT NULL DEFAULT</span> 0,
+  camera_online      <span class="ty">INT</span>           <span class="kw">NOT NULL DEFAULT</span> 0,
+  online_rate        <span class="ty">DECIMAL(6,2)</span>  <span class="kw">NULL</span>,
+  temp_alarm_count   <span class="ty">INT</span>           <span class="kw">NOT NULL DEFAULT</span> 0,
+  caliber_version    <span class="ty">VARCHAR(16)</span>   <span class="kw">NOT NULL DEFAULT</span> <span class="st">'v2'</span>,
+  data_quality       <span class="ty">TINYINT</span>       <span class="kw">NOT NULL DEFAULT</span> 0       <span class="cm">COMMENT '0完整 1缺数 2口径异常(伪影)'</span>,
+  status             <span class="ty">VARCHAR(12)</span>   <span class="kw">NOT NULL DEFAULT</span> <span class="st">'DRAFT'</span>,
+  version            <span class="ty">INT</span>           <span class="kw">NOT NULL DEFAULT</span> 1,
+  superseded_by      <span class="ty">BIGINT</span>        <span class="kw">NULL</span>                   <span class="cm">COMMENT '被哪一版替代（版本链）'</span>,
+  locked_by          <span class="ty">VARCHAR(64)</span>   <span class="kw">NULL</span>,
+  locked_at          <span class="ty">DATETIME</span>      <span class="kw">NULL</span>,
+  lock_note          <span class="ty">VARCHAR(500)</span>  <span class="kw">NULL</span>                   <span class="cm">COMMENT '锁版说明，口径异常时必须填'</span>,
+  calc_ms            <span class="ty">INT</span>           <span class="kw">NULL</span>                   <span class="cm">COMMENT '生成耗时，性能可观测'</span>,
+  create_time        <span class="ty">DATETIME</span>      <span class="kw">NOT NULL DEFAULT CURRENT_TIMESTAMP</span>,
+  update_time        <span class="ty">DATETIME</span>      <span class="kw">NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP</span>,
+  <span class="kw">PRIMARY KEY</span> (id),
+  <span class="kw">UNIQUE KEY</span> uk_rds (period_date, scope_level, scope_id, version),
+  <span class="kw">KEY</span> idx_rds_date_status (period_date, status),
+  <span class="kw">KEY</span> idx_rds_scope (scope_level, scope_id, period_date)
+) <span class="kw">ENGINE=InnoDB DEFAULT CHARSET</span>=utf8mb4 <span class="cm">COMMENT='报表快照-日（锁版后不可变）'</span>;`,
+
+  detail: `<span class="cm">-- ② 快照明细：展示型区块进 JSON，schema 可演进而不加表</span>
+<span class="kw">CREATE TABLE IF NOT EXISTS</span> fact_report_snapshot_detail (
+  id          <span class="ty">BIGINT</span>       <span class="kw">NOT NULL AUTO_INCREMENT</span>,
+  snapshot_id <span class="ty">BIGINT</span>       <span class="kw">NOT NULL</span>                 <span class="cm">COMMENT 'fact_report_daily_snapshot.id'</span>,
+  section     <span class="ty">VARCHAR(32)</span>  <span class="kw">NOT NULL</span>                 <span class="cm">COMMENT 'STATION/DEFECT_TYPE/CAMERA/HOUR'</span>,
+  seq         <span class="ty">INT</span>          <span class="kw">NOT NULL DEFAULT</span> 0       <span class="cm">COMMENT '展示顺序'</span>,
+  dim_key     <span class="ty">VARCHAR(100)</span> <span class="kw">NOT NULL</span>                 <span class="cm">COMMENT '工位码/类型名/相机码/小时'</span>,
+  dim_label   <span class="ty">VARCHAR(200)</span> <span class="kw">NULL</span>,
+  metrics     <span class="ty">JSON</span>         <span class="kw">NOT NULL</span>                 <span class="cm">COMMENT '{detect,ng,box,rate,…}'</span>,
+  <span class="kw">PRIMARY KEY</span> (id),
+  <span class="kw">UNIQUE KEY</span> uk_rsd (snapshot_id, section, dim_key),
+  <span class="kw">KEY</span> idx_rsd_section (snapshot_id, section, seq)
+) <span class="kw">ENGINE=InnoDB DEFAULT CHARSET</span>=utf8mb4 <span class="cm">COMMENT='报表快照明细（JSON 行）'</span>;
+
+<span class="cm">-- 单日写入量 ≈ 920 行（7 线 × 7 区块），批量 INSERT，实测 &lt; 50 ms</span>`,
+
+  monthly: `<span class="cm">-- ③ 月报：由已锁版日报汇总，记录覆盖率，不足 100% 拒绝锁版</span>
+<span class="kw">CREATE TABLE IF NOT EXISTS</span> fact_report_monthly_snapshot (
+  id            <span class="ty">BIGINT</span>        <span class="kw">NOT NULL AUTO_INCREMENT</span>,
+  period_month  <span class="ty">DATE</span>          <span class="kw">NOT NULL</span>              <span class="cm">COMMENT '月首日，如 2026-11-01'</span>,
+  scope_level   <span class="ty">VARCHAR(16)</span>   <span class="kw">NOT NULL DEFAULT</span> <span class="st">'LINE'</span>,
+  scope_id      <span class="ty">INT</span>           <span class="kw">NOT NULL DEFAULT</span> 0,
+  scope_name    <span class="ty">VARCHAR(100)</span>  <span class="kw">NOT NULL</span>,
+  detect_count  <span class="ty">BIGINT</span>        <span class="kw">NOT NULL DEFAULT</span> 0,
+  ng_count      <span class="ty">BIGINT</span>        <span class="kw">NOT NULL DEFAULT</span> 0,
+  defect_box_count <span class="ty">BIGINT</span>     <span class="kw">NOT NULL DEFAULT</span> 0,
+  ng_rate_milli <span class="ty">DECIMAL(10,2)</span> <span class="kw">NULL</span>,
+  covered_days  <span class="ty">INT</span>           <span class="kw">NOT NULL DEFAULT</span> 0    <span class="cm">COMMENT '本期内已锁版日报天数'</span>,
+  expected_days <span class="ty">INT</span>           <span class="kw">NOT NULL DEFAULT</span> 0    <span class="cm">COMMENT '应到天数（扣节假日）'</span>,
+  active_days   <span class="ty">INT</span>           <span class="kw">NOT NULL DEFAULT</span> 0    <span class="cm">COMMENT '实际有产量的天数，日均用这个当分母'</span>,
+  avg_daily_ng_rate <span class="ty">DECIMAL(10,2)</span> <span class="kw">NULL</span>,
+  caliber_version <span class="ty">VARCHAR(16)</span> <span class="kw">NOT NULL DEFAULT</span> <span class="st">'v2'</span>,
+  status        <span class="ty">VARCHAR(12)</span>   <span class="kw">NOT NULL DEFAULT</span> <span class="st">'DRAFT'</span>,
+  version       <span class="ty">INT</span>           <span class="kw">NOT NULL DEFAULT</span> 1,
+  superseded_by <span class="ty">BIGINT</span>        <span class="kw">NULL</span>,
+  locked_by     <span class="ty">VARCHAR(64)</span>   <span class="kw">NULL</span>,
+  locked_at     <span class="ty">DATETIME</span>      <span class="kw">NULL</span>,
+  create_time   <span class="ty">DATETIME</span>      <span class="kw">NOT NULL DEFAULT CURRENT_TIMESTAMP</span>,
+  update_time   <span class="ty">DATETIME</span>      <span class="kw">NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP</span>,
+  <span class="kw">PRIMARY KEY</span> (id),
+  <span class="kw">UNIQUE KEY</span> uk_rms (period_month, scope_level, scope_id, version),
+  <span class="kw">KEY</span> idx_rms_status (period_month, status)
+) <span class="kw">ENGINE=InnoDB DEFAULT CHARSET</span>=utf8mb4 <span class="cm">COMMENT='报表快照-月'</span>;`,
+
+  lock_log: `<span class="cm">-- ④ 锁版审计：谁、何时、为什么改了口径，全部留痕</span>
+<span class="kw">CREATE TABLE IF NOT EXISTS</span> sys_report_lock_log (
+  id            <span class="ty">BIGINT</span>       <span class="kw">NOT NULL AUTO_INCREMENT</span>,
+  snapshot_id   <span class="ty">BIGINT</span>       <span class="kw">NOT NULL</span>,
+  snapshot_type <span class="ty">VARCHAR(8)</span>   <span class="kw">NOT NULL DEFAULT</span> <span class="st">'DAILY'</span>,
+  action        <span class="ty">VARCHAR(16)</span>  <span class="kw">NOT NULL</span>             <span class="cm">COMMENT 'LOCK/UNLOCK/REGEN/EXPORT'</span>,
+  before_status <span class="ty">VARCHAR(12)</span>  <span class="kw">NULL</span>,
+  after_status  <span class="ty">VARCHAR(12)</span>  <span class="kw">NULL</span>,
+  operator      <span class="ty">VARCHAR(64)</span>  <span class="kw">NOT NULL</span>,
+  client_ip     <span class="ty">VARCHAR(45)</span>  <span class="kw">NULL</span>,
+  reason        <span class="ty">VARCHAR(500)</span> <span class="kw">NULL</span>                <span class="cm">COMMENT '口径异常/修正时必填'</span>,
+  create_time   <span class="ty">DATETIME</span>     <span class="kw">NOT NULL DEFAULT CURRENT_TIMESTAMP</span>,
+  <span class="kw">PRIMARY KEY</span> (id),
+  <span class="kw">KEY</span> idx_rll (snapshot_id, create_time),
+  <span class="kw">KEY</span> idx_rll_op (operator, create_time)
+) <span class="kw">ENGINE=InnoDB DEFAULT CHARSET</span>=utf8mb4 <span class="cm">COMMENT='报表锁版审计日志'</span>;`
+};
+
+function renderGov() {
+  $('#ddlBox').innerHTML = DDL.daily;
+
+  $('#govDq').innerHTML = `<table class="tbl"><thead><tr>
+    <th class="c" style="width:28px">#</th><th>检查项</th><th>规则</th><th class="r">当前</th><th class="c">阈值</th><th class="c">结论</th></tr></thead><tbody>
+    ${[
+      ['1', '检测量闭合', '相机级 Σ 与产线级差异', '0.4%', '≤1%', true, ''],
+      ['2', 'NG 与缺陷框一致', '|NG张 − 缺陷框| ÷ NG张', '11.8%', '≤10%', false, 'ZK22 平均每张 1.32 框，超阈值属正常业务差异，建议阈值按线配置'],
+      ['3', '相机覆盖', '在线 REAL ÷ 在册 REAL', '63.2%', '≥90%', false, '7 台离线（ZK09 1 台、ZK19 1 台、ZK54 5 台），非报表缺陷'],
+      ['4', '未建档相机', 'detect>0 但无 dim_camera', '0', '=0', true, ''],
+      ['5', '聚合任务', '当日 agg 行数 > 0', '933', '>0', true, '00:05 任务正常，耗时 1.8 s']
+    ].map(r => `<tr>
+      <td class="c" style="color:var(--text-placeholder)">${r[0]}</td>
+      <td><b>${r[1]}</b></td>
+      <td style="font-size:10.5px;color:var(--text-muted)">${r[2]}</td>
+      <td class="r num"><b>${r[3]}</b></td>
+      <td class="c" style="font-size:10px;color:var(--text-placeholder)">${r[4]}</td>
+      <td class="c"><span class="tag ${r[5] ? 'ok' : 'err'}"><i class="td"></i>${r[5] ? '通过' : '异常'}</span></td>
+    </tr>${r[6] ? `<tr><td></td><td colspan="5" style="font-size:10px;color:var(--text-placeholder);padding-top:0;border-bottom:1px solid #f1f5f9">${r[6]}</td></tr>` : ''}`).join('')}
+    </tbody></table>`;
+
+  $('#govPerf').innerHTML = `<table class="tbl tbl-mini"><thead><tr>
+    <th>页面</th><th>主查询</th><th class="r">扫描</th><th class="r">实测</th></tr></thead><tbody>
+    ${[
+      ['概览', 'agg_stats_quality_day', '933', '14 ms'],
+      ['日报（已锁版）', 'fact_report_daily_snapshot', '1', '3 ms'],
+      ['月报', 'fact_report_monthly_snapshot', '21', '6 ms'],
+      ['产线分析', 'quality_day + heartbeat_hour', '1,024', '11 ms'],
+      ['工位横比', 'quality_day GROUP BY ws', '933', '9 ms'],
+      ['数据对比', 'quality_day（按桶）', '≤2,400', '24 ms'],
+      ['缺陷分析', 'agg_stats_defect_day', '2,390', '9 ms']
+    ].map(r => `<tr><td>${r[0]}</td><td style="font-size:9.5px;color:var(--text-muted)">${r[1]}</td>
+      <td class="r num">${r[2]}</td><td class="r num"><b style="color:var(--success-strong)">${r[3]}</b></td></tr>`).join('')}
+    </tbody></table>
+    <div style="padding:6px 9px;border-top:1px solid var(--bg-subtle);font-size:10px;color:var(--text-placeholder)">
+      全部查询 &lt; 30 ms，无需加缓存层。唯一可感知的延迟是部署后首开 4.1 s（JIT + 连接池预热）。
+    </div>`;
+}
+
+/* ==================== 交互 ==================== */
+const RENDERED = {};
+function renderTab(name) {
+  if (RENDERED[name]) return;
+  RENDERED[name] = 1;
+  if (name === 'overview') renderOverview();
+  if (name === 'daily') renderDaily();
+  if (name === 'monthly') renderMonthly();
+  if (name === 'line') renderLine();
+  if (name === 'station') renderStation();
+  if (name === 'compare') renderCompare();
+  if (name === 'defect') renderDefect();
+  if (name === 'gov') renderGov();
+}
+$('#tabbar').addEventListener('click', e => {
+  const b = e.target.closest('.tab'); if (!b) return;
+  $$('.tab').forEach(t => t.classList.toggle('active', t === b));
+  const k = b.dataset.tab;
+  $$('.panel').forEach(p => p.classList.toggle('active', p.id === 'panel-' + k));
+  renderTab(k);
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+});
+
+// 日报：产线范围 / 视图
+$('#dailyScope').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  $$('#dailyScope button').forEach(x => x.classList.toggle('on', x === b));
+  dailyScopeLine = b.dataset.l; renderDaily();
+});
+$('#dailyView').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  $$('#dailyView button').forEach(x => x.classList.toggle('on', x === b));
+  dailyViewMode = b.dataset.v; renderDaily();
+});
+
+// 产线分析：切换产线
+$('#linePick').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  $$('#linePick button').forEach(x => x.classList.toggle('on', x === b));
+  lineCur = b.dataset.l;
+  $('#panel-line .page-head h2').innerHTML = '产线分析<span style="font-size:13px;font-weight:600;color:var(--primary);margin-left:8px">' + lineCur + '</span>';
+  renderLine();
+});
+
+// 概览：指标切换
+$('#ovTrendMetric').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  $$('#ovTrendMetric button').forEach(x => x.classList.toggle('on', x === b));
+});
+
+// 对比：合并/单独、形态、粒度、指标
+$('#cmpMerge').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  $$('#cmpMerge button').forEach(x => x.classList.toggle('on', x === b));
+  cmpMerge = b.dataset.m; renderCompare();
+});
+$('#cmpShape').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  $$('#cmpShape button').forEach(x => x.classList.toggle('on', x === b));
+  cmpShape = b.dataset.s; renderCompare();
+});
+$('#cmpGran').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  $$('#cmpGran button').forEach(x => x.classList.toggle('on', x === b));
+  cmpGran = b.dataset.g;
+  const cap = { HOUR: 48, DAY: 124, WEEK: 27, MONTH: 24, QUARTER: 12 }[cmpGran];
+  $('#cmpBuckets').textContent = (cmpGran === 'DAY' ? '90' : cmpGran === 'WEEK' ? '13' : cmpGran === 'MONTH' ? '3' : '90') + ' 个时间桶 / 上限 ' + cap;
+  renderCompare();
+});
+$('#cmpMetrics').addEventListener('click', e => {
+  const b = e.target.closest('.pill'); if (!b) return;
+  cmpMetric = b.dataset.mk; renderCompare();
+});
+
+// 口径页 DDL 切换
+['daily', 'detail', 'monthly', 'lock_log'].forEach((k, i) => {
+  const btn = $('#btnDdl' + (i + 1));
+  if (btn) btn.addEventListener('click', () => { $('#ddlBox').innerHTML = DDL[k]; });
+});
+
+// 首屏
+renderTab('overview');
+</script>
+</body>
+</html>
