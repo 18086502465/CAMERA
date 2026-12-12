@@ -26,6 +26,9 @@
           class="range-picker"
           @change="onRangeChange"
         />
+        <span v-if="filters.lineIds.length" class="link-tip" title="与顶部全局产线筛选是同一个筛选，任一处改动两边同步">
+          跟随顶部
+        </span>
         <el-select
           v-model="filters.lineIds"
           size="small"
@@ -34,18 +37,24 @@
           collapse-tags-tooltip
           placeholder="全部产线"
           class="line-select"
-          @change="bump"
+          @change="onLinesChange"
         >
           <el-option
-            v-for="l in options.lines"
+            v-for="l in lineOptions"
             :key="l.line_id"
-            :label="`${l.line_code}${l.report_enabled ? '' : '（无 REAL 数据）'}`"
+            :label="lineLabel(l)"
             :value="l.line_id"
             :disabled="!l.report_enabled"
           />
         </el-select>
         <el-button size="small" :loading="loadingOptions" @click="reload">刷新</el-button>
       </div>
+    </div>
+
+    <!-- 被跳过的产线必须明说：否则「选了 2 条线只看到 1 条的数」等于静默丢数据 -->
+    <div v-if="skippedLines.length" class="scope-note">
+      <span class="rc-tag warn">不参与统计</span>
+      <span>{{ skippedLines.map((l) => lineLabel(l)).join('、') }} —— 选中也不会产生统计值</span>
     </div>
 
     <!-- Tab 条 -->
@@ -81,8 +90,12 @@
  *      为准，缓存住反而让人看到过期的数。
  *   ③ **组件异步加载**：8 个 Tab 一次性打包会让首屏 chunk 大出 300KB 以上，
  *      而这 8 个页面里用户一次只看一个。
+ *   ④ **产线筛选与顶部全局筛选是同一个筛选**（2026-12-12 补）：
+ *      顶部改了 → 页面跟着变；页面改了 → 写回顶部。两边若各持一套，
+ *      就会出现「顶部显示 ZK65+ZK19、报表只看 ZK65」的错位 —— 那正是本次
+ *      重构要消灭的"对不上"，只是换了个地方复发。
  */
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, provide, reactive, ref } from 'vue'
+import { computed, defineAsyncComponent, inject, onBeforeUnmount, onMounted, provide, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getReportOptions } from '@/api/report-center'
 import { usePageTitle } from '@/composables/usePageTitle'
@@ -147,6 +160,60 @@ const filters = reactive({
 
 const dateRange = ref([])
 
+/**
+ * 顶部全局筛选（Layout provide）：
+ *   · filterParams 只读，产线/工厂变了由它通知我们；
+ *   · filterActions.setLines 是唯一写回口 —— 页内改产线必须回写，
+ *     否则顶部还显示旧值，两个下拉各说一套。
+ */
+const filterParams = inject('filterParams', ref({ factoryId: null, lineIds: [], stationIds: [] }))
+const filterActions = inject('filterActions', null)
+
+/** 产线 ID 统一收敛：全站都是数值型，混入字符串会让 join 比较失效 */
+function normIds(arr) {
+  return (arr || [])
+    .map((x) => Number(x))
+    .filter((n) => Number.isFinite(n) && n > 0)
+}
+
+/** 顶部所选工厂（null/'ALL' = 全部），用于把产线候选收敛到该工厂 */
+const factoryId = computed(() => {
+  const v = filterParams.value?.factoryId
+  return v == null || v === '' || v === 'ALL' ? null : Number(v)
+})
+
+/**
+ * 产线候选：跟随顶部工厂。
+ * 不收敛的话，顶部选「二期工厂」后报表页仍能选到一期的线，
+ * 写回顶部就得到一个顶部下拉里根本不存在的值（Element 会显示成裸 ID）。
+ */
+const lineOptions = computed(() => {
+  const all = options.lines || []
+  const fid = factoryId.value
+  if (fid == null) return all
+  // 防御：后端未返回 factory_id 时不做收敛，否则下拉会整个变空（比不收敛更难排查）
+  if (!all.some((l) => l.factory_id != null)) return all
+  return all.filter((l) => Number(l.factory_id) === fid)
+})
+
+/**
+ * 产线标签：把「为什么不可选」直接写进 label。
+ * 只灰着不给原因，用户会以为是 bug（实测 ZK19 有相机却无数据，ZK23 有行但全 0）。
+ */
+function lineLabel(l) {
+  if (l.report_enabled) return l.line_code
+  if (Number(l.cfg_enabled) === 0) return `${l.line_code}（已关闭）`
+  if (!Number(l.real_cameras)) return `${l.line_code}（无 REAL 相机）`
+  return `${l.line_code}（无上报数据）`
+}
+
+/** 已选但会被跳过的产线（选了也不出数），用于页面提示 */
+const skippedLines = computed(() => {
+  const ids = normIds(filters.lineIds)
+  if (!ids.length) return []
+  return (options.lines || []).filter((l) => ids.includes(Number(l.line_id)) && !l.report_enabled)
+})
+
 const currentComponent = computed(() => COMPONENTS[activeTab.value] || null)
 
 /** 供各 Tab 注入：filters 只读使用，改动请走容器 */
@@ -160,6 +227,36 @@ provide('reportLineName', (id) => {
 
 function bump() {
   filters.tick += 1
+}
+
+/**
+ * 顶部全局产线 → 本页产线。
+ *
+ * 用 join 后的字符串比较，不用数组引用：页内改产线会写回顶部，
+ * 顶部再触发这里，字符串相等即直接返回，天然断开回环。
+ * immediate 是为了吸收 Layout 异步加载级联后才出现的初始值 ——
+ * setup 期 filterParams.lineIds 通常还是空的，只监听不 immediate 会漏掉首屏。
+ */
+watch(
+  () => normIds(filterParams.value?.lineIds).join(','),
+  (v) => {
+    const next = v ? v.split(',').map(Number) : []
+    if (next.join(',') === normIds(filters.lineIds).join(',')) return
+    filters.lineIds = next
+    bump()
+  },
+  { immediate: true }
+)
+
+/** 页内改产线：同步本页 + 回写顶部（两边是同一个筛选，不能只改一边） */
+function onLinesChange(v) {
+  filters.lineIds = normIds(v)
+  try {
+    filterActions?.setLines?.(filters.lineIds)
+  } catch (e) {
+    // 没有提供方（例如单页测试）时忽略：本页仍然按新值查询
+  }
+  bump()
 }
 
 function onRangeChange(v) {
@@ -246,7 +343,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 .page-head h2 {
-  margin: 0;
+  margin: 0 0 4px;
   font-size: 20px;
   font-weight: 700;
   color: var(--color-text);
@@ -281,6 +378,34 @@ onBeforeUnmount(() => {
 .line-select {
   width: 168px;
 }
+/* 「跟随顶部」徽标：只在顶部已选产线时出现 —— 全选状态不需要解释，
+   有筛选时才要说明"你看到的不是全厂数据，是顶部那几条线" */
+.link-tip {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--color-primary-bg);
+  color: var(--color-primary);
+  font-size: 11.5px;
+  cursor: default;
+  white-space: nowrap;
+}
+
+.scope-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 2px 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--color-warning-border, #fde68a);
+  border-radius: 8px;
+  background: var(--color-warning-bg);
+  color: var(--color-warning-dark);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
 
 /* Tab 条：白底 + 下边框，与现网顶栏同一视觉语言 */
 .tab-bar {
@@ -297,11 +422,11 @@ onBeforeUnmount(() => {
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   align-items: flex-start;
   border: none;
   background: transparent;
-  padding: 7px 13px 9px;
+  padding: 8px var(--tab-pad-x) 9px;
   border-radius: 8px 8px 0 0;
   cursor: pointer;
   position: relative;
@@ -310,14 +435,20 @@ onBeforeUnmount(() => {
 .tab:hover {
   background: var(--color-bg-subtle);
 }
+.tab:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
 .tab-name {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--color-text-regular);
+  font-size: var(--tab-font-size);
+  font-weight: var(--tab-font-weight);
+  line-height: var(--tab-line-height);
+  color: var(--tab-color);
   white-space: nowrap;
 }
 .tab-desc {
-  font-size: 10.5px;
+  font-size: 11px;
+  line-height: 16px;
   color: var(--color-text-placeholder);
   white-space: nowrap;
 }
@@ -325,8 +456,8 @@ onBeforeUnmount(() => {
   background: var(--color-primary-bg);
 }
 .tab.active .tab-name {
-  color: var(--color-primary);
-  font-weight: 700;
+  color: var(--tab-color-active);
+  font-weight: var(--tab-font-weight-active);
 }
 .tab.active .tab-desc {
   color: var(--color-primary);
@@ -335,10 +466,10 @@ onBeforeUnmount(() => {
 .tab.active::after {
   content: '';
   position: absolute;
-  left: 10px;
-  right: 10px;
+  left: 12px;
+  right: 12px;
   bottom: 0;
-  height: 2px;
+  height: var(--tab-indicator-height);
   border-radius: 2px;
   background: var(--color-primary);
 }

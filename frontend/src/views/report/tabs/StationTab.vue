@@ -136,7 +136,7 @@
  *     并且强制先做语义对齐诊断。
  * 两者都保留，因为"自由探索"和"固定问题"是两种使用场景。
  */
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getReportStationCompare } from '@/api/report-center'
 import { dispose, multiLineOption, paint, resizeAll } from '../report-charts'
@@ -246,6 +246,18 @@ async function load() {
     loading.value = false
   }
 }
+
+/**
+ * 筛选变化必须重拉。
+ *
+ * <p>容器用 `:key="activeTab"` 只在<b>切 Tab</b> 时重挂载，停留在本 Tab 改顶部
+ * 全局产线时组件不会重建 —— 没有这个 watch 就会出现「顶部换了产线、
+ * 本页还是旧数」的假数据（2026-12-12 实测发现）。
+ */
+watch(
+  () => [filters.start, filters.end, (filters.lineIds || []).join(','), filters.tick].join('|'),
+  () => load()
+)
 
 onMounted(() => {
   load()

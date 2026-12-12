@@ -240,7 +240,9 @@ async function load() {
   }
 }
 
-watch(() => [filters.lineIds, filters.tick], () => {
+// 用 join 而不是数组引用：容器改产线时可能原地改数组（多选控件的行为不稳定），
+// 只比较引用会漏掉「内容变了但引用没变」的情况
+watch(() => [filters.lineIds.join(','), filters.tick].join('|'), () => {
   if (monthPick.value) load()
 })
 

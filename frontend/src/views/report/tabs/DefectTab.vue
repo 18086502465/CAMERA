@@ -118,7 +118,7 @@
  * 不是"数据不重要"，而是 41 种类型挤在一屏里谁都读不出来；
  * 而"前 6 类占 80%"本身就是结论。完整 41 种在下方明细表里可查可滚。
  */
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getReportDefect } from '@/api/report-center'
 import {
@@ -236,6 +236,12 @@ async function load() {
     loading.value = false
   }
 }
+
+/** 同 StationTab：容器只在切 Tab 时重挂载，停留在本 Tab 改筛选必须自己重拉 */
+watch(
+  () => [filters.start, filters.end, (filters.lineIds || []).join(','), filters.tick].join('|'),
+  () => load()
+)
 
 onMounted(() => {
   load()

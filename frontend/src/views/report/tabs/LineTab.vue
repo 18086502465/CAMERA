@@ -145,6 +145,7 @@ import { BRAND, STATUS } from '@/styles/chart-palette'
 
 const filters = inject('reportFilters')
 const options = inject('reportOptions')
+const filterParams = inject('filterParams', ref({ lineIds: [] }))
 
 const loading = ref(false)
 const d = reactive({})
@@ -154,7 +155,37 @@ const barEl = ref(null)
 const heatEl = ref(null)
 const trendEl = ref(null)
 
-const selectableLines = computed(() => (options.lines || []).filter((l) => l.report_enabled))
+/** 顶部全局选中的产线（数值化）。空 = 全部产线 */
+const scopeLineIds = computed(() =>
+  (filterParams.value?.lineIds || []).map((x) => Number(x)).filter((n) => Number.isFinite(n) && n > 0)
+)
+
+/**
+ * 可选产线：只列有 REAL 数据的线；顶部选了产线时**再收敛到所选范围**。
+ * 不收敛的话，顶部选「ZK65」而这里的下拉还能选 ZK19，用户切一下就看到了
+ * 范围外的数据 —— 页内控件不能突破全局筛选的边界。
+ */
+const selectableLines = computed(() => {
+  const base = (options.lines || []).filter((l) => l.report_enabled)
+  const sc = scopeLineIds.value
+  if (!sc.length) return base
+  return base.filter((l) => sc.includes(Number(l.line_id)))
+})
+
+let mounted = false
+
+/** 当前线若不在候选里（顶部改了筛选），切到全局首选或候选首条 */
+function syncLine() {
+  const list = selectableLines.value
+  if (!list.length) {
+    lineId.value = null
+    return
+  }
+  if (list.some((l) => Number(l.line_id) === Number(lineId.value))) return
+  const preferred = scopeLineIds.value.find((id) => list.some((l) => Number(l.line_id) === id))
+  lineId.value = preferred ?? list[0].line_id
+  if (mounted) load()
+}
 
 const totalDetect = computed(() => (d.stations || []).reduce((a, s) => a + (s.detect || 0), 0))
 const totalNg = computed(() => (d.stations || []).reduce((a, s) => a + (s.ng || 0), 0))
@@ -262,9 +293,19 @@ watch(() => [filters.start, filters.end, filters.tick], () => {
   if (lineId.value) load()
 })
 
+// 顶部全局产线变化 → 重新定位当前线。
+// options.lines.length 也进依赖：容器元数据异步到达时，候选从空变有，
+// 此时才谈得上"当前线是否还在范围内"。
+watch(
+  () => [scopeLineIds.value.join(','), (options.lines || []).length].join('|'),
+  syncLine,
+  { immediate: true }
+)
+
 onMounted(() => {
-  lineId.value = selectableLines.value[0]?.line_id ?? null
-  load()
+  mounted = true
+  syncLine()
+  if (lineId.value) load()
   window.addEventListener('resize', resizeAll)
 })
 onBeforeUnmount(() => {

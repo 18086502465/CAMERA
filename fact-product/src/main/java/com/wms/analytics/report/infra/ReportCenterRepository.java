@@ -86,20 +86,47 @@ public class ReportCenterRepository {
     /**
      * 产线清单，附带 REAL 相机台数与是否启用报表。
      *
-     * <p>{@code report_enabled} 来自 {@code dim_report_line_config}：纯测试线
-     * （ZK54，18 台全 TEST）在这里就被标 0，前端直接灰显，不用先查一屏 0 数据
-     * 再解释「为什么都是 0」。
+     * <p>{@code report_enabled} 三档含义（2026-12-12 修正）：
+     * <ul>
+     *   <li>{@code cfg_enabled}：配置开关，纯测试线（ZK54，18 台全 TEST）由种子置 0；</li>
+     *   <li>{@code real_cameras}：有没有 REAL 相机；</li>
+     *   <li>{@code data_days}：有没有<b>真实检测量</b>（detect&gt;0 且非计数器伪影）的天数。</li>
+     * </ul>
+     *
+     * <p>原先 {@code report_enabled} 只看配置开关，导致 ZK19（1 台 REAL 相机、从未上传
+     * 聚合）、ZK23（有行但 detect/ok/ng 全 0）在下拉里显示为可选 —— 点进去是一片空白，
+     * 用户只会以为报表坏了。现在三者同时成立才算「可报表」，前端按缺哪一项给出具体原因。
      */
     public List<Map<String, Object>> lines() {
+        final String realCam = "(SELECT COUNT(*) FROM dim_camera dc " +
+                " WHERE dc.line_id = l.line_id AND dc.camera_type = 'REAL' " +
+                "   AND IFNULL(dc.is_deleted, 0) = 0)";
+        final String dataDays = "(SELECT COUNT(DISTINCT q.date_bucket) FROM agg_stats_quality_day q " +
+                "  JOIN dim_camera dc ON dc.camera_id = q.camera_id " +
+                "   AND dc.camera_type = 'REAL' AND IFNULL(dc.is_deleted, 0) = 0 " +
+                " WHERE dc.line_id = l.line_id AND q.detect_count > 0 " +
+                "   AND NOT (q.detect_count > 0 AND q.ok_count = 0 AND q.ng_count = 0))";
+        final String lastData = "(SELECT MAX(q.date_bucket) FROM agg_stats_quality_day q " +
+                "  JOIN dim_camera dc ON dc.camera_id = q.camera_id " +
+                "   AND dc.camera_type = 'REAL' AND IFNULL(dc.is_deleted, 0) = 0 " +
+                " WHERE dc.line_id = l.line_id)";
         return jdbcTemplate.queryForList(
                 "SELECT l.line_id AS line_id, l.line_code AS line_code, l.line_name AS line_name, " +
+                        // factory_id 供前端把产线下拉收敛到顶部所选工厂 —— 否则顶部选「二期工厂」
+                        // 后，报表页仍能选到一期的线，两边候选集不一致，写回顶部就是一个不存在的选项
+                        "       l.factory_id AS factory_id, " +
                         "       IFNULL(cfg.ng_box_diff_pct, 10.00) AS diff_pct, " +
-                        "       IFNULL(cfg.is_enabled, 1) AS report_enabled, " +
+                        "       IFNULL(cfg.is_enabled, 1) AS cfg_enabled, " +
+                        realCam + " AS real_cameras, " +
                         "       (SELECT COUNT(*) FROM dim_camera dc " +
-                        "         WHERE dc.line_id = l.line_id AND dc.camera_type = 'REAL' " +
-                        "           AND IFNULL(dc.is_deleted, 0) = 0) AS real_cameras, " +
-                        "       (SELECT COUNT(*) FROM dim_camera dc " +
-                        "         WHERE dc.line_id = l.line_id AND IFNULL(dc.is_deleted, 0) = 0) AS all_cameras " +
+                        "         WHERE dc.line_id = l.line_id AND IFNULL(dc.is_deleted, 0) = 0) AS all_cameras, " +
+                        dataDays + " AS data_days, " +
+                        lastData + " AS last_data_date, " +
+                        // 可报表 = 配置开启 且 有 REAL 相机 且 有真实数据（三者缺一都会是空白页）
+                        "       CASE WHEN IFNULL(cfg.is_enabled, 1) = 1 " +
+                        "             AND " + realCam + " > 0 " +
+                        "             AND " + dataDays + " > 0 " +
+                        "            THEN 1 ELSE 0 END AS report_enabled " +
                         "FROM dim_production_line l " +
                         "LEFT JOIN dim_report_line_config cfg ON cfg.line_id = l.line_id " +
                         "WHERE IFNULL(l.is_deleted, 0) = 0 " +
