@@ -18,12 +18,18 @@ import org.springframework.stereotype.Component;
  * <b>完全相同的参数</b>（今天 00:00 → 当前时刻、无筛选、dim=null 与 dim=line 两条）
  * 重算并写缓存，用户打开页面即命中热缓存。</p>
  *
- * <p><b>间隔 25s 的理由</b>（O-2 诊断）：原 45s 一轮 → 分钟切换后最长 45s 冷查。
- * 现在 25s 一轮，由服务在每分钟第 45 秒起额外预热「下一分钟键」，
- * 让分钟切换瞬间就有热缓存。</p>
+ * <p><b>间隔 55s 的理由</b>（2026-12-12 性能评审 P0-1）：原 45s → 25s 是为了缩短分钟切换后的
+ * 冷查窗口，但代价是每 25 秒就把「产线分析」的默认视图完整重算一遍，而且
+ * {@code buildSummaryCachedForWarmup} 原先<b>从不查缓存</b>。线上实测 60.1 小时里这条
+ * 图片×缺陷框查询执行 15,839 次 × 2,019ms = <b>31,980 秒，占全部数据库时间的 52.2%</b>，
+ * 无人打开页面时是纯浪费。
+ *
+ * <p>现在：定时任务 55s 一轮（与 60s 缓存 TTL 对齐，不再比它密 2.4 倍），
+ * 且写缓存前先查缓存 —— 同一分钟内只真正计算一次。分钟切换仍由
+ * 「第 45 秒起预热下一分钟键」兜住，数据延迟上限保持 60s 不变。
  *
  * <p><b>异常纪律</b>：预热是增强，服务内部已 catch 全部异常并记 WARN，
- * 绝不影响主流程；本类不重复 catch。</p>
+ * 绝不影响主流程；本类不重复 catch。
  */
 @Component
 public class LineAnalyticsWarmupTask {
@@ -39,7 +45,7 @@ public class LineAnalyticsWarmupTask {
      *
      * <p>首延迟 10s：等 Spring 上下文与数据源就绪（原值保持）。</p>
      */
-    @Scheduled(fixedDelay = 25_000L, initialDelay = 10_000L)
+    @Scheduled(fixedDelay = 55_000L, initialDelay = 10_000L)
     public void warmUpDefaultSummaryCache() {
         queryService.warmUpDefaultSummaryCache();
     }

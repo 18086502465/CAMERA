@@ -53,4 +53,29 @@ DELIMITER ;
 CALL cds_add_index_if_missing('defect_image_file', 'idx_defect_file_create_time_sort',
     '`create_time`, `upload_time`, `image_id`');
 
+-- =============================================================================
+-- 2026-12-12 追加：每相机 Top-N 的「相机 + 排序」联合降序索引
+--
+-- 背景（性能评审 P0-3 修复后实测）：
+--   listRecentForSummaries 已改为「每相机一条 Top-N 子查询 UNION ALL」，
+--   分支形如  WHERE camera_id = ? ORDER BY create_time DESC, upload_time DESC, image_id DESC LIMIT 5
+--   上面的 create_time_sort 索引虽然与 ORDER BY 完全同序，但**没有 camera_id 前缀** ——
+--   优化器只能全局反向扫描再按 camera_id 过滤：
+--     · 活跃相机：扫 59 行（0.17ms），无感；
+--     · 已停产但历史多的相机（DA6560407，12-02 起失联）：扫 147,472 行 → **268ms/台**。
+--   19 台相机合计 712ms，正是图像记录页 2.9s 的主因。
+--
+-- 方案：(camera_id, create_time DESC, upload_time DESC, image_id DESC)
+--   → 精确定位到该相机后反向读 5 行即停（Covering index lookup）。
+--   实测：死相机 268ms → **0.06ms**；19 台相机合并 712ms → **6.0ms**；
+--         /camera-summaries 冷查 3.90s → **0.53s**，带 severity 筛选 7.65s → **1.85s**。
+--
+-- 语义零变化：排序字段与方向与原 ORDER BY 完全一致，只补了一个能被定位的前缀列。
+--
+-- 索引数量：与既有 idx_defect_file_camera_id_time(camera_id, create_time, image_id) 前缀重叠，
+--   后者在新索引建立后成为可回收项（P2 索引清理时验证后删除，本次保留以免影响其它查询）。
+-- =============================================================================
+CALL cds_add_index_if_missing('defect_image_file', 'idx_defect_file_cam_time_desc',
+    '`camera_id`, `create_time` DESC, `upload_time` DESC, `image_id` DESC');
+
 DROP PROCEDURE IF EXISTS cds_add_index_if_missing;

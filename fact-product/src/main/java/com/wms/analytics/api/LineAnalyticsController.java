@@ -108,11 +108,11 @@ public class LineAnalyticsController {
      * 默认视图预热间隔（2026-11-25 诊断 O-2）。
      *
      * <p>原 45s + 缓存键按分钟归一化 → 分钟切换后最长 45s 冷查（现场实测 1.6s×2）。
-     * 现在 25s 一轮，且在每分钟第 45 秒起额外预热「下一分钟键」，
-     * 让分钟切换瞬间就有热缓存；预热的数据截止时刻永远是「当前真实时间」，
-     * 不查未来数据，最大数据延迟仍由 TTL 60s 约束（与既有承诺一致）。
+     * 2026-12-12 性能评审 P0-1：定时任务间隔 25s → 55s（与 60s TTL 对齐），
+     * 且预热写缓存前先查缓存，同一分钟内只真正计算一次；
+     * 分钟切换仍由「第 45 秒起预热下一分钟键」兜住，最大数据延迟仍由 TTL 60s 约束。
      */
-    private static final long SUMMARY_WARMUP_INTERVAL_MS = 25_000L;
+    private static final long SUMMARY_WARMUP_INTERVAL_MS = 55_000L;
     /** 每分钟第 45 秒起开始预热下一分钟的缓存键 */
     private static final int SUMMARY_WARMUP_NEXT_MINUTE_AFTER_SECOND = 45;
     // 2026-12-12：RECENT_REFRESH_WINDOW_DAYS / RECENT_REFRESH_INTERVAL_MS /

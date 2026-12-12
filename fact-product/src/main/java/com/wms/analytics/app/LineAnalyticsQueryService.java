@@ -51,8 +51,9 @@ public class LineAnalyticsQueryService {
     /** line-summary 响应短缓存：TTL 60s（前端 30s 轮询可命中一半以上） */
     private static final long SUMMARY_CACHE_TTL_MS = 60 * 1000L;
     private static final int SUMMARY_CACHE_MAX_ENTRIES = 64;
-    /** 默认视图预热间隔与「下一分钟键」触发秒（与 warmup task 的 fixedDelay 一致） */
-    private static final long SUMMARY_WARMUP_INTERVAL_MS = 25_000L;
+    /** 默认视图预热间隔与「下一分钟键」触发秒（与 warmup task 的 fixedDelay 一致）。
+     *  ★ 2026-12-12 性能评审 P0-1：25s → 55s，与 60s 缓存 TTL 对齐（原值比 TTL 还密 2.4 倍）。 */
+    private static final long SUMMARY_WARMUP_INTERVAL_MS = 55_000L;
     private static final int SUMMARY_WARMUP_NEXT_MINUTE_AFTER_SECOND = 45;
 
     private static final DateTimeFormatter DT = DateTimeFormatter
@@ -151,8 +152,12 @@ public class LineAnalyticsQueryService {
      * dim=null 与 dim=line 两条——内置看板「产线缺陷排行 / 缺陷量趋势(按产线)」
      * 走 dim=line 独立请求）重算并写缓存，用户打开页面即命中热缓存。
      *
-     * <p><b>O-2 关键改动</b>：25s 一轮，且每分钟第 45 秒起额外把结果写到
+     * <p><b>O-2 关键改动</b>：每分钟第 45 秒起额外把结果写到
      * 「下一分钟」的缓存键。这样分钟切换后的首批请求直接命中，不必自己冷查。
+     *
+     * <p><b>2026-12-12 性能评审 P0-1</b>：任务间隔 25s → 55s（与 60s TTL 对齐），且
+     * {@link #buildSummaryCachedForWarmup} 改为<b>先查缓存、命中即返回</b>。
+     * 两者叠加后每分钟只会真正重算一次（原先是 2.4 次），数据延迟上限仍是 60s。
      *
      * <p>口径说明：SQL 的 end 始终是<b>预热当时的真实时间</b>（绝不查未来数据），
      * 只是把结果提前挂到下一分钟的键上；按既有「分钟归一化 + 60s TTL」约定，
@@ -199,8 +204,20 @@ public class LineAnalyticsQueryService {
                                              LocalDateTime keyEnd, String dim) {
         String key = summaryCacheKey(start, keyEnd, null, null, null, null, null, null,
                 null, null, null, null, null, dim);
-        // 强制重算覆盖：缓存键是分钟，同键旧值可能还有 60s TTL，
-        // 不覆盖则后续 30s 轮询一直用旧数据，违背「数据延迟 <60s」承诺。
+        // ★ 2026-12-12 性能评审 P0-1：先查缓存，命中且未过期就直接返回，不再无条件重算。
+        //
+        //   原注释写的是「强制重算覆盖：同键旧值可能还有 60s TTL，不覆盖则后续 30s 轮询
+        //   一直用旧数据」—— 这把「覆盖旧值」和「不查缓存」混成了一件事：
+        //   TTL 本身就是 60s（SUMMARY_CACHE_TTL_MS），先查缓存恰恰是兑现
+        //   「数据延迟 <60s」的正确做法。真正浪费的是每次都完整重算：
+        //   线上实测 60.1 小时执行 15,839 次 × 2,019ms = 31,980 秒（占全部 DB 时间 52.2%），
+        //   而 25s 的重算间隔比它要保护的 60s TTL 还密 2.4 倍。
+        //
+        //   命中即返回后，同一分钟内只会有一次真实计算（缓存键的 end 已归一化到分钟），
+        //   数据最大延迟仍是 60s，口径不变。
+        if (summaryCache.get(key) != null) {
+            return;
+        }
         Map<String, Object> built = buildSummary(start, sqlEnd, null, null, null, null, null, null,
                 null, null, null, null, null, dim);
         summaryCache.put(key, built);

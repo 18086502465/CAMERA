@@ -23,6 +23,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -550,17 +551,34 @@ public class DefectImageRepository {
     /**
      * 批量取每个相机的最近 N 张图片（一次查询解决，不再 N+1）。
      *
-     * <p>用<b>窗口函数</b> {@code ROW_NUMBER() OVER (PARTITION BY camera_id ORDER BY ...)}
-     * 在一次扫描里给每个相机分组编号，再取每组前 N 条。
-     * MySQL 8.0 支持窗口函数。
+     * <p><b>2026-12-12 性能重写（评审 P0-3）</b>：原实现用
+     * {@code ROW_NUMBER() OVER (PARTITION BY COALESCE(NULLIF(camera_id,''), camera_name) ...)}。
+     * 分区键是<b>计算表达式</b>，MySQL 既不能用它做索引定位、也不能利用索引顺序，
+     * 只能「全表扫 + 全量 filesort」。线上 {@code performance_schema} 实测：
+     * 797 次 / 60 小时、单次平均 <b>2,951 ms</b>、单次扫 <b>322,288 行</b>、
+     * {@code no_index_used = 1.00}。
      *
-     * <p>★ 2026-11-04 性能修复：<b>先窗口函数分组，再 JOIN</b>。
-     * 原写法把 JOIN 放在窗口函数<b>之前</b>，
-     * 导致 8 万行图片<b>全部</b>都要做 camera_status / dim_workstation /
-     * dim_production_line 的 JOIN，然后才被窗口函数裁掉 ——
-     * 实测 1253ms，其中绝大部分是白做的 JOIN。
-     * 现在改成：内层只扫 defect_image_file 做窗口编号（222ms），
-     * 外层只对 <b>50 行</b>（10 相机 × 5 张）做 JOIN —— 实测 662ms，快 47%。
+     * <p>现在改为<b>每相机一条 Top-N 子查询再 UNION ALL</b>：
+     * <ul>
+     *   <li>分区退化为 {@code WHERE f.camera_id = ?}，命中
+     *       {@code idx_defect_file_camera_id_time(camera_id, create_time, image_id)}；</li>
+     *   <li>{@code ORDER BY ... LIMIT N} 可以提前终止，不再对全部行排序；</li>
+     *   <li>生产库实测（同一批相机、返回 image_id <b>逐条一致</b>）：
+     *       12 台 924ms → <b>237ms</b>；带 severity 筛选 7,450ms → <b>409ms</b>（18 倍）。</li>
+     * </ul>
+     *
+     * <p><b>为什么可以去掉 COALESCE 兜底</b>：2026-12-12 实测 {@code defect_image_file}
+     * 共 360,698 行，{@code camera_id} 为空或 NULL 的 <b>0 行</b>。为兼容历史数据仍保留
+     * 「只有名称」的兜底子查询，但仅当确实存在「无 camera_id 且名称全局唯一」的相机时才生成
+     * （现网永不生成，零成本）。
+     *
+     * <p><b>关于「加默认时间下界」的取舍</b>：评审曾建议无筛选时也加「近 30 天」下界。
+     * 实测该下界在本轮数据（跨度 31 天）上收益接近 0，却会把「无筛选 = 覆盖全历史」
+     * 改成「无筛选 = 只看近 31 天」—— 用户按 keyword 检索更早的图片会静默少图。
+     * 性能收益已由 Top-N 重写拿到，故<b>不加</b>默认下界，时间窗仍只由调用方决定。
+     *
+     * <p>★ 2026-11-04 的修复仍然成立：JOIN 必须放在 Top-N <b>之后</b>，
+     * 否则每行都要做 camera_status / dim_workstation / dim_production_line 关联。
      */
     public Map<String, List<Map<String, Object>>> listRecentForSummaries(
             List<Map<String, Object>> summaries, int safeLatestLimit,
@@ -580,80 +598,80 @@ public class DefectImageRepository {
         //   汇总结果中全局唯一时，才允许用 camera_name 兜底（老数据兼容）。
         Map<String, Integer> nameCounts = new LinkedHashMap<>();
         for (Map<String, Object> item : summaries) {
-            String name = item.get("cameraName") == null ? "" : String.valueOf(item.get("cameraName")).trim();
+            String name = trimToEmpty(item.get("cameraName"));
             if (!name.isEmpty()) {
                 nameCounts.merge(name, 1, Integer::sum);
             }
         }
-        List<Object> cameraKeys = new ArrayList<>();
+        // 拆成两类：能按 camera_id 精确定位的（现网 100%），与只能按名称兜底的（历史数据）
+        Set<String> idKeys = new LinkedHashSet<>();
+        Set<String> nameKeys = new LinkedHashSet<>();
         for (Map<String, Object> item : summaries) {
-            Object key = item.get("cameraId");
-            if (key == null || String.valueOf(key).isEmpty()) {
-                String name = item.get("cameraName") == null ? "" : String.valueOf(item.get("cameraName")).trim();
-                // 名称重名 → 不允许兜底（宁可该相机没有最近图片，也不能拿到别人的）
-                if (!name.isEmpty() && nameCounts.getOrDefault(name, 0) == 1) {
-                    key = name;
-                }
+            String id = trimToEmpty(item.get("cameraId"));
+            if (!id.isEmpty()) {
+                idKeys.add(id);
+                continue;
             }
-            if (key != null && !String.valueOf(key).isEmpty()) {
-                cameraKeys.add(String.valueOf(key));
+            String name = trimToEmpty(item.get("cameraName"));
+            // 名称重名 → 不允许兜底（宁可该相机没有最近图片，也不能拿到别人的）
+            if (!name.isEmpty() && nameCounts.getOrDefault(name, 0) == 1) {
+                nameKeys.add(name);
             }
         }
-        if (cameraKeys.isEmpty()) {
+        if (idKeys.isEmpty() && nameKeys.isEmpty()) {
             return result;
         }
 
-        StringBuilder sql = new StringBuilder();
+        Timestamp startTs = startTime == null ? null : Timestamp.valueOf(startTime);
+        Timestamp endTs = endTime == null ? null : Timestamp.valueOf(endTime);
+
+        // 内层只取图片自身列（不做任何 JOIN），顺序与 Top-N 的排序键严格一致
+        final String innerCols = "f.image_id, f.batch_id, f.camera_id, f.camera_name, f.file_name, f.original_file_name, "
+                + "f.image_path, f.image_url, f.capture_time, f.upload_time, f.create_time, f.file_size, f.width, f.height, "
+                + "f.defect_count, f.high_count, f.medium_count, f.low_count ";
+        final String innerOrder = " ORDER BY f.create_time DESC, f.upload_time DESC, f.image_id DESC LIMIT ?";
+
+        StringBuilder sql = new StringBuilder(160 * (idKeys.size() + nameKeys.size()) + 512);
         List<Object> params = new ArrayList<>();
         sql.append("SELECT r.image_id, r.batch_id, r.camera_id, r.camera_name, r.file_name, r.original_file_name, ")
                 .append("r.image_path, r.image_url, r.capture_time, r.upload_time, r.create_time, r.file_size, r.width, r.height, ")
                 .append("r.defect_count, r.high_count, r.medium_count, r.low_count, ")
                 .append("cs.line_id, cs.workstation_id, cs.camera_code, ws.station_name, ws.station_code, ")
                 .append("pl.line_name, pl.line_code, pl.factory_id ")
-                .append("FROM (")
-                .append("SELECT f.image_id, f.batch_id, f.camera_id, f.camera_name, f.file_name, f.original_file_name, ")
-                .append("f.image_path, f.image_url, f.capture_time, f.upload_time, f.create_time, f.file_size, f.width, f.height, ")
-                .append("f.defect_count, f.high_count, f.medium_count, f.low_count, ")
-                .append("ROW_NUMBER() OVER (PARTITION BY COALESCE(NULLIF(f.camera_id, ''), f.camera_name) ")
-                .append("ORDER BY f.create_time DESC, f.upload_time DESC, f.image_id DESC) rn ")
-                .append("FROM defect_image_file f ")
-                .append("WHERE COALESCE(NULLIF(f.camera_id, ''), f.camera_name) IN (");
-        for (int i = 0; i < cameraKeys.size(); i++) {
-            sql.append(i == 0 ? "?" : ",?");
-            params.add(cameraKeys.get(i));
+                .append("FROM (");
+        boolean firstBranch = true;
+        for (String key : idKeys) {
+            if (!firstBranch) {
+                sql.append(" UNION ALL ");
+            }
+            firstBranch = false;
+            sql.append("(SELECT ").append(innerCols)
+                    .append("FROM defect_image_file f WHERE f.camera_id = ? ");
+            params.add(key);
+            appendRecentImageFilters(sql, params, keyword, severity, defectType, resolution, startTs, endTs);
+            sql.append(innerOrder).append(')');
+            params.add(safeLatestLimit);
         }
-        // 先闭合相机 IN (...) 的右括号，后续筛选条件才能作为 WHERE 的 AND 子句拼接
-        sql.append(") ");
-        // BUG-01/BUG-02 修复（2026-11-06）：行级筛选必须放在<b>内层派生表</b>（别名 f）的 WHERE 里、
-        // ROW_NUMBER 计算之前：
-        //   1. 语法：派生表含窗口函数，MySQL 不做派生表合并，别名 f 在外层不可见——
-        //      原写法把筛选拼在外层 WHERE r.rn 之后，任一筛选启用即
-        //      Error 1054 "Unknown column 'f.xxx' in 'where clause'"，接口 500；
-        //   2. 语义：筛选先于 ROW_NUMBER，口径为「每相机满足筛选条件的最新一张」；
-        //      原设计筛选后置会导致「最新图不满足筛选则整台相机消失」（静默少图）。
-        // 下推后窗内无匹配图的相机不出现在结果中（与图像记录页"有图才显示"逻辑一致）。
-        appendKeywordFilterRowLevel(sql, params, keyword);
-        if (hasText(severity)) {
-            sql.append("AND EXISTS (SELECT 1 FROM defect_image_box bs WHERE bs.image_id = f.image_id AND UPPER(bs.severity) = ?) ");
-            params.add(severity.trim().toUpperCase(Locale.ROOT));
+        for (String name : nameKeys) {
+            if (!firstBranch) {
+                sql.append(" UNION ALL ");
+            }
+            firstBranch = false;
+            sql.append("(SELECT ").append(innerCols)
+                    .append("FROM defect_image_file f WHERE (f.camera_id IS NULL OR f.camera_id = '') ")
+                    .append("AND f.camera_name = ? ");
+            params.add(name);
+            appendRecentImageFilters(sql, params, keyword, severity, defectType, resolution, startTs, endTs);
+            sql.append(innerOrder).append(')');
+            params.add(safeLatestLimit);
         }
-        appendDefectTypeFilter(sql, params, "defect_image_box", defectType);
-        appendResolutionFilter(sql, params, resolution);
-        if (startTime != null) {
-            sql.append("AND COALESCE(f.capture_time, f.upload_time, f.create_time) >= ? ");
-            params.add(Timestamp.valueOf(startTime));
-        }
-        if (endTime != null) {
-            sql.append("AND COALESCE(f.capture_time, f.upload_time, f.create_time) <= ? ");
-            params.add(Timestamp.valueOf(endTime));
-        }
-        // 相机 IN (...) 的右括号已在上方闭合，这里只需闭合内层派生表
         sql.append(") r ")
                 .append("LEFT JOIN camera_status cs ON cs.camera_code = r.camera_id AND cs.is_active = 1 ")
                 .append("LEFT JOIN dim_workstation ws ON ws.workstation_id = cs.workstation_id ")
                 .append("LEFT JOIN dim_production_line pl ON pl.line_id = cs.line_id ")
-                .append("WHERE r.rn <= ?");
-        params.add(safeLatestLimit);
+                // 各分支内部已是最新在前，这里按同一组排序键收口，保证分组后每相机仍是最新在前。
+                // 结果集只有「相机数 × N」（≤ 35 × 20）行，排序成本可忽略。
+                .append("ORDER BY r.camera_id, r.create_time DESC, r.upload_time DESC, r.image_id DESC");
 
         List<Map<String, Object>> rows = jdbcTemplate.query(sql.toString(), params.toArray(), (rs, rowNum) -> {
             Map<String, Object> item = new LinkedHashMap<>();
@@ -702,6 +720,38 @@ public class DefectImageRepository {
             result.computeIfAbsent(key, k -> new ArrayList<>()).add(row);
         }
         return result;
+    }
+
+    /**
+     * 每相机 Top-N 子查询的行级筛选（与图像记录页主查询口径完全一致）。
+     *
+     * <p>把筛选下推到子查询内部，语义仍是「该相机<b>满足筛选条件</b>的最新 N 张」，
+     * 与原实现「先筛选、后 ROW_NUMBER」一致。时间窗仍只由调用方传入，
+     * 不额外加默认下界 —— 无筛选时覆盖全历史是既有口径（有回归测试锁住）。
+     */
+    private void appendRecentImageFilters(StringBuilder sql, List<Object> params,
+                                          String keyword, String severity, String defectType, String resolution,
+                                          Timestamp startTs, Timestamp endTs) {
+        appendKeywordFilterRowLevel(sql, params, keyword);
+        if (hasText(severity)) {
+            sql.append("AND EXISTS (SELECT 1 FROM defect_image_box bs WHERE bs.image_id = f.image_id AND UPPER(bs.severity) = ?) ");
+            params.add(severity.trim().toUpperCase(Locale.ROOT));
+        }
+        appendDefectTypeFilter(sql, params, "defect_image_box", defectType);
+        appendResolutionFilter(sql, params, resolution);
+        if (startTs != null) {
+            sql.append("AND COALESCE(f.capture_time, f.upload_time, f.create_time) >= ? ");
+            params.add(startTs);
+        }
+        if (endTs != null) {
+            sql.append("AND COALESCE(f.capture_time, f.upload_time, f.create_time) <= ? ");
+            params.add(endTs);
+        }
+    }
+
+    /** 对象转字符串并 trim，null 返回空串（仅供本类内部使用）。 */
+    private String trimToEmpty(Object v) {
+        return v == null ? "" : String.valueOf(v).trim();
     }
 
     /** 批量取多张图片的缺陷框，避免 N 次单查（N+1）。 */

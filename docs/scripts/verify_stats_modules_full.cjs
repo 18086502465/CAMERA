@@ -403,8 +403,11 @@ async function readButtons(page) {
       `日报 ${Object.keys(dailyKpi).length} 个 / 产线统计 ${Object.keys(lineKpi).length} 个；同名 ${sameLabel.join(',') || '无'}`)
 
     // ⑮ 页面内跳转（点导航到另一页，再回来）
+    // ★ 2026-12-12：改按 **路由** 找导航项，不再按文案匹配。
+    //   页签由 sys_page_tab 驱动、文案可运维改名（本轮「统计日报」已改为「生产日报」），
+    //   按文案找会因改名而误报；按 href 才是稳定的导航契约。
     await page.evaluate(() => {
-      const a = [...document.querySelectorAll('a')].find((x) => (x.textContent || '').includes('统计日报'))
+      const a = [...document.querySelectorAll('a')].find((x) => (x.getAttribute('href') || '').includes('daily-report'))
       if (a) a.click()
     })
     // ★ 2026-12-12：原 sleep(3500) → 等 URL 真的变了（判据与断言同源）
@@ -413,7 +416,7 @@ async function readButtons(page) {
     check('⑮ 导航到统计日报成功（URL 变化）', afterNav.includes('daily-report'), afterNav.replace(BASE, ''))
 
     await page.evaluate(() => {
-      const a = [...document.querySelectorAll('a')].find((x) => (x.textContent || '').includes('产线统计'))
+      const a = [...document.querySelectorAll('a')].find((x) => (x.getAttribute('href') || '').includes('line-analytics'))
       if (a) a.click()
     })
     await waitFor(page, () => window.location.href.includes('line-analytics'), 20000)

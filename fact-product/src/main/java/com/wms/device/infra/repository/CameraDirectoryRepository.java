@@ -30,6 +30,11 @@ public class CameraDirectoryRepository {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    /** 令牌表空表探针缓存（10s），见 {@link #isTokenTableEmpty()} */
+    private static final long TOKEN_TABLE_PROBE_MS = 10_000L;
+    private volatile boolean tokenTableEmpty = false;
+    private volatile long tokenTableProbeAt = 0L;
+
     // ==================== dim_camera 相机档案 ====================
 
     /**
@@ -57,6 +62,37 @@ public class CameraDirectoryRepository {
                         + "WHERE camera_id = ? AND is_enabled = 1 "
                         + "AND (expire_time IS NULL OR expire_time > NOW())",
                 cameraId);
+    }
+
+    /**
+     * {@code cfg_camera_token} 是否为空表（10 秒探针缓存）。
+     *
+     * <p>★ 2026-12-12 性能评审 P1-1：现场该表<b>为空</b>（{@code camera.token.strict=false} 放行），
+     * 但每条心跳仍执行一次 {@code SELECT token_hash FROM cfg_camera_token WHERE camera_id=?}
+     * —— 60.1 小时实测 <b>768,154 次（3.55 次/秒）</b>，全部命中空结果。
+     *
+     * <p>空表期间直接短路，一条 SQL 都不发；一旦运维配了令牌，最多 10 秒自动恢复逐相机校验，
+     * 不会出现「配了令牌却长期不校验」。
+     *
+     * <p>探针本身失败（表不存在 / 权限不足）时按「非空」处理并缓存 10 秒 ——
+     * 宁可多查一次，也绝不因为探针异常而跳过令牌校验。
+     */
+    public boolean isTokenTableEmpty() {
+        long now = System.currentTimeMillis();
+        if (now - tokenTableProbeAt < TOKEN_TABLE_PROBE_MS) {
+            return tokenTableEmpty;
+        }
+        boolean empty = false;
+        try {
+            Integer n = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM (SELECT 1 FROM cfg_camera_token LIMIT 1) t", Integer.class);
+            empty = n == null || n == 0;
+        } catch (Exception e) {
+            empty = false;
+        }
+        tokenTableEmpty = empty;
+        tokenTableProbeAt = now;
+        return empty;
     }
 
     /** 按相机编码查档案数（排除已删除） */

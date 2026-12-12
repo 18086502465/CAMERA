@@ -63,6 +63,12 @@ public class CameraTokenVerifier {
         if (rawToken == null || rawToken.trim().isEmpty()) {
             return Result.MISMATCH;
         }
+        // ★ 2026-12-12 性能评审 P1-1：令牌表为空时直接短路（现网就是空表）。
+        //   原路径每条心跳都要发 2 条必然空结果的 SQL（findCameraIdByCode + listActiveCameraTokens），
+        //   60.1 小时实测后者 768,154 次。空表时二者结果都只会是 NOT_CONFIGURED，语义完全等价。
+        if (cameraDirectoryRepository.isTokenTableEmpty()) {
+            return Result.NOT_CONFIGURED;
+        }
         Long cameraId = cameraDirectoryRepository.findCameraIdByCode(cameraCode);
         if (cameraId == null) {
             // 设备先于建档上线：按未配置处理，不阻断

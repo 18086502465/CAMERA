@@ -11,6 +11,7 @@ import com.wms.device.infra.mapper.CameraStatusMapper;
 import com.wms.device.infra.repository.CameraDirectoryRepository;
 import com.wms.device.app.ICameraStatusService;
 import com.wms.device.app.event.CameraAlertEvent;
+import com.wms.shared.common.TtlCache;
 import com.wms.shared.exception.AlertRuleService;
 import com.wms.shared.util.LogThrottle;
 import org.springframework.context.ApplicationEventPublisher;
@@ -84,6 +85,25 @@ public class CameraStatusServiceImpl implements ICameraStatusService {
     private UnconfiguredDeviceTracker unconfiguredDeviceTracker;
 
     private final Map<String, CameraStatusCache> statusCache = new ConcurrentHashMap<>();
+
+    /**
+     * 系统设置数值缓存（60s TTL）——<b>2026-12-12 性能评审 P1-1</b>。
+     *
+     * <p>现场实测：{@code SELECT setting_value FROM sys_system_setting WHERE setting_key=?}
+     * 在 60.1 小时内执行 <b>2,216,952 次（10.24 次/秒）</b>，全部来自每次心跳读 3 个告警阈值
+     * （CPU / 内存 / 温度）。这三个数字是运维偶尔才改的配置，却按心跳频率（3.08 次/秒）回库读。
+     *
+     * <p>阈值改动的最长生效延迟 = 60s，与「告警规则按分钟级判定」的既有节奏一致。
+     */
+    private final TtlCache<String, Double> decimalSettingCache = new TtlCache<>(60_000L, 64);
+
+    /**
+     * 心跳超时阈值缓存（60s TTL）：{@code heartbeatTimeoutMinutes()} 在分页查询、统计、
+     * 在线状态填充三处都会被调用，原先每次都去读 {@code sys_alert_rule}。
+     * 与 {@link #decimalSettingCache} 同一取舍：改动 60s 内生效。
+     */
+    private final TtlCache<String, Integer> heartbeatTimeoutCache = new TtlCache<>(60_000L, 4);
+    private static final String HEARTBEAT_TIMEOUT_CACHE_KEY = "heartbeat-timeout-minutes";
 
     /**
      * 心跳历史写入节流（评审 P1-1）：心跳 5 秒/台，36 台一天 62 万行会撑爆历史表。
@@ -225,7 +245,6 @@ public class CameraStatusServiceImpl implements ICameraStatusService {
         //   因此改为：**编号优先，名称仅在无编号时兜底**。
         //   这与同文件的 findCameraForAlert（已是 code-first）口径一致。
         CameraStatus existing = null;
-        boolean matchedByName = false;
 
         if (StringUtils.hasText(deviceId)) {
             existing = cameraStatusMapper.selectOne(
@@ -251,20 +270,51 @@ public class CameraStatusServiceImpl implements ICameraStatusService {
             }
             if (byName.size() == 1) {
                 existing = byName.get(0);
-                matchedByName = true;
             }
         }
 
         if (existing != null) {
-            status.setId(existing.getId());
-            // Heartbeat only updates runtime metrics. Keep the camera code and hierarchy from system configuration.
-            status.setCameraCode(StringUtils.hasText(existing.getCameraCode()) ? existing.getCameraCode() : deviceId);
-            status.setLineId(existing.getLineId());
-            status.setWorkstationId(existing.getWorkstationId());
-            if (!matchedByName) {
-                status.setCameraName(existing.getCameraName());
+            // ★ 2026-12-12 性能评审 P1-1：由「整行 updateById」改为「补丁实体 updateById」。
+            //
+            //   原写法把完整 status 交给 updateById，生成的语句是
+            //   SET camera_name=?, camera_code=?, line_id=?, workstation_id=?, status=?, ...
+            //   —— 前四列每次心跳都在重写**永远不变的值**，而 camera_code 上有唯一索引
+            //   uk_camera_code、camera_name 上有普通索引：等于每条心跳都去动两个索引页。
+            //   实测单次 5.32ms（38 行的表，正常应 <1ms），60.1 小时累计 3,543 秒。
+            //
+            //   现在只把「真正会变的运行时列」放进补丁对象：MyBatis-Plus 默认
+            //   FieldStrategy.NOT_NULL 会把未设置的列自动排除在 SET 之外，因此
+            //   「null 不覆盖」的语义与改造前完全一致，只是少了 4 个常量列。
+            //
+            //   另外原写法会把 create_time 覆盖成「本次心跳时刻」（status 在上面对新建行
+            //   设了 createTime），使建档时间失去意义 —— 补丁里不再包含该列。
+            //
+            //   口径不变：层级字段（camera_code/line_id/workstation_id）本来就取自 existing，
+            //   写回去是空操作；camera_code 仅在历史行为空时补一次设备号。
+            CameraStatus heartbeatPatch = new CameraStatus();
+            heartbeatPatch.setId(existing.getId());
+            heartbeatPatch.setStatus(status.getStatus());
+            heartbeatPatch.setLastHeartbeatAt(status.getLastHeartbeatAt());
+            heartbeatPatch.setReportTime(status.getReportTime());
+            heartbeatPatch.setUpdateTime(status.getUpdateTime());
+            heartbeatPatch.setIsActive(status.getIsActive());
+            // 旧行 camera_code 为空（只能靠名称匹配到的历史数据）→ 补上设备号，只发生一次
+            if (!StringUtils.hasText(existing.getCameraCode()) && StringUtils.hasText(deviceId)) {
+                heartbeatPatch.setCameraCode(deviceId);
             }
-            cameraStatusMapper.updateById(status);
+            heartbeatPatch.setProductName(status.getProductName());
+            heartbeatPatch.setCpuUsage(status.getCpuUsage());
+            heartbeatPatch.setMemoryUsage(status.getMemoryUsage());
+            heartbeatPatch.setTemperature(status.getTemperature());
+            heartbeatPatch.setTotalCount(status.getTotalCount());
+            heartbeatPatch.setOkCount(status.getOkCount());
+            heartbeatPatch.setNgCount(status.getNgCount());
+            heartbeatPatch.setRecognizeCount(status.getRecognizeCount());
+            heartbeatPatch.setCorrectCount(status.getCorrectCount());
+            heartbeatPatch.setAbnormalCount(status.getAbnormalCount());
+            heartbeatPatch.setErrorMessage(status.getErrorMessage());
+            heartbeatPatch.setYieldRate(status.getYieldRate());
+            cameraStatusMapper.updateById(heartbeatPatch);
         } else {
             // ★ 2026-11-19 评审 P0-2：改用自定义异常，让"未登记设备"成为类型信息，
             //   处理方可以精确分流（Controller 据此不重复记日志）。
@@ -359,9 +409,11 @@ public class CameraStatusServiceImpl implements ICameraStatusService {
                 subject + " 识别总数与 OK/缺陷数不一致，差值：" + diff, now);
 
         // ---- 3~5) 资源阈值（CPU / 内存 / 温度）----
-        double cpuWarning = getDecimalSetting("alert.cpuWarning", 90D);
-        double memoryWarning = getDecimalSetting("alert.memoryWarning", 90D);
-        double temperatureWarning = getDecimalSetting("alert.temperatureWarning", 70D);
+        // ★ 2026-12-12：改走 60s 缓存。原先每次心跳 3 条 SQL、实测 221 万次/60 小时，
+        //   全是读 3 个不会变的数字（详见 decimalSettingCache 的注释）。
+        double cpuWarning = getDecimalSettingCached("alert.cpuWarning", 90D);
+        double memoryWarning = getDecimalSettingCached("alert.memoryWarning", 90D);
+        double temperatureWarning = getDecimalSettingCached("alert.temperatureWarning", 70D);
 
         boolean cpuHigh = dto.getCpuUsage() != null && dto.getCpuUsage() > cpuWarning;
         evaluateAlert(cameraCode, "CPU_HIGH", cpuHigh, lineId, workstationId, "WARNING", "相机CPU过高",
@@ -467,6 +519,17 @@ public class CameraStatusServiceImpl implements ICameraStatusService {
         return defaultValue;
     }
 
+    /** 带 60s 缓存的阈值读取（心跳热路径专用，见 {@link #decimalSettingCache}）。 */
+    private double getDecimalSettingCached(String key, double defaultValue) {
+        Double cached = decimalSettingCache.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        double value = getDecimalSetting(key, defaultValue);
+        decimalSettingCache.put(key, value);
+        return value;
+    }
+
     private String safe(String value) {
         return StringUtils.hasText(value) ? value : "-";
     }
@@ -568,11 +631,19 @@ public class CameraStatusServiceImpl implements ICameraStatusService {
         if (alertRuleService == null) {
             return DEFAULT_HEARTBEAT_TIMEOUT_MINUTES;
         }
+        // ★ 2026-12-12 性能评审 P1-1：本方法被分页查询 / 统计 / 在线状态填充反复调用，
+        //   原先每次都读一次 sys_alert_rule。改走 60s 缓存（见 heartbeatTimeoutCache）。
+        Integer cached = heartbeatTimeoutCache.get(HEARTBEAT_TIMEOUT_CACHE_KEY);
+        if (cached != null) {
+            return cached;
+        }
         try {
-            int value = alertRuleService.intValue(HEARTBEAT_RULE_KEY, "timeoutMinutes",
-                    DEFAULT_HEARTBEAT_TIMEOUT_MINUTES);
-            return Math.max(1, value);
+            int value = Math.max(1, alertRuleService.intValue(HEARTBEAT_RULE_KEY, "timeoutMinutes",
+                    DEFAULT_HEARTBEAT_TIMEOUT_MINUTES));
+            heartbeatTimeoutCache.put(HEARTBEAT_TIMEOUT_CACHE_KEY, value);
+            return value;
         } catch (Exception e) {
+            // 读失败不写缓存：下一轮应尽快重试，而不是把默认值锁 60s
             log.warn("读取心跳超时阈值失败，按默认 {} 分钟处理: {}", DEFAULT_HEARTBEAT_TIMEOUT_MINUTES, e.getMessage());
             return DEFAULT_HEARTBEAT_TIMEOUT_MINUTES;
         }
