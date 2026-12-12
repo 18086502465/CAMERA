@@ -63,15 +63,19 @@ function check(name, ok, detail) {
 
     // ---- 进入目标页 ----
     await page.goto(BASE + TARGET, { waitUntil: 'networkidle2', timeout: 30000 })
+    // 2026-12-12 修正：按钮文案在 d405539（看板设置二级菜单）里已从「刷新报表」改为「刷新」，
+    // 断言原先只能匹配旧文案 → 20s 超时假失败。改为匹配当前实际文案（含旧文案兼容）。
     await page.waitForFunction(
-      () => Array.from(document.querySelectorAll('button')).some(b => /刷新报表/.test(b.textContent || '')),
+      () => Array.from(document.querySelectorAll('button'))
+        .some(b => /^(刷新|刷新数据|刷新报表)$/.test((b.textContent || '').trim())),
       { timeout: 20000 })
     check('进入 ' + TARGET, (await page.evaluate(() => window.location.pathname)) === TARGET)
 
     // ---- ② 模拟会话失效：清 token → 点「刷新报表」→ 接口 401 ----
     await page.evaluate(() => localStorage.removeItem('camera_token'))
     await page.evaluate(() => {
-      const btn = Array.from(document.querySelectorAll('button')).find(b => /刷新报表/.test(b.textContent || ''))
+      const btn = Array.from(document.querySelectorAll('button'))
+        .find(b => /^(刷新|刷新数据|刷新报表)$/.test((b.textContent || '').trim()))
       if (btn) btn.click()
     })
     await sleep(4000)

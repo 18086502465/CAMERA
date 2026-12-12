@@ -800,7 +800,14 @@ const fetchAll = async () => {
   stationList.value = stations
 
   const camRes = await getCameraOptions({})
-  const cams = camRes.data?.data?.records || camRes.data?.records || camRes.data || []
+  // ★ 2026-12-12 修：原兜底链最后一档是 `camRes.data`（**响应信封**，含 code/message），
+  //   信封整体 `.map` 必然抛 `xxx.map is not a function`，导致 fetchAll 中断
+  //   → 相机列表永远 0 行、编辑弹窗打不开（浏览器回归 3/9）。后端的 /cameras/options
+  //   现在返回 `{code,data:[...]}`，正确取值是 `data.data`，且必须防非数组。
+  const camPayload = camRes.data?.data ?? camRes.data ?? []
+  const cams = Array.isArray(camPayload)
+    ? camPayload
+    : (camPayload.records || camPayload.list || camPayload.options || [])
   cameraList.value = cams.map(c => ({ ...c, id: c.id || c.cameraId, cameraId: c.cameraId || c.id, cameraName: c.cameraName || c.cameraCode || '', cameraCode: c.cameraCode || c.deviceId || '', lineId: c.lineId, workstationId: c.workstationId, stationName: stationMap.value[c.workstationId] || c.stationName || '-' }))
 
   try {
