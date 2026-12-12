@@ -1,296 +1,343 @@
 ﻿<template>
-  <div class="page-container">
-    <div class="page-header">
-      <h2>📷 相机监控</h2>
-      <div class="header-actions">
-        <el-radio-group v-model="activeTab" @change="handleTabChange">
-          <el-radio-button value="factory">按工厂</el-radio-button>
-          <el-radio-button value="line">按产线</el-radio-button>
-        </el-radio-group>
+  <div class="page-shell camera-list-page">
+    <div class="page-head">
+      <div>
+        <h2>{{ pageTitle }}</h2>
+        <p>相机设备台账与运行指标：与「相机在线」同一套口径（在线判定、图片/缺陷统计），点缩略图看采集图片，点详情看近 10 条。</p>
+      </div>
+      <div class="head-actions">
+        <span v-if="lastUpdatedText" class="last-updated">更新于 {{ lastUpdatedText }}</span>
+        <el-button type="primary" :loading="loading" @click="refreshAll">刷新</el-button>
       </div>
     </div>
 
-    <!-- 筛选栏 -->
-    <el-card shadow="never" class="filter-card">
-      <el-space wrap>
-        <el-select
-          v-model="filterFactory"
-          placeholder="选择工厂"
-          clearable
-          style="width: 180px"
-          @change="handleFilterChange"
-        >
-          <el-option
-            v-for="f in factoryOptions"
-            :key="f.factoryId"
-            :label="f.factoryName"
-            :value="f.factoryId"
-          />
-        </el-select>
+    <!-- ★ 2026-12-12：本页不再放「选择工厂 / 选择产线」下拉。
+         全局筛选（顶栏）是本系统唯一的范围真源，页面再放一套必然出现
+         「顶栏 ZK65+ZK19、页面只看 ZK65」的错位。这里只**回显**顶栏已选范围。 -->
+    <div class="scope-chips">
+      <span>当前范围</span>
+      <span class="scope-chip" :class="{ 'is-muted': !scope.factoryName }">{{ scope.factoryName || '全部工厂' }}</span>
+      <span v-for="name in scope.lineNames" :key="name" class="scope-chip">{{ name }}</span>
+      <span v-if="!scope.lineNames.length" class="scope-chip is-muted">全部产线</span>
+      <span v-for="name in scope.stationNames" :key="name" class="scope-chip is-muted">{{ name }}</span>
+      <span class="scope-chip is-muted">共 {{ rows.length }} 台 · 在线 {{ stats.online }} · 离线 {{ stats.offline }} · 累计图片 {{ stats.imageCount }}</span>
+    </div>
 
-        <el-select
-          v-model="filterLine"
-          placeholder="选择产线"
-          clearable
-          style="width: 180px"
-          @change="handleFilterChange"
-        >
-          <el-option
-            v-for="l in lineOptions"
-            :key="l.lineId"
-            :label="l.lineName"
-            :value="l.lineId"
-          />
-        </el-select>
-
+    <div class="data-card">
+      <div class="data-toolbar">
         <el-input
           v-model="keyword"
-          placeholder="搜索相机名称..."
           clearable
-          style="width: 220px"
-          @clear="handleFilterChange"
-          @keyup.enter="handleFilterChange"
+          class="toolbar-search"
+          placeholder="搜索相机名称、设备编号、产线、工位、检测产品"
+          @input="currentPage = 1"
         >
-          <template #prefix>
-            <el-icon><Search /></el-icon>
-          </template>
+          <template #prefix><el-icon><Search /></el-icon></template>
         </el-input>
-
-        <el-select v-model="filterStatus" placeholder="状态筛选" clearable @change="handleFilterChange" style="width: 120px">
-          <el-option label="运行中" :value="1" />
-          <el-option label="故障" :value="2" />
-          <el-option label="待机" :value="3" />
-          <el-option label="离线" :value="9" />
+        <el-select v-model="statusFilter" class="toolbar-select" placeholder="运行状态" @change="currentPage = 1">
+          <el-option label="全部状态" value="all" />
+          <el-option label="运行" value="1" />
+          <el-option label="故障" value="2" />
+          <el-option label="停止" value="0" />
+          <el-option label="待机" value="3" />
+          <el-option label="离线" value="9" />
         </el-select>
+        <el-select v-model="uploadFilter" class="toolbar-select" placeholder="上传状态" @change="currentPage = 1">
+          <el-option label="全部上传" value="all" />
+          <el-option label="正常" value="normal" />
+          <el-option label="延迟" value="delay" />
+          <el-option label="离线" value="offline" />
+          <el-option label="暂无" value="none" />
+        </el-select>
+        <el-switch v-model="abnormalFirst" inline-prompt active-text="异常优先" inactive-text="台账顺序" @change="currentPage = 1" />
+        <span class="toolbar-spacer" />
+        <span class="pager-tip">共 {{ filteredRows.length }} 台 · 每页 {{ pageSize }}</span>
+      </div>
 
-        <el-button type="primary" @click="handleFilterChange">🔍 查询</el-button>
-        <el-button @click="handleReset">重置</el-button>
-      </el-space>
-    </el-card>
-
-    <!-- 表格 -->
-    <el-card shadow="never" class="table-card">
-      <el-table :data="tableData" v-loading="loading" stripe border style="width: 100%">
-        <el-table-column prop="cameraName" label="相机名称" min-width="120" fixed />
-        <el-table-column prop="deviceId" label="设备编号" width="120" />
-        <el-table-column prop="factoryName" label="所属工厂" width="140" />
-        <el-table-column prop="lineName" label="所属产线" width="140" />
-        <el-table-column label="状态" width="90" align="center">
+      <EmptyState v-if="loadError && !loading" type="error" title="相机清单加载失败" :text="loadError" />
+      <el-table v-else :data="pagedRows" v-loading="loading" stripe border style="width: 100%">
+        <el-table-column label="产线" min-width="100" fixed show-overflow-tooltip>
+          <template #default="{ row }"><span :class="{ muted: !row.lineName }">{{ row.lineName || '未配置产线' }}</span></template>
+        </el-table-column>
+        <el-table-column prop="cameraName" label="相机名称" min-width="118" fixed show-overflow-tooltip>
           <template #default="{ row }">
-            <el-tag :type="statusType(row.cameraStatus)" size="small">
-              {{ statusText(row.cameraStatus) }}
-            </el-tag>
+            <el-button v-if="detailIdOf(row)" link type="primary" @click="goDetail(row)">{{ row.cameraName }}</el-button>
+            <span v-else>{{ row.cameraName }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="采集图片" width="100" align="center">
+        <el-table-column prop="cameraCode" label="设备编号" width="118" />
+        <el-table-column prop="stationName" label="工位" min-width="112" show-overflow-tooltip />
+        <el-table-column prop="productName" label="当前检测产品" min-width="112" show-overflow-tooltip />
+        <!-- 采集图片：缩略图**本身**就是入口（原来的「查看图片」按钮已按需求删除） -->
+        <el-table-column label="采集图片" width="86" align="center">
           <template #default="{ row }">
-            <div
-              v-if="row.latestImagePath"
-              style="width:60px;height:60px;border-radius:6px;overflow:hidden;cursor:pointer;position:relative"
-              @click="openGallery(row)"
-            >
-              <img :src="row.latestImagePath" style="width:100%;height:100%;object-fit:cover" />
-              <span style="position:absolute;bottom:2px;right:4px;background:rgba(0,0,0,0.6);color:var(--color-white);font-size:10px;padding:0 4px;border-radius:2px">🖼</span>
-            </div>
-            <span v-else style="color:var(--color-text-placeholder-element);font-size:12px">暂无</span>
+            <button v-if="latestImageOf(row)" type="button" class="thumb-btn" title="点击查看采集图片" @click="openImage(row)">
+              <el-image :src="latestImageOf(row).imageUrl" fit="cover" class="thumb" lazy>
+                <template #error><span class="thumb-missing">缺图</span></template>
+              </el-image>
+            </button>
+            <span v-else class="muted">暂无</span>
           </template>
         </el-table-column>
-        <el-table-column prop="recognizeCount" label="识别总数" width="100" align="right" sortable />
-        <el-table-column prop="correctCount" label="正确数" width="90" align="right" sortable />
-        <el-table-column prop="abnormalCount" label="异常数" width="90" align="right" sortable />
-        <el-table-column label="准确率" width="90" align="center">
+        <el-table-column prop="recognizeCount" label="检测总数" width="92" align="right" sortable />
+        <el-table-column label="OK数" width="84" align="right" sortable :sort-method="(a, b) => a.correctCount - b.correctCount">
+          <template #default="{ row }"><span class="ok-count">{{ row.correctCount }}</span></template>
+        </el-table-column>
+        <el-table-column label="缺陷数" width="84" align="right" sortable :sort-method="(a, b) => a.abnormalCount - b.abnormalCount">
+          <template #default="{ row }"><span class="defect-count">{{ row.abnormalCount }}</span></template>
+        </el-table-column>
+        <el-table-column label="准确率" width="84" align="right" sortable :sort-method="(a, b) => accuracyOf(a) - accuracyOf(b)">
+          <template #default="{ row }"><span :style="{ color: accuracyColor(row) }">{{ accuracyText(row) }}</span></template>
+        </el-table-column>
+        <el-table-column label="运行状态" width="86" align="center">
+          <template #default="{ row }"><el-tag :type="runStatusType(row.statusCode)" size="small">{{ runStatusText(row.statusCode) }}</el-tag></template>
+        </el-table-column>
+        <!-- 与「相机在线」同款：心跳/上传合并一列、最近心跳/上传合并一列 -->
+        <el-table-column label="心跳 / 上传" width="136" align="center">
           <template #default="{ row }">
-            <span :style="{ color: accuracyColor(row) }">{{ calcAccuracy(row) }}%</span>
+            <span class="tag-pair">
+              <el-tag :type="timelinessType(row.heartbeatState)" size="small" :title="row.heartbeatAgeText ? '最后心跳 ' + row.heartbeatAgeText : ''">心 {{ timelinessText(row.heartbeatState) }}</el-tag>
+              <el-tag :type="timelinessType(row.uploadState)" size="small" :title="uploadStateTip(row)">传 {{ timelinessText(row.uploadState) }}</el-tag>
+            </span>
           </template>
         </el-table-column>
-        <el-table-column prop="reportTime" label="上报时间" width="160" sortable />
-        <el-table-column label="操作" width="120" align="center" fixed="right">
+        <el-table-column label="最近心跳 / 上传" width="148">
           <template #default="{ row }">
-            <el-button link type="primary" size="small" @click="openGallery(row)">查看图片</el-button>
+            <span class="time-stack">
+              <span>{{ row.reportTime || '-' }}</span>
+              <span class="muted">{{ row.lastUploadTime || '-' }}</span>
+            </span>
           </template>
         </el-table-column>
+        <el-table-column label="图像/缺陷" width="96" align="center">
+          <template #default="{ row }"><span class="count-stack"><span>图 {{ row.imageCount }}</span><span>缺 {{ row.defectCount }}</span></span></template>
+        </el-table-column>
+        <el-table-column label="严重度" width="148" align="center">
+          <template #default="{ row }"><span class="severity-stack"><em class="high">高 {{ row.highCount }}</em><em class="medium">中 {{ row.mediumCount }}</em><em class="low">低 {{ row.lowCount }}</em></span></template>
+        </el-table-column>
+        <el-table-column label="操作" width="76" align="center" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" size="small" @click="goDetail(row)">详情</el-button>
+          </template>
+        </el-table-column>
+        <template #empty><EmptyState text="当前筛选条件下暂无相机" /></template>
       </el-table>
 
-      <div class="pagination-wrap">
-        <el-pagination
-          v-model:current-page="currentPage"
-          v-model:page-size="pageSize"
-          :page-sizes="[10, 20, 50, 100]"
-          :total="total"
-          layout="total, sizes, prev, pager, next, jumper"
-          @size-change="handleSizeChange"
-          @current-change="handlePageChange"
-          background
-        />
+      <div class="table-pager">
+        <span class="pager-tip">每页 {{ pageSize }} 台 · 共 {{ filteredRows.length }} 台</span>
+        <BasePagination v-model:current-page="currentPage" v-model:page-size="pageSize" :total="filteredRows.length" :page-sizes="[10, 20, 50]" small />
       </div>
-    </el-card>
+    </div>
 
-    <!-- 图片相册弹窗 -->
-    <el-dialog v-model="galleryVisible" :title="galleryTitle" width="750px" destroy-on-close>
-      <div v-if="galleryImages.length > 0" style="display:flex;flex-wrap:wrap;gap:12px;justify-content:center">
-        <el-image
-          v-for="(img, idx) in galleryImages"
-          :key="idx"
-          :src="getImageUrl(img.imagePath)"
-          fit="contain"
-          style="width:200px;height:200px;border-radius:8px;cursor:pointer"
-          :preview-src-list="galleryImages.map(i => getImageUrl(i.imagePath))"
-          :initial-index="idx"
-          preview-teleported
-        />
+    <!-- 采集图片预览：点缩略图直接看大图 + 拍摄时间；需要看近 10 条就点「详情」 -->
+    <el-dialog v-model="imageVisible" :title="imageTitle" width="760px" destroy-on-close>
+      <div v-if="currentImage" class="image-preview">
+        <el-image :src="currentImage.imageUrl" fit="contain" class="image-big" :preview-src-list="[currentImage.imageUrl]" preview-teleported />
+        <div class="image-meta">
+          <div><span>文件名</span><strong>{{ currentImage.fileName || '-' }}</strong></div>
+          <div><span>拍摄时间</span><strong>{{ currentImage.captureTimeText || '-' }}</strong></div>
+          <div><span>上传时间</span><strong>{{ currentImage.uploadTimeText || '-' }}</strong></div>
+          <div><span>缺陷数</span><strong>{{ currentImage.defectCount || 0 }}</strong></div>
+        </div>
+        <div class="image-actions">
+          <span class="muted">该相机近 10 条采集图片可在详情页查看</span>
+          <el-button type="primary" size="small" @click="goDetailFromDialog">查看近 10 条</el-button>
+        </div>
       </div>
-      <div v-else style="text-align:center;padding:40px;color:var(--color-text-empty)">暂无图片</div>
+      <EmptyState v-else text="该相机暂无采集图片" />
     </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { Search } from '@element-plus/icons-vue'
-import { getCameraList, getCameraImages } from '../../api/camera'
-import { getFactoryList } from '../../api/factory'
-import { getLineList } from '../../api/line'
+import { getCameraOptions } from '@/api/camera'
+import EmptyState from '@/components/EmptyState.vue'
+import BasePagination from '@/components/common/BasePagination.vue'
+import { useCameraStatusTable } from './useCameraStatusTable'
+import { usePageTitle } from '@/composables/usePageTitle'
+import { fetchCameraSummaries } from '@/utils/summary-memo'
 import { ELEMENT } from '@/styles/chart-palette'
+import {
+  normalizeCameraRows,
+  runStatusText,
+  runStatusType,
+  severityTag,
+  timelinessText,
+  timelinessType,
+  uploadStateTip
+} from '@/utils/camera-rows'
 
-const activeTab = ref('factory')
-const keyword = ref('')
-const filterStatus = ref(null)
-const filterFactory = ref(null)
-const filterLine = ref(null)
-const currentPage = ref(1)
-const pageSize = ref(10)
-const total = ref(0)
-const tableData = ref([])
+const router = useRouter()
+const { title: pageTitle } = usePageTitle('相机清单')
+
+const rows = ref([])
 const loading = ref(false)
-const factoryOptions = ref([])
-const lineOptions = ref([])
+const loadError = ref('')
+const lastUpdated = ref(null)
+const keyword = ref('')
+const statusFilter = ref('all')
+const uploadFilter = ref('all')
+const abnormalFirst = ref(false)
+const currentPage = ref(1)
+const pageSize = ref(20)
+const imageVisible = ref(false)
+const currentImage = ref(null)
+const currentRow = ref(null)
+const filterParams = inject('filterParams', ref({ factoryId: null, lineIds: [], stationIds: [] }))
+const filterLabels = inject('filterLabels', ref({ factoryName: '', lineNames: [], stationNames: [] }))
+let timer = null
 
-const galleryVisible = ref(false)
-const galleryTitle = ref('')
-const galleryImages = ref([])
+const scope = computed(() => ({
+  factoryName: filterLabels.value?.factoryName || '',
+  lineNames: filterLabels.value?.lineNames || [],
+  stationNames: filterLabels.value?.stationNames || []
+}))
 
-const statusMap = { 0: '已停止', 1: '运行中', 2: '故障', 3: '待机', 9: '离线' }
-const statusTypeMap = { 0: 'info', 1: 'success', 2: 'danger', 3: 'warning', 9: '' }
+const sameId = (a, b) => String(a ?? '') === String(b ?? '')
+const { filteredRows, pagedRows, stats } = useCameraStatusTable({
+  rows, tablePage: currentPage, tablePageSize: pageSize,
+  searchKeyword: keyword, statusFilter, uploadFilter, abnormalFirst, filterParams, sameId
+})
 
-const statusText = (s) => statusMap[s] ?? '未知'
-const statusType = (s) => statusTypeMap[s] ?? 'info'
+const lastUpdatedText = computed(() => lastUpdated.value
+  ? `${String(lastUpdated.value.getHours()).padStart(2, '0')}:${String(lastUpdated.value.getMinutes()).padStart(2, '0')}:${String(lastUpdated.value.getSeconds()).padStart(2, '0')}`
+  : '')
 
-const calcAccuracy = (row) => {
-  const total = row.recognizeCount || 0
-  if (total === 0) return '0.0'
-  return ((row.correctCount || 0) / total * 100).toFixed(1)
+const unwrapPage = (res) => {
+  const data = res?.data?.data ?? res?.data ?? {}
+  if (Array.isArray(data)) return data
+  if (Array.isArray(data.records)) return data.records
+  return []
+}
+const unwrapList = (res) => {
+  const data = res?.data?.data ?? res?.data ?? []
+  return Array.isArray(data) ? data : []
+}
+const buildScopedParams = (base = {}) => {
+  const f = filterParams.value || {}
+  const params = { ...base }
+  if (f.factoryId) params.factoryId = f.factoryId
+  if ((f.lineIds || []).length === 1) params.lineId = f.lineIds[0]
+  if ((f.stationIds || []).length === 1) params.stationId = f.stationIds[0]
+  return params
 }
 
+const accuracyOf = (row) => {
+  const total = Number(row.recognizeCount || 0)
+  return total === 0 ? 0 : Number(row.correctCount || 0) / total * 100
+}
+const accuracyText = (row) => `${accuracyOf(row).toFixed(1)}%`
 const accuracyColor = (row) => {
-  const rate = parseFloat(calcAccuracy(row))
+  const rate = accuracyOf(row)
   if (rate >= 98) return ELEMENT.success
   if (rate >= 95) return ELEMENT.warning
   return ELEMENT.danger
 }
 
-const getImageUrl = (path) => path || ''
-
-const openGallery = async (row) => {
-  galleryTitle.value = row.cameraName + ' - 采集图片'
-  galleryVisible.value = true
-  galleryImages.value = []
-  try {
-    const res = await getCameraImages(row.cameraName, 10)
-    if (res.data && res.data.data) {
-      galleryImages.value = res.data.data
-    }
-  } catch (e) {
-    console.error('加载图片失败', e)
-  }
+const latestImageOf = (row) => (row.latestImage && row.latestImage.imageUrl ? row.latestImage : null)
+const detailIdOf = (row) => {
+  const n = Number(row && row.id)
+  return Number.isFinite(n) && n > 0 ? n : null
 }
+const goDetail = (row) => {
+  const id = detailIdOf(row)
+  if (id) router.push(`/cameras/${id}`)
+}
+const goDetailFromDialog = () => {
+  imageVisible.value = false
+  if (currentRow.value) goDetail(currentRow.value)
+}
+const openImage = (row) => {
+  currentRow.value = row
+  currentImage.value = latestImageOf(row)
+  imageVisible.value = true
+}
+const imageTitle = computed(() => {
+  const name = currentRow.value?.cameraName || '相机'
+  return `${name} · 采集图片`
+})
 
-const loadData = async () => {
-  loading.value = true
+/**
+ * 加载：与「相机在线」同源（/cameras/options + /defect-images/camera-summaries），
+ * 因此同一台相机在两页的在线状态、图片数、缺陷数完全一致。
+ * 进页吃缓存，刷新才 force 回源。
+ */
+const loadData = async ({ force = false, silent = false } = {}) => {
+  if (!silent) loading.value = true
+  loadError.value = ''
   try {
-    const params = {
-      page: currentPage.value,
-      size: pageSize.value
-    }
-    if (keyword.value) params.keyword = keyword.value
-    if (filterStatus.value != null) params.status = filterStatus.value
-    if (filterFactory.value) params.factoryId = filterFactory.value
-    if (filterLine.value) params.lineId = filterLine.value
-
-    const res = await getCameraList(params)
-    const data = res.data.data
-    tableData.value = data.records || []
-    total.value = data.total || 0
+    const summaryParams = buildScopedParams({ latestLimit: 1 })
+    if (force) summaryParams.refresh = 1
+    const [camRes, imgRes] = await Promise.all([
+      getCameraOptions(buildScopedParams({})),
+      fetchCameraSummaries(summaryParams, { force })
+    ])
+    rows.value = normalizeCameraRows(unwrapPage(camRes), unwrapList(imgRes))
+    lastUpdated.value = new Date()
   } catch (e) {
-    console.error('加载列表失败:', e)
+    console.error('加载相机清单失败', e)
+    if (!silent) {
+      rows.value = []
+      loadError.value = e?.response?.data?.message || e?.message || '请检查后端服务与数据库连接。'
+    }
   } finally {
-    loading.value = false
+    if (!silent) loading.value = false
   }
 }
+const refreshAll = () => loadData({ force: true })
 
-const handleFilterChange = () => {
-  currentPage.value = 1
-  loadData()
-}
-
-const handleReset = () => {
-  keyword.value = ''
-  filterStatus.value = null
-  filterFactory.value = null
-  filterLine.value = null
-  currentPage.value = 1
-  loadData()
-}
-
-const handlePageChange = (page) => {
-  currentPage.value = page
-  loadData()
-}
-
-const handleSizeChange = (size) => {
-  pageSize.value = size
-  currentPage.value = 1
-  loadData()
-}
-
-const handleTabChange = () => {
-  // Tab 切换时不清空筛选，只刷新
-  loadData()
-}
-
-const loadFactories = async () => {
-  try {
-    const res = await getFactoryList({ size: 100 })
-    factoryOptions.value = res.data.data.records || []
-  } catch (e) { console.error(e) }
-}
-
-const loadLines = async () => {
-  try {
-    const params = {}
-    if (filterFactory.value) params.factoryId = filterFactory.value
-    const res = await getLineList(params)
-    lineOptions.value = res.data.data.records || []
-  } catch (e) { console.error(e) }
+const startPolling = () => {
+  if (timer) window.clearInterval(timer)
+  timer = window.setInterval(() => {
+    if (!document.hidden) loadData({ silent: true })
+  }, 60000)
 }
 
 onMounted(() => {
-  loadFactories()
-  loadLines()
   loadData()
+  startPolling()
 })
+onBeforeUnmount(() => {
+  if (timer) window.clearInterval(timer)
+})
+watch(filterParams, () => { currentPage.value = 1; loadData() }, { deep: true })
+watch(filteredRows, () => {
+  const maxPage = Math.max(1, Math.ceil(filteredRows.value.length / pageSize.value))
+  if (currentPage.value > maxPage) currentPage.value = maxPage
+  if (currentPage.value < 1) currentPage.value = 1
+})
+watch(pageSize, () => { currentPage.value = 1 })
 </script>
 
 <style scoped>
-.page-container { padding: 0; }
-.page-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 16px;
-}
-.page-header h2 { margin: 0; font-size: 18px; color: var(--color-chart-ink); }
-.filter-card { margin-bottom: 16px; }
-.table-card { margin-bottom: 16px; }
-.pagination-wrap { margin-top: 14px; display: flex; justify-content: flex-end; }
+.toolbar-search { width: 320px; max-width: 100%; }
+.toolbar-select { width: 132px; }
+.table-pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 14px; }
+.pager-tip, .muted { color: var(--color-text-placeholder); font-size: 12px; }
+.ok-count { color: var(--color-success); font-weight: 600; }
+.defect-count { color: var(--color-error); font-weight: 600; }
+.count-stack { display: inline-flex; flex-direction: column; gap: 1px; font-size: 12px; line-height: 1.25; }
+.tag-pair { display: inline-flex; align-items: center; gap: 3px; }
+.tag-pair :deep(.el-tag) { padding: 0 4px; }
+.time-stack { display: inline-flex; flex-direction: column; gap: 1px; font-size: 12px; line-height: 1.3; }
+.severity-stack { display: inline-flex; flex-direction: row; gap: 3px; }
+.severity-stack em { font-style: normal; padding: 1px 5px; border-radius: 999px; font-size: 12px; }
+.severity-stack .high { color: var(--color-error-dark); background: var(--color-error-bg); }
+.severity-stack .medium { color: var(--color-warning-text); background: var(--color-warning-bg); }
+.severity-stack .low { color: var(--color-primary-active); background: var(--color-primary-lighter); }
+.thumb-btn { padding: 0; border: 1px solid var(--color-border); background: var(--color-bg-subtle); border-radius: 6px; width: 52px; height: 40px; cursor: zoom-in; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; }
+.thumb-btn:hover { border-color: var(--color-primary); }
+.thumb { width: 50px; height: 38px; display: block; }
+.thumb-missing { font-size: 12px; color: var(--color-text-placeholder); }
+.image-preview { display: flex; flex-direction: column; gap: 12px; }
+.image-big { width: 100%; max-height: 460px; background: var(--color-viewer-bg); border-radius: 10px; cursor: zoom-in; }
+.image-meta { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.image-meta div { padding: 8px 10px; border-radius: 10px; background: var(--color-bg-page); border: 1px solid var(--color-bg-hover); min-width: 0; }
+.image-meta span { display: block; font-size: 12px; color: var(--color-text-secondary); margin-bottom: 4px; }
+.image-meta strong { display: block; font-size: 13px; color: var(--color-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.image-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+@media (max-width: 768px) { .toolbar-search, .toolbar-select { width: 100%; } .image-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>
-

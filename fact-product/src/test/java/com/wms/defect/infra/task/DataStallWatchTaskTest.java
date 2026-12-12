@@ -84,10 +84,73 @@ class DataStallWatchTaskTest {
         assertEquals(4, d.size());
     }
 
+    @Test
+    @DisplayName("突发上传的相机：窗口内只剩 1 张但仍在自身空档内，不报 HIGH 断流（2026-12-12）")
+    void burstyCameraNotMarkedAsStall() {
+        // DA5443647 现场实测：P50 40 秒、P99 2740 秒（45 分钟）。
+        // 口径对齐窗口后，30 分钟窗口里只剩 1 张 → 1 < 22.5×10% 会误报 HIGH。
+        // 距上次上传 30 分钟 < P99 45 分钟 → 属于它自己的正常间隙，只配 WARNING。
+        Map<String, Integer> gap = new HashMap<>();
+        gap.put("DA0000001", 1800);
+        Map<String, Integer> p99 = new HashMap<>();
+        p99.put("DA0000001", 2740);
+
+        List<DataStallWatchTask.Decision> d = DataStallWatchTask.evaluate(
+                Collections.singletonMap("DA0000001", 1),
+                Collections.singletonMap("DA0000001", 100),
+                Collections.emptySet(), STALL, DROP, MIN_BASE, 0.5, gap, p99);
+        assertFalse(active(d, "DATA_STALL"), "在自身 P99 空档内不该报 HIGH");
+        assertTrue(active(d, "OUTPUT_DROP"), "产量仍偏低，降级为 WARNING 提醒");
+    }
+
+    @Test
+    @DisplayName("真的停了：距上次上传超出自身上传间隔 P99，HIGH 照报")
+    void realSilenceStillRaisesStall() {
+        Map<String, Integer> gap = new HashMap<>();
+        gap.put("DA0000001", 7200);          // 2 小时没上传
+        Map<String, Integer> p99 = new HashMap<>();
+        p99.put("DA0000001", 2740);          // 它自己最多 45 分钟
+
+        List<DataStallWatchTask.Decision> d = DataStallWatchTask.evaluate(
+                Collections.singletonMap("DA0000001", 0),
+                Collections.singletonMap("DA0000001", 100),
+                Collections.emptySet(), STALL, DROP, MIN_BASE, 0.5, gap, p99);
+        assertTrue(active(d, "DATA_STALL"));
+    }
+
     private static List<DataStallWatchTask.Decision> evaluate(int now, int base, Set<String> offline) {
         Map<String, Integer> current = Collections.singletonMap("DA0000001", now);
         Map<String, Integer> baseline = Collections.singletonMap("DA0000001", base);
         return DataStallWatchTask.evaluate(current, baseline, offline, STALL, DROP, MIN_BASE);
+    }
+
+    @Test
+    @DisplayName("基线按窗口对齐：30 分钟窗口不能拿每小时基线直接比（2026-12-12 修）")
+    void baselineScaledByWindow() {
+        // 相机每小时 100 张（稳态）。30 分钟窗口里只有 45 张——因为该看的基线是 50，不是 100。
+        // 旧实现直接比 100 → 45 < 100×0.5 → 假 OUTPUT_DROP；
+        // 现场 8 条未解除的 OUTPUT_DROP 里 DA9200623 / DA9200624 / DA6560422 就是这条口径错配。
+        List<DataStallWatchTask.Decision> fixed = DataStallWatchTask.evaluate(
+                Collections.singletonMap("DA0000001", 45),
+                Collections.singletonMap("DA0000001", 100),
+                Collections.emptySet(), STALL, DROP, MIN_BASE, 0.5);
+        assertFalse(active(fixed, "DATA_STALL"));
+        assertFalse(active(fixed, "OUTPUT_DROP"), "按 50 张基线，45 张是 90%，不该告警");
+
+        // 同一组数据按旧口径（基线不缩放的 6 参重载）确实会报 —— 锁住"修的是什么"
+        List<DataStallWatchTask.Decision> legacy = evaluate(45, 100, Collections.emptySet());
+        assertTrue(active(legacy, "OUTPUT_DROP"));
+    }
+
+    @Test
+    @DisplayName("窗口对齐后真实的断流仍能报出（不能把阈值一起放宽）")
+    void realStallStillFiresAfterScaling() {
+        // 每小时 100 张 → 30 分钟应有 50 张，实际 0 张：真断流
+        List<DataStallWatchTask.Decision> d = DataStallWatchTask.evaluate(
+                Collections.singletonMap("DA0000001", 0),
+                Collections.singletonMap("DA0000001", 100),
+                Collections.emptySet(), STALL, DROP, MIN_BASE, 0.5);
+        assertTrue(active(d, "DATA_STALL"), "0 张远低于 50×10%=5，必须报断流");
     }
 
     private static boolean active(List<DataStallWatchTask.Decision> rows, String eventType) {

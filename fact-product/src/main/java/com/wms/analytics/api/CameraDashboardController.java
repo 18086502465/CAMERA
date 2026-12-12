@@ -312,6 +312,12 @@ public class CameraDashboardController {
             row.put("lastUploadAt", c.getLastUploadAt());
             row.put("reportTime", c.getReportTime());
             row.put("stationLabel", c.getStationLabel());
+            // ★ 2026-12-12 上传时效改「与自身节奏比」：前端要拿这两个基线，
+            //   否则只能退回固定 30s/120s，又变成「19 台相机全显示上传离线」。
+            //   注意：本端点返回的是**手写 Map**，不是实体 —— 新增字段必须在这里显式 put，
+            //   这正是本文档已记录过 3 次的「某端点忘了填」缺陷类型（本次是第 4 次预防）。
+            row.put("expectedUploadP90Seconds", c.getExpectedUploadP90Seconds());
+            row.put("expectedUploadP99Seconds", c.getExpectedUploadP99Seconds());
             rows.add(row);
         }
         return ResultVO.success(rows);

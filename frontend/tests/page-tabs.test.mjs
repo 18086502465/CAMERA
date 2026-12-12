@@ -81,7 +81,9 @@ console.log('=== 页面页签配置单元测试 ===\n')
   const fallback = resolveTabs({ configured: false, tabs: [] })
   assert('表未初始化 → 回退内置默认页签', fallback.length === DEFAULT_PAGE_TABS.length,
     `${fallback.length} 个`)
-  assert('默认页签第一项是相机状态', fallback[0].tabKey === 'camera-status')
+  // 2026-12-12 页签重排：总览在前（产线总览 → 设备 → 图片 → 分析 → 报表 → 对比 → 告警 → 系统）
+  assert('默认页签第一项是产线总览', fallback[0].tabKey === 'dashboard')
+  assert('默认页签第二项是相机在线', fallback[1].tabKey === 'camera-status')
 
   const hiddenAll = resolveTabs({ configured: true, tabs: [] })
   assert('已配置但全部隐藏 → 保持空（不能又放出默认）', hiddenAll.length === 0)

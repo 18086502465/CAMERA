@@ -46,6 +46,7 @@ public class TaskStaleWatchTask {
         Map<String, Integer> m = new LinkedHashMap<>();
         m.put("device.heartbeat-watch", 1);      // 心跳离线巡检：每分钟
         m.put("defect.data-stall", 10);          // 数据断流巡检：每 10 分钟
+        m.put("camera.upload-cadence", 30);      // 相机上传节奏学习：每 30 分钟（2026-12-12）
         m.put("defect.upload-failure-rate", 10); // 上传失败率：每 10 分钟
         m.put("system.license-check", 60);       // 授权巡检：每小时
         m.put("device.token-missing", 1440);     // 令牌缺失汇总：每天 03:00

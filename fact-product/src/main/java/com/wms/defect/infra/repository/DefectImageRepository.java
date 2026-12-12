@@ -1388,4 +1388,57 @@ public class DefectImageRepository {
             return item;
         });
     }
+
+    /**
+     * 各相机**自身上传节奏**：近 N 天相邻两张图的间隔分位（P90 / P99，秒）。
+     *
+     * <p><b>为什么需要</b>（★ 2026-12-12）：上传时效原按写死的 30s/120s 判定，
+     * 但现场采集节奏天差地别 —— 实测 P90 从 10 秒（DA9467294）到 28 分钟（DB1615354），
+     * 而多数相机是「按工位节拍触发」，不是「定频 30 秒一张」。
+     * 按固定阈值算，19 台有图相机**全部**显示「上传 离线」——判据错，不是相机错。
+     *
+     * <p>统计口径：
+     * <ul>
+     *   <li>间隔 = {@code LAG(create_time)} 与当前行的差，同一相机内按时间排序；</li>
+     *   <li>丢弃 {@code gap <= 0}（同一毫秒补传）与 {@code gap > 6 小时}（跨班停机不是节奏）；</li>
+     *   <li>P90 作「正常」上界，P99 作「延迟」上界 —— 即「比自己历史上 99% 的空档还长」才算离线。</li>
+     * </ul>
+     *
+     * <p>成本：7 天 11 万行窗口函数约 0.7 秒，由 {@code CameraUploadCadenceTask}
+     * 每 30 分钟跑一次并落库，读路径零成本。
+     *
+     * @return 每项含 {@code cameraCode} / {@code p90Seconds} / {@code p99Seconds} / {@code samples}
+     */
+    public List<Map<String, Object>> listUploadCadence(int days) {
+        int safeDays = days <= 0 ? 7 : Math.min(days, 30);
+        // 注意：这里用 create_time（入库时间）而不是 capture_time ——
+        //   节奏问的是「上传链路多久来一张」，capture_time 是设备拍摄时间，
+        //   补传/积压时两者会差很久，用拍摄时间会算出一堆假的「零间隔」。
+        String sql = "WITH d AS ("
+                + "  SELECT camera_id,"
+                + "         TIMESTAMPDIFF(SECOND, LAG(create_time) OVER (PARTITION BY camera_id ORDER BY create_time), create_time) AS gap"
+                + "  FROM defect_image_file"
+                + "  WHERE create_time >= NOW() - INTERVAL ? DAY"
+                + "), g AS ("
+                + "  SELECT camera_id, gap FROM d WHERE gap IS NOT NULL AND gap > 0 AND gap <= 21600"
+                + "), r AS ("
+                + "  SELECT camera_id, gap,"
+                + "         ROW_NUMBER() OVER (PARTITION BY camera_id ORDER BY gap) AS rn,"
+                + "         COUNT(*) OVER (PARTITION BY camera_id) AS cnt"
+                + "  FROM g"
+                + ")"
+                + "SELECT camera_id AS cameraCode,"
+                + "       COUNT(*) AS samples,"
+                + "       CAST(MAX(CASE WHEN rn = CEIL(cnt * 0.90) THEN gap END) AS SIGNED) AS p90Seconds,"
+                + "       CAST(MAX(CASE WHEN rn = CEIL(cnt * 0.99) THEN gap END) AS SIGNED) AS p99Seconds"
+                + " FROM r GROUP BY camera_id";
+        return jdbcTemplate.query(sql, (rs, rowNum) -> {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("cameraCode", rs.getString("cameraCode"));
+            item.put("samples", rs.getInt("samples"));
+            item.put("p90Seconds", rs.getObject("p90Seconds"));
+            item.put("p99Seconds", rs.getObject("p99Seconds"));
+            return item;
+        }, safeDays);
+    }
 }

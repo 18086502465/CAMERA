@@ -61,6 +61,29 @@ public class CameraStatus implements Serializable {
     @TableField("last_upload_at")
     private LocalDateTime lastUploadAt;
 
+    /**
+     * 该相机**自身**的典型上传间隔（P90，秒）—— 由近 7 天相邻两张图的时间差学习得到。
+     *
+     * <p><b>为什么需要它</b>（★ 2026-12-12）：上传时效此前用写死的 30s/120s 判定，
+     * 而现场各相机采集节奏差异极大（实测 P90 从 10 秒到 28 分钟，DB1615354 中位 80 秒、
+     * P99 达 12 小时）。按固定阈值算，**19 台有图相机会部被判「上传 离线」**——
+     * 判据错了，不是相机错了。
+     *
+     * <p>改为「与自己比」：P90 以内算正常，P99 以内算延迟，超出才算离线。
+     * 与断流告警（{@code DataStallWatchTask} 用同相机同时段基线）口径一致：都是相对自身历史。
+     *
+     * <p>由 {@code CameraUploadCadenceTask} 每 30 分钟刷新，读路径零成本。
+     */
+    @TableField("expected_upload_p90_seconds")
+    private Integer expectedUploadP90Seconds;
+
+    /**
+     * 该相机自身上传间隔的 P99（秒），用于「延迟 → 离线」的边界。
+     * 与 {@link #expectedUploadP90Seconds} 同源同批刷新。
+     */
+    @TableField("expected_upload_p99_seconds")
+    private Integer expectedUploadP99Seconds;
+
     @TableField("product_name")
     private String productName;
 
@@ -259,5 +282,11 @@ public class CameraStatus implements Serializable {
 
     public Integer getHeartbeatAgeSeconds() { return heartbeatAgeSeconds; }
     public void setHeartbeatAgeSeconds(Integer heartbeatAgeSeconds) { this.heartbeatAgeSeconds = heartbeatAgeSeconds; }
+
+    public Integer getExpectedUploadP90Seconds() { return expectedUploadP90Seconds; }
+    public void setExpectedUploadP90Seconds(Integer expectedUploadP90Seconds) { this.expectedUploadP90Seconds = expectedUploadP90Seconds; }
+
+    public Integer getExpectedUploadP99Seconds() { return expectedUploadP99Seconds; }
+    public void setExpectedUploadP99Seconds(Integer expectedUploadP99Seconds) { this.expectedUploadP99Seconds = expectedUploadP99Seconds; }
 }
 

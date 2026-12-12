@@ -782,6 +782,11 @@ public class CameraStatusServiceImpl implements ICameraStatusService {
         ensureColumn("abnormal_count", "ALTER TABLE camera_status ADD COLUMN abnormal_count INT DEFAULT 0 COMMENT '识别异常数'");
         ensureColumn("error_message", "ALTER TABLE camera_status ADD COLUMN error_message VARCHAR(500) NULL COMMENT '故障信息'");
         ensureColumn("last_upload_at", "ALTER TABLE camera_status ADD COLUMN last_upload_at DATETIME NULL COMMENT '最后缺陷图片上传时间'");
+        // ★ 2026-12-12 上传时效改为「与该相机自身节奏比」：
+        //   现场 P90 间隔从 10 秒到 28 分钟不等，固定 30s/120s 把 19 台正常相机全判成「上传 离线」。
+        //   这两列由 CameraUploadCadenceTask 每 30 分钟刷新（近 7 天相邻图片间隔的 P90/P99）。
+        ensureColumn("expected_upload_p90_seconds", "ALTER TABLE camera_status ADD COLUMN expected_upload_p90_seconds INT NULL COMMENT '该相机自身上传间隔P90(秒)，近7天学习'");
+        ensureColumn("expected_upload_p99_seconds", "ALTER TABLE camera_status ADD COLUMN expected_upload_p99_seconds INT NULL COMMENT '该相机自身上传间隔P99(秒)，近7天学习'");
         // ★ 2026-11-05 相机类型：REAL=真实产线相机（定时清理不碰），TEST=测试相机（参与清理）。
         //   与 dim_camera.camera_type 双表一致，dim_camera 为权威源。
         //   缺列时若不补，MyBatis-Plus 的 insert/update 会抛 Unknown column 'camera_type'。
