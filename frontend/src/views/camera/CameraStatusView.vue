@@ -15,9 +15,11 @@
       <el-card shadow="never" class="kpi"><span>相机总数</span><strong>{{ stats.total }}</strong></el-card>
       <!-- ★ 2026-12-12：原「运行中」取的是库里的 status 列，而该列只在心跳到达时更新，
            掉线相机永远停留在最后一次自报的 RUNNING → 页面长期"全部运行中"。
-           改为按心跳判定：在线 / 离线两张卡，合计等于总数。 -->
-      <el-card shadow="never" class="kpi success" title="按心跳超时判定为在线（阈值与离线告警同源）"><span>在线</span><strong>{{ stats.online }}</strong></el-card>
-      <el-card shadow="never" class="kpi danger" title="心跳超时或从未上报，含故障与停机设备"><span>离线</span><strong>{{ stats.offline }}</strong></el-card>
+           改为按心跳判定：在线 / 离线两张卡，合计等于总数。
+           「在线」按通信算，因此包含停机/待机/在线故障（它们仍能与服务器通信）；
+           「离线」只含心跳超时或从未上报，设备最后一次自报的工况不予采信。 -->
+      <el-card shadow="never" class="kpi success" title="心跳正常（含停机/待机/在线故障，它们仍能与服务器通信）"><span>在线</span><strong>{{ stats.online }}</strong></el-card>
+      <el-card shadow="never" class="kpi danger" title="心跳超时或从未上报；设备最后一次自报的工况不予采信"><span>离线</span><strong>{{ stats.offline }}</strong></el-card>
       <el-card shadow="never" class="kpi warning"><span>上传延迟/离线</span><strong>{{ stats.uploadDelay + stats.uploadOffline }}</strong></el-card>
       <!-- 「累计图片」取自 camera-summaries，该接口不带时间参数 → 统计全部历史。
            文案必须写「累计」：曾叫「近批次」，与产线统计的时间窗口径对不上（4337 vs 2411）。 -->
