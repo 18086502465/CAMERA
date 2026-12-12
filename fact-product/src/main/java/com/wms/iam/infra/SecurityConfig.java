@@ -187,6 +187,15 @@ public class SecurityConfig {
                     "/api/v1/defect-images/file/**",
                     "/api/v1/camera/image/**"
                 ).permitAll()
+                // ---- 注册页的工厂下拉（2026-12-12 修复 P1-1）----
+                // 只放行这一个**只读精简**端点（id/编码/名称），供未登录的注册页取「所属工厂」。
+                // ⚠️ 不要顺手放行 /api/factories 整段：那是管理端完整列表（含地址、
+                //    公司、分页搜索），注册页用不到，放行只会白送暴露面。
+                // ⚠️ 路径必须写全，不能写 /api/factories/** ——
+                //    类注释第 1 条已经踩过这个坑：宽前缀放行会把同前缀下的管理端点一起送出去。
+                .antMatchers(HttpMethod.GET,
+                    "/api/factories/public-options"
+                ).permitAll()
                 // ---- 文档与错误页 ----
                 .antMatchers(
                     "/swagger-ui/**",

@@ -59,6 +59,38 @@ public class DimFactoryController {
     }
 
     /**
+     * 注册页专用：<b>匿名可读</b>的工厂精简列表（仅 id / 编码 / 名称）。
+     *
+     * <p>★ 2026-12-12 修复「注册页打不开」：{@code Register.vue} 挂载时要拉工厂下拉
+     * （「所属工厂」是必填项），原先调的是 {@code GET /api/factories?size=100} ——
+     * 该路径需要登录，未登录必 401；而前端响应拦截器对 401 的处置是
+     * 「清 token + 跳登录页并提示登录状态已失效」，于是**直连 /register 一律被弹回 /login**，
+     * 注册功能整体不可用（验收记录 P1-1，实测截图即登录页 + 401 /api/factories）。
+     *
+     * <p>为什么不直接把 {@code /api/factories} 放行：那是管理端完整列表，
+     * 带地址、公司、时间等字段且支持分页搜索，暴露面不必要地大。
+     * 这里单独给一个只读、只有三个展示字段的端点，另在 SecurityConfig 单独放行。
+     *
+     * <p>返回 {@code List} 而非分页对象：注册下拉是一次性全量，
+     * 前端不必再处理 records 结构；工厂数量是量级 10 的主数据，没有性能顾虑。
+     */
+    @GetMapping("/public-options")
+    public ResultVO<?> publicOptions() {
+        // @TableLogic 自动过滤 is_deleted=1，无需手工判删
+        java.util.List<DimFactory> list = factoryService.list(
+                new LambdaQueryWrapper<DimFactory>().orderByAsc(DimFactory::getFactoryId));
+        java.util.List<Map<String, Object>> out = new java.util.ArrayList<>(list.size());
+        for (DimFactory f : list) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("factoryId", f.getFactoryId());
+            m.put("factoryCode", f.getFactoryCode());
+            m.put("factoryName", f.getFactoryName());
+            out.add(m);
+        }
+        return ResultVO.success(out);
+    }
+
+    /**
      * 新增工厂（编码唯一）。
      *
      * <p>★ 2026-12-11 修复：工厂是<b>逻辑删除</b>，但 {@code uk_factory_code(factory_code)}

@@ -21,6 +21,14 @@
         <el-button type="primary" size="large" :loading="loading" class="login-btn" native-type="submit">登录</el-button>
       </el-form>
 
+      <!-- ★ 2026-12-12（P1-1）：注册页此前是「孤岛」——
+           Register.vue 有「立即登录」的返回链接，登录页却没有去注册的入口，
+           用户只能手输 /register，而直连 /register 又会因 401 被弹回。
+           这里补上入口，往返都通。 -->
+      <div class="register-hint">
+        还没有账号？<router-link to="/register" class="register-link">注册新用户</router-link>
+      </div>
+
       <div class="version">Version 2.0</div>
     </div>
   </div>
@@ -123,5 +131,8 @@ const handleLogin = async () => {
 .notice-msg { padding: 10px 14px; background: var(--color-warning-bg-soft); color: var(--color-warning-text); border: 1px solid var(--color-warning-border); border-radius: 8px; font-size: 13px; text-align: center; margin-bottom: 12px; }
 @keyframes shake { 0%,100% { transform:translateX(0) } 25% { transform:translateX(-6px) } 75% { transform:translateX(6px) } }
 .login-btn { width: 100%; height: 44px; font-size: 16px; font-weight: 600; border-radius: 10px; }
+.register-hint { margin-top: 14px; text-align: center; font-size: 13px; color: var(--color-text-secondary); }
+.register-link { color: var(--color-primary); text-decoration: none; margin-left: 2px; }
+.register-link:hover { text-decoration: underline; }
 .version { text-align: center; margin-top: 20px; font-size: 11px; color: var(--color-text-placeholder); }
 </style>

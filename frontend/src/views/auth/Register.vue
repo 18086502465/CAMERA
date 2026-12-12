@@ -37,7 +37,7 @@
           <el-input
             v-model="form.password"
             type="password"
-            placeholder="请输入密码（6-20字符）"
+            placeholder="请输入密码（8-20字符）"
             size="large"
             show-password
             :prefix-icon="Lock"
@@ -115,7 +115,7 @@ import { ref, reactive, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { User, Lock, Edit } from '@element-plus/icons-vue'
 import { register } from '../../api/auth'
-import { getFactoryList } from '../../api/factory'
+import { getPublicFactoryOptions } from '../../api/factory'
 import { ElMessage } from '@/utils/message.js'
 
 const router = useRouter()
@@ -141,6 +141,23 @@ const validatePass2 = (rule, value, callback) => {
   }
 }
 
+/**
+ * 口令强度：与后端 AuthController.passwordStrengthError 严格对齐。
+ *
+ * ★ 2026-12-12（P1-1 连带项）：前端原规则是「6-20 位」，
+ *   后端要求「≥8 位且字母+数字都有」。后果是表单校验通过、提交被后端拒绝，
+ *   用户看到一条自己无法理解的错误，且不知道差在哪一条。
+ *   这里把后端的拒绝条件前置成表单红字，提交前就能改。
+ */
+const validatePassStrength = (rule, value, callback) => {
+  if (!value) return callback()
+  if (!/[A-Za-z]/.test(value) || !/\d/.test(value)) {
+    callback(new Error('密码需同时包含字母和数字'))
+  } else {
+    callback()
+  }
+}
+
 const rules = {
   username: [
     { required: true, message: '请输入用户名', trigger: 'blur' },
@@ -149,7 +166,8 @@ const rules = {
   realName: [{ required: true, message: '请输入真实姓名', trigger: 'blur' }],
   password: [
     { required: true, message: '请输入密码', trigger: 'blur' },
-    { min: 6, max: 20, message: '密码长度为6-20字符', trigger: 'blur' }
+    { min: 8, max: 20, message: '密码长度为 8-20 字符', trigger: 'blur' },
+    { validator: validatePassStrength, trigger: 'blur' }
   ],
   confirmPassword: [
     { required: true, message: '请再次输入密码', trigger: 'blur' },
@@ -160,10 +178,15 @@ const rules = {
 
 const loadFactories = async () => {
   try {
-    const res = await getFactoryList({ size: 100 })
-    factoryOptions.value = res.data.data.records || []
+    // ★ 2026-12-12：必须用**匿名可读**的精简端点。
+    //   原先是 getFactoryList()（GET /api/factories，需登录）→ 401 →
+    //   响应拦截器清 token 并跳登录页 → 注册页永远打不开（P1-1）。
+    const res = await getPublicFactoryOptions()
+    const payload = res?.data?.data
+    factoryOptions.value = Array.isArray(payload) ? payload : (payload?.records || [])
   } catch (e) {
     console.error('加载工厂列表失败', e)
+    errorMsg.value = '工厂列表加载失败，请稍后重试或联系管理员'
   }
 }
 

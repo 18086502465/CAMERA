@@ -23,7 +23,7 @@ const request = axios.create({
  * 后端也已把"凭据错误"从 401 改成 400（ApiErrorCode.AUTH_INVALID_CREDENTIALS），
  * 这里是第二道保险：即使将来某个匿名端点又返回 401，也不会污染登录上下文。
  */
-const ANONYMOUS_AUTH_PATHS = ['/auth/login', '/auth/register']
+const ANONYMOUS_AUTH_PATHS = ['/auth/login', '/auth/register', '/factories/public-options']
 
 function isAnonymousAuthRequest(error) {
   const url = (error && error.config && error.config.url) || ''

@@ -71,6 +71,8 @@ public class JwtRequestFilter extends OncePerRequestFilter {
         "/api/auth/login",
         "/api/auth/register",
         "/api/auth/me",
+        // 注册页的「所属工厂」下拉：未登录也要能取（只读精简列表，见 DimFactoryController）
+        "/api/factories/public-options",
         "/api/camera/heartbeat",
         "/api/camera/image/**",
         "/swagger-ui/**",
