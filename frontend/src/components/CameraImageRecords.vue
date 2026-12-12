@@ -63,9 +63,13 @@
 
       <div class="filter-row filter-row--attr">
         <el-select v-model="imageFilters.severity" clearable placeholder="严重度" class="filter-sev" @change="loadData">
-          <el-option label="高" value="HIGH" />
-          <el-option label="中" value="MEDIUM" />
-          <el-option label="低" value="LOW" />
+          <el-option
+            v-for="opt in severityOptions"
+            :key="opt.value"
+            :label="opt.count ? `${opt.label}（${opt.count}）` : `${opt.label}（当前无）`"
+            :value="opt.value"
+            :disabled="!opt.count"
+          />
         </el-select>
         <el-select v-model="imageFilters.defectType" clearable filterable placeholder="缺陷类型" class="filter-type" @change="loadData">
           <el-option v-for="t in defectTypeOptions" :key="t.defectType" :label="`${t.defectType}（${t.imageCount}）`" :value="t.defectType" />
@@ -78,7 +82,7 @@
           <el-button @click="resetImageFilters">重置</el-button>
         </div>
         <div class="toolbar-summary">
-          <span>相机 {{ filteredCameras.length }} 台</span>
+          <span>相机 {{ shownCameraCount }} 台</span>
           <span>图片 {{ filteredImageCount }} 张</span>
         </div>
       </div>
@@ -115,8 +119,28 @@
 
     <EmptyState v-if="loading" type="loading" title="图像记录加载中" text="正在加载相机和缺陷图片，请稍候" />
 
-    <el-row :gutter="16" v-else-if="filteredCameras.length > 0">
-      <el-col :xs="24" :md="24" v-for="cam in filteredCameras" :key="cam.id" class="cam-col">
+    <!-- v-if 链必须连续，故把「收窄提示 + 列表 + 空态」包进同一个 template -->
+    <template v-else>
+    <!-- 收窄提示（2026-12-12）：
+         缺陷类型/分辨率/严重度/关键字是**行级**条件，只作用于图片。
+         它们生效后，/cameras/options 仍返回全部 35 台相机，于是列表摊开 35 张卡片，
+         命中那 2 台被埋在下面几屏 —— 用户看到的全是「共 0 张」，自然会问「这筛选项是不是无效」。
+         实测：缺陷类型「左右贴反包」命中 2 台 62841 张，但前 5 屏全是 0 张的空卡片。
+         现在行级条件生效时默认只留有匹配记录的相机，并显式告知隐藏了多少台。 -->
+    <div v-if="rowLevelFilterActive && hiddenCount > 0" class="match-hint">
+      <span class="match-hint-main">
+        {{ matchedCameras.length
+          ? `已收窄：${matchedCameras.length} 台相机在当前条件下有记录`
+          : '当前条件下没有任何相机命中' }}
+      </span>
+      <span class="match-hint-sub">其余 {{ hiddenCount }} 台无匹配记录，已隐藏</span>
+      <button type="button" class="match-hint-toggle" @click="showAllCameras = !showAllCameras">
+        {{ showAllCameras ? '只看有记录的' : '显示全部相机' }}
+      </button>
+    </div>
+
+    <el-row :gutter="16" v-if="displayCameras.length > 0">
+      <el-col :xs="24" :md="24" v-for="cam in displayCameras" :key="cam.id" class="cam-col">
         <div class="cam-card">
           <div class="cam-hd" @click="toggleExpand(cam)">
             <div class="cam-hd-left">
@@ -222,6 +246,7 @@
     </el-row>
 
     <EmptyState v-else :text="emptyText" />
+    </template>
 
     <el-dialog v-model="previewVisible" :title="previewTitle" width="820px" :close-on-click-modal="false">
       <div v-if="previewData" class="preview-content">
@@ -743,6 +768,52 @@ const filteredCameras = computed(() => {
   })
 })
 const filteredImageCount = computed(() => filteredCameras.value.reduce((sum, cam) => sum + Number(cam.historyTotal || 0), 0))
+/**
+ * 行级条件是否生效（2026-12-12）。
+ *
+ * <p>「行级」= 只作用于图片、不改变相机集合的条件：严重度 / 缺陷类型 / 分辨率 / 关键字。
+ * 工厂、产线、工位是「相机维度」条件，命中后相机集合本身就变了，不属于这一类。
+ *
+ * <p><b>为什么区分</b>：/cameras/options 永远返回范围内全部相机，行级条件只让
+ * summaries 里少几台。若不加处理，筛「左右贴反包」（实测仅 2 台命中）后页面仍摊开
+ * 35 张卡片，前几屏全是「共 0 张」，用户只能得出「这个筛选项没用」的结论。
+ */
+const rowLevelFilterActive = computed(() => !!(
+  imageFilters.severity || imageFilters.defectType || imageFilters.resolution || searchKeyword.value.trim()
+))
+/** 用户手动切「显示全部相机」时不再隐藏空卡片 */
+const showAllCameras = ref(false)
+const matchedCameras = computed(() => filteredCameras.value.filter(cam => Number(cam.historyTotal || 0) > 0))
+const hiddenCount = computed(() => Math.max(0, filteredCameras.value.length - matchedCameras.value.length))
+const showHideEmpty = computed(() => rowLevelFilterActive.value && !showAllCameras.value)
+const displayCameras = computed(() => {
+  if (!showHideEmpty.value) return filteredCameras.value
+  // 命中多的排前面：哪台相机真正有这类缺陷，一眼能看到
+  return [...matchedCameras.value].sort((a, b) =>
+    (Number(b.historyTotal || 0) - Number(a.historyTotal || 0)) || ((b.latestSortTime || 0) - (a.latestSortTime || 0)))
+})
+const shownCameraCount = computed(() => displayCameras.value.length)
+/**
+ * 严重度候选带计数（2026-12-12）。
+ *
+ * <p>现场数据实测：362709 张图**全部**含 HIGH 缺陷，中/低恒为 0
+ * （`SUM(medium_count>0)=0`、`SUM(low_count>0)=0`）。
+ * 于是「严重度」下拉原本只有两种结果：HIGH = 全部，MEDIUM/LOW = 一条没有。
+ * 不加标注时用户选了中/低得到空白，同样会怀疑筛选坏了，所以把计数摆出来并对 0 项置灰。
+ *
+ * <p>计数取自当前 summaries 的 high/medium/low 汇总，天然跟随时间范围与顶栏范围。
+ */
+const severityTotals = computed(() => summaries.value.reduce((acc, summary) => {
+  acc.HIGH += Number(summary.highCount || 0)
+  acc.MEDIUM += Number(summary.mediumCount || 0)
+  acc.LOW += Number(summary.lowCount || 0)
+  return acc
+}, { HIGH: 0, MEDIUM: 0, LOW: 0 }))
+const severityOptions = computed(() => [
+  { value: 'HIGH', label: '高' },
+  { value: 'MEDIUM', label: '中' },
+  { value: 'LOW', label: '低' }
+].map(opt => ({ ...opt, count: severityTotals.value[opt.value] || 0 })))
 const cameraMatchesKeyword = (cam, keyword) => {
   const imageText = (cam.history || []).map(img => [img.fileName, img.originalFileName, img.captureTimeText, img.uploadTimeText, img.receiveTimeText].filter(Boolean).join(' ')).join(' ')
   const haystack = [cam.name, cam.station, cam.statusName, ...(cam.keys || []), imageText].filter(Boolean).join(' ').toLowerCase()
@@ -795,8 +866,19 @@ const removeChip = chip => {
  * 只显示「当前筛选条件下暂无」会让人以为相机坏了。
  */
 const emptyText = computed(() => {
-  if (selectedCameraCodes.value.length || searchKeyword.value.trim()) {
-    return `所选相机在 ${dateRange.value[0] || ''} ~ ${dateRange.value[1] || ''} 内没有图片记录，可扩大时间范围或清除筛选`
+  const range = `${dateRange.value[0] || ''} ~ ${dateRange.value[1] || ''}`
+  // 行级条件为空时，要指名是哪个条件筛空的，否则只看到「暂无」无从下手
+  if (rowLevelFilterActive.value) {
+    const conditions = [
+      imageFilters.defectType && `缺陷类型「${imageFilters.defectType}」`,
+      imageFilters.resolution && `分辨率 ${imageFilters.resolution}`,
+      imageFilters.severity && `严重度「${SEVERITY_LABEL[imageFilters.severity] || imageFilters.severity}」`,
+      searchKeyword.value.trim() && `关键字「${searchKeyword.value.trim()}」`
+    ].filter(Boolean).join(' + ')
+    return `${conditions} 在 ${range} 内没有命中记录，可扩大时间范围或清空条件`
+  }
+  if (selectedCameraCodes.value.length) {
+    return `所选相机在 ${range} 内没有图片记录，可扩大时间范围或清除筛选`
   }
   return '当前时间范围内暂无图像记录'
 })
@@ -949,6 +1031,8 @@ watch(filteredCameras, cams => {
   cams.forEach(cam => setHistoryPage(cam, historyPageOf(cam)))
   maybeAutoExpand(cams)
 })
+// 行级条件一旦全部清空，「显示全部」的开关也复位，避免下次筛选又带着旧状态
+watch(rowLevelFilterActive, active => { if (!active) showAllCameras.value = false })
 watch(previewVisible, visible => {
   if (!visible) {
     previewList.value = []
@@ -961,7 +1045,7 @@ defineExpose({ reload: loadData })
 </script>
 
 <style scoped>
-.image-records{display:flex;flex-direction:column;gap:16px}.page-header,.section-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}.page-header h2,.section-header h3{margin:0 0 4px;color:var(--color-text);font-weight:700}.page-header h2{font-size:22px}.section-header h3{font-size:16px}.page-header p,.section-header p{margin:0;color:var(--color-text-secondary);font-size:13px}.range-badge{font-size:12px;color:var(--color-text-secondary);background:var(--color-bg-page);border:1px solid var(--color-border);padding:6px 12px;border-radius:999px;white-space:nowrap;font-variant-numeric:tabular-nums}.more-link{font-size:13px;color:var(--color-primary);background:var(--color-primary-bg);padding:6px 12px;border-radius:999px;text-decoration:none;white-space:nowrap}.records-toolbar{display:flex;flex-direction:column;gap:10px;padding:12px 14px;background:var(--color-bg-card);border:1px solid var(--color-border);border-radius:14px}.filter-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}.filter-row--scope{border-bottom:1px dashed var(--color-border);padding-bottom:10px}.camera-select{width:290px;flex:none}.filter-row .image-search{flex:1 1 200px;min-width:160px}.date-range{width:250px;flex:none}.filter-sev{width:104px;flex:none}.filter-type{width:172px;flex:none}.filter-res{width:148px;flex:none}.toolbar-actions{display:flex;gap:8px;flex:none}.toolbar-summary{display:flex;align-items:center;gap:8px;margin-left:auto;color:var(--color-text-secondary);font-size:12px;white-space:nowrap}.toolbar-summary span,.image-total{padding:4px 10px;border-radius:999px;background:var(--color-bg-page);border:1px solid var(--color-border)}.filter-chips{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-top:10px;border-top:1px dashed var(--color-border)}.chips-label{font-size:12px;color:var(--color-text-placeholder);flex:none}.filter-chip{display:inline-flex;align-items:center;gap:5px;font-size:12px;line-height:1.5;padding:3px 9px;border-radius:999px;background:var(--color-primary-bg);color:var(--color-primary);border:1px solid transparent;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.filter-chip.is-readonly{background:var(--color-bg-page);color:var(--color-text-secondary);border-color:var(--color-border)}.chip-x{border:none;background:none;padding:0 2px;margin-left:1px;color:inherit;cursor:pointer;font-size:14px;line-height:1;opacity:.7}.chip-x:hover{opacity:1;color:var(--color-error-dark)}.chip-clear{border:none;background:none;padding:0;color:var(--color-primary);font-size:12px;cursor:pointer;text-decoration:underline}.cam-col{margin-bottom:16px}.cam-card{background:var(--color-bg-card);border-radius:14px;border:1px solid var(--color-border);overflow:hidden;transition:border-color .2s}.cam-card:hover{border-color:var(--color-primary-hover)}.cam-hd{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 18px;cursor:pointer;border-bottom:1px solid var(--color-bg-subtle)}.cam-hd:hover{background:var(--color-bg-page)}.cam-hd-left,.cam-hd-right{display:flex;align-items:center;gap:10px;min-width:0}.cam-hd-left{flex:1}.cam-name{color:var(--color-text);font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cam-station,.cam-expand-icon,.image-total{color:var(--color-text-secondary);font-size:12px;white-space:nowrap}
+.image-records{display:flex;flex-direction:column;gap:16px}.page-header,.section-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}.page-header h2,.section-header h3{margin:0 0 4px;color:var(--color-text);font-weight:700}.page-header h2{font-size:22px}.section-header h3{font-size:16px}.page-header p,.section-header p{margin:0;color:var(--color-text-secondary);font-size:13px}.range-badge{font-size:12px;color:var(--color-text-secondary);background:var(--color-bg-page);border:1px solid var(--color-border);padding:6px 12px;border-radius:999px;white-space:nowrap;font-variant-numeric:tabular-nums}.more-link{font-size:13px;color:var(--color-primary);background:var(--color-primary-bg);padding:6px 12px;border-radius:999px;text-decoration:none;white-space:nowrap}.records-toolbar{display:flex;flex-direction:column;gap:10px;padding:12px 14px;background:var(--color-bg-card);border:1px solid var(--color-border);border-radius:14px}.filter-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}.filter-row--scope{border-bottom:1px dashed var(--color-border);padding-bottom:10px}.camera-select{width:290px;flex:none}.filter-row .image-search{flex:1 1 200px;min-width:160px}.date-range{width:250px;flex:none}.filter-sev{width:104px;flex:none}.filter-type{width:172px;flex:none}.filter-res{width:148px;flex:none}.toolbar-actions{display:flex;gap:8px;flex:none}.toolbar-summary{display:flex;align-items:center;gap:8px;margin-left:auto;color:var(--color-text-secondary);font-size:12px;white-space:nowrap}.toolbar-summary span,.image-total{padding:4px 10px;border-radius:999px;background:var(--color-bg-page);border:1px solid var(--color-border)}.filter-chips{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-top:10px;border-top:1px dashed var(--color-border)}.chips-label{font-size:12px;color:var(--color-text-placeholder);flex:none}.filter-chip{display:inline-flex;align-items:center;gap:5px;font-size:12px;line-height:1.5;padding:3px 9px;border-radius:999px;background:var(--color-primary-bg);color:var(--color-primary);border:1px solid transparent;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.filter-chip.is-readonly{background:var(--color-bg-page);color:var(--color-text-secondary);border-color:var(--color-border)}.chip-x{border:none;background:none;padding:0 2px;margin-left:1px;color:inherit;cursor:pointer;font-size:14px;line-height:1;opacity:.7}.chip-x:hover{opacity:1;color:var(--color-error-dark)}.chip-clear{border:none;background:none;padding:0;color:var(--color-primary);font-size:12px;cursor:pointer;text-decoration:underline}.match-hint{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 14px;border-radius:12px;background:var(--color-primary-bg);border:1px solid var(--color-primary-lighter);font-size:13px}.match-hint-main{color:var(--color-primary);font-weight:600}.match-hint-sub{color:var(--color-text-secondary);font-size:12px}.match-hint-toggle{margin-left:auto;border:none;background:none;padding:0;color:var(--color-primary);font-size:12px;cursor:pointer;text-decoration:underline}.cam-col{margin-bottom:16px}.cam-card{background:var(--color-bg-card);border-radius:14px;border:1px solid var(--color-border);overflow:hidden;transition:border-color .2s}.cam-card:hover{border-color:var(--color-primary-hover)}.cam-hd{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 18px;cursor:pointer;border-bottom:1px solid var(--color-bg-subtle)}.cam-hd:hover{background:var(--color-bg-page)}.cam-hd-left,.cam-hd-right{display:flex;align-items:center;gap:10px;min-width:0}.cam-hd-left{flex:1}.cam-name{color:var(--color-text);font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cam-station,.cam-expand-icon,.image-total{color:var(--color-text-secondary);font-size:12px;white-space:nowrap}
 /* ★ 2026-11-20：相机编号用等宽字体（它是编码，不是文字）；维度标签用浅底色区分 */
 .cam-code{color:var(--color-text-secondary);font-size:12px;white-space:nowrap;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .cam-dim{color:var(--color-text-secondary);font-size:12px;white-space:nowrap;padding:2px 8px;border-radius:999px;background:var(--color-bg-page);border:1px solid var(--color-border)}.cam-status{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:700;padding:2px 9px;border-radius:999px;white-space:nowrap}.st-dot{width:6px;height:6px;border-radius:50%}.st-running{color:var(--color-success-strong);background:var(--color-success-bg)}.st-running .st-dot{background:var(--color-success-light)}.st-stopped{color:var(--color-text-muted);background:var(--color-bg-subtle)}.st-stopped .st-dot{background:var(--color-text-secondary)}.st-standby{color:var(--color-warning-text);background:var(--color-warning-bg)}.st-standby .st-dot{background:var(--color-warning)}.st-fault{color:var(--color-error-dark);background:var(--color-error-bg)}.st-fault .st-dot{background:var(--color-error-light)}.st-offline{color:var(--color-text-secondary);background:var(--color-bg-subtle)}.st-offline .st-dot{background:var(--color-text-placeholder)}.severity-pill{font-size:12px;padding:2px 8px;border-radius:999px;font-weight:700}.severity-pill.high{color:var(--color-error-dark);background:var(--color-error-bg)}.severity-pill.medium{color:var(--color-warning-text);background:var(--color-warning-bg)}.severity-pill.low{color:var(--color-primary-active);background:var(--color-primary-lighter)}.cam-body{padding:14px 18px}.thumb-none{font-size:12px;color:var(--color-text-placeholder);padding:2px 0}.thumb-label{color:var(--color-text-secondary);font-size:12px;margin-bottom:10px}.thumb-row{display:flex;gap:8px;flex-wrap:wrap}.thumb-item{cursor:pointer}.thumb-img-wrap{width:96px;height:72px;border-radius:8px;border:1px solid var(--color-border);background:var(--color-bg-page);position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;color:var(--color-border-light)}.thumb-img-wrap img{width:100%;height:100%;object-fit:cover;transition:transform .2s}.thumb-img-wrap:hover img{transform:scale(1.08)}.thumb-placeholder{font-size:12px;color:var(--color-text-placeholder)}.thumb-placeholder.invalid{color:var(--color-warning-text);background:var(--color-warning-bg-soft);width:100%;height:100%;display:flex;align-items:center;justify-content:center}.thumb-severity{position:absolute;right:4px;bottom:4px;color:var(--color-white);font-size:11px;line-height:1;padding:3px 6px;border-radius:4px}.thumb-severity.high{background:var(--color-error-light)}.thumb-severity.medium{background:var(--color-warning)}.thumb-severity.low{background:var(--color-primary-hover)}.empty-thumb{cursor:default;font-size:20px}.cam-history{padding:0 18px 16px}.history-divider{height:1px;background:var(--color-bg-subtle);margin-bottom:14px}.history-title{font-size:13px;font-weight:700;color:var(--color-neutral-700);margin-bottom:10px}.history-title span{color:var(--color-text-placeholder);font-weight:400}.hist-thumb{width:42px;height:32px;border-radius:6px;overflow:hidden;border:1px solid var(--color-border);background:var(--color-bg-page);display:flex;align-items:center;justify-content:center;cursor:pointer}.hist-thumb img{width:100%;height:100%;object-fit:cover}.pager{margin-top:12px;justify-content:center}.preview-content{display:flex;flex-direction:column;gap:16px}.preview-img-wrap{position:relative;min-height:320px;max-height:520px;background:var(--color-text);border-radius:12px;overflow:hidden;display:flex;align-items:center;justify-content:center}.preview-img-wrap img{max-width:100%;max-height:520px;object-fit:contain}.preview-nav{position:absolute;top:50%;z-index:2;transform:translateY(-50%);width:40px;height:40px;border:none;background:rgba(255,255,255,.9);color:var(--color-text);font-size:24px;font-weight:800;box-shadow:0 6px 18px rgba(15,23,42,.22)}.preview-nav.prev{left:14px}.preview-nav.next{right:14px}.preview-zoom{position:absolute;right:14px;top:12px;z-index:3;background:rgba(255,255,255,.94);border-color:rgba(148,163,184,.6);color:var(--color-text);font-weight:600;box-shadow:0 4px 12px rgba(15,23,42,.2)}.preview-zoom:hover{background:var(--color-bg-card);color:var(--color-primary);border-color:var(--color-primary)}.preview-zoom-icon{font-size:14px;line-height:1;margin-right:2px}.preview-img-wrap img{cursor:zoom-in}.preview-counter{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);z-index:2;padding:4px 10px;border-radius:999px;background:rgba(15,23,42,.72);color:var(--color-white);font-size:12px;font-weight:700}.preview-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:32px;color:var(--color-text-secondary);text-align:center;background:var(--color-bg-page);width:100%;min-height:320px}.preview-empty strong{color:var(--color-text-regular);font-size:15px}.preview-empty span{max-width:520px;font-size:13px;line-height:1.6}.preview-info-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.info-item{display:flex;gap:8px;padding:9px 12px;background:var(--color-bg-page);border-radius:8px;min-width:0}.info-item span{color:var(--color-text-secondary);font-size:12px;flex:none}.info-item strong{color:var(--color-neutral-900);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.defect-table{margin-top:2px}@media (max-width:1280px){.cam-hd{align-items:flex-start;flex-direction:column}.preview-info-grid{grid-template-columns:1fr}}@media (max-width:900px){.records-toolbar{gap:10px}.filter-row--scope{align-items:stretch;flex-direction:column}.camera-select,.filter-row .image-search,.date-range{width:100%;flex:1 1 auto}.toolbar-summary{margin-left:0}}
