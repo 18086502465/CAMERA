@@ -172,7 +172,7 @@ com.wms
 
 每域分层：`api/`（Controller + DTO/VO）→ `app/`（应用服务、事件、跨域端口）→ `domain/model/`（被动实体）→ `infra/`（`mapper/` MyBatis-Plus + `repository/` JdbcTemplate + `task/`）。层不齐是既有状态：`defect` 没有 `domain/`，`system` 没有 `app/` —— 别为了"整齐"新建空层。
 
-规模参考（2026-12-02 实测）：**190** 个 Java 文件、**30** 个 Controller、16 个 Repository / 17 个 Mapper、**47** 个测试类 / **352** 个 `@Test` 用例；端点数以 `docs/接口文档.md` 的生成结果为准，不在文档里硬编码。文档里若见 178 文件 / 256 用例（2026-11-18）或 151 文件 / 134 端点 / 79 用例（DDD 定稿时），都是旧值。新增测试类见 §改代码前必须知道的纪律（H1–H4 高危修复的三份契约测试）。
+规模参考（**2026-12-12 实测**）：**228** 个 Java 文件、**37** 个 Controller、**73** 个测试类 / **528** 个 `@Test` 用例（`mvn -B test` 实跑结果）；端点数以 `docs/接口文档.md` 的生成结果为准，不在文档里硬编码。文档里若见 190 文件 / 30 Controller / 47 测试类 / 352 用例（2026-12-02）、178 文件 / 256 用例（2026-11-18）或 151 文件 / 134 端点 / 79 用例（DDD 定稿时），都是旧值。新增测试类见 §改代码前必须知道的纪律（H1–H4 高危修复的三份契约测试）。
 
 ### ArchUnit 三条铁律（`com.wms.arch.ArchitectureTest`）
 
@@ -301,7 +301,11 @@ regenerate(ADMIN) / export。失败落 `DAILY_REPORT_FAILED` 告警，成功自�
 `image_path` 100% 重叠（同一批 jpg），Java 侧一旦顺手 `file.delete()`，记录留 730 天而文件 30 天就没了，
 必然批量裂图。2026-11-07 已移除该删除循环并加回归测试（`DataCleanupTaskImageTest`），别加回来。
 
-`sys_data_retention_policy` 表代码从不读，改它不生效；真实保留期硬编码在 `DataCleanupTask`（02:00）和 `cleanup-defect-images.sh`（03:30）。
+`sys_data_retention_policy` 表**不是孤儿表**（2026-12-12 核实，修正了此前"代码从不读"的错误描述）：
+`SystemSettingsRepository` 有 4 处方法读写它（查询列表 / UPDATE / `ensureTable` 建表 / 默认策略初始化），
+前端入口是 `views/system/SystemSettings.vue`。**但它只做展示与配置记录，不驱动真实保留期** ——
+真实保留期硬编码在 `DataCleanupTask`（02:00）和 `cleanup-defect-images.sh`（03:30），
+所以改这张表**不会改变任何清理行为**，别以为调它就能改保留天数。
 
 ### 认证与权限
 
@@ -318,9 +322,16 @@ regenerate(ADMIN) / export。失败落 `DAILY_REPORT_FAILED` 告警，成功自�
 |---|---|
 | `POST /api/v1/camera/status/heartbeat` | 调 `CameraTokenVerifier`，按 `cfg_camera_token` 比对 |
 | `POST /api/v1/inspection/batch-upload` | 同上 |
-| `POST /api/v1/defect-images/upload` | **只校验 `Authorization` 以 `Bearer ` 开头，从不比对令牌** |
+| `POST /api/v1/defect-images/upload` | **已修复**（2026-12-12 核实）：现调 `CameraTokenVerifier.verify(token, deviceId)`，与心跳同一口径 |
 
-第三行是**已知安全缺口**（现场 4.4 万张图走这条通道）：任何非空 Bearer 串 + 合法 `X-Device-Id` 即可写图片、写缺陷框、污染统计与良率口径。修法与回归见 `docs/相机设备接口协议.md` §8.3 缺口 1；修复前不得对外暴露 8091。另注意默认 `camera.token.strict=false`，未配令牌的相机会被放行并只记 WARN——「没报错」不等于「鉴权已生效」。新增管理端点必须同改三处：`SecurityConfig` 路径规则、Controller `@PreAuthorize`、`verify.sh` 回归项。
+第三行**曾是已知安全缺口**（只校验 `Bearer ` 前缀、从不比对令牌，现场 4.4 万张图走这条通道），
+**代码已修复**：`DefectImageController` 现走 `CameraTokenVerifier`，缺 `Authorization`/`X-Device-Id` 返回
+422 `AUTH_DEVICE_UNAUTHORIZED`，令牌不匹配返回 403。修复说明见该类 46–83 行注释。
+
+> ⚠️ **修复不等于风险消失**：默认 `camera.token.strict=false`，未在 `cfg_camera_token` 配令牌的相机
+> 仍会被放行并只记 WARN —— 现场该表目前为空，**等于鉴权对未配令牌的相机不生效**。
+> 「没报错」不等于「鉴权已生效」，交付前须确认 `cfg_camera_token` 已按相机逐台配置。
+> 新增管理端点必须同改三处：`SecurityConfig` 路径规则、Controller `@PreAuthorize`、`verify.sh` 回归项。
 
 ### 告警体系（2026-12-08 起）
 
@@ -329,7 +340,7 @@ regenerate(ADMIN) / export。失败落 `DAILY_REPORT_FAILED` 告警，成功自�
 - **铁律**：新增告警先问「被监控对象不说话时谁来报」。判定依赖对象自身上报的（心跳、上传），必须配服务端独立巡检；告警写库吞 `DataAccessException` 只记 WARN，必须另落本地文件/journal。
 - **阈值真源**：`sys_alert_rule`（`09_alert_rules.sql` 初始化），yml 里的旧值仅兜底。现场改阈值走异常中心规则面板，不改代码。静默期事件照常入库，`is_silenced=1`，列表显示「静默中」。
 - **已接 P0**：心跳离线（5 分钟，扫 `camera_status`）、数据断流（同时段基线 10%，样本 < 30 不判）、未建档设备（1 小时被拒 3 次）、令牌缺失（每日汇总）。失败率巡检阈值也已改为读规则表。
-- 新增 SQL 补丁必须同步 `build-release.sh` 的 `REQUIRED_SQL`（当前 01→12 共 12 份）；新增配置键必须同步 `installer/templates/application.yml`。
+- 新增 SQL 补丁必须同步 `build-release.sh` 的 `REQUIRED_SQL`（**2026-12-12 实测：01→19 共 19 份**，`sql/deploy/` 下实际文件数也是 19；此前文档写的"01→12 共 12 份"已过时）；新增配置键必须同步 `installer/templates/application.yml`。
 
 ## 前端架构
 
@@ -447,7 +458,7 @@ Element Plus 的 value 绑定与 password 类型输入静默失效）。
 | `docs/踩坑速查.md` | **改任何东西之前**；**28 节**真实事故与根因（逐节累加，编号只增不改；§27 = H1–H4 高危修复四坑，§28 = 逻辑删产线撞唯一键复活） |
 | `docs/架构说明.md` | 分层规则、依赖铁律、关键机制（本文件 §后端架构 的精简版来源） |
 | `docs/部署与运维手册.md` | 安装、增量/全量升级、备份恢复、故障排查 |
-| `docs/相机设备接口协议.md` | 改设备端接口 / 鉴权；**§8.3 记着当前已知安全缺口** |
+| `docs/相机设备接口协议.md` | 改设备端接口 / 鉴权；§8.3 记着三个缺口，**其中缺口 1（图片上传鉴权）已于 2026-12-12 核实为已修复**，缺口 2/3 仍在 |
 
 其余：`docs/模块设计.md`（每域类清单）、`docs/接口文档.md`（端点清单，`gen_api_doc.py` 生成勿手改）、
 `docs/配置项清单.md`、`docs/使用说明.md`、`docs/服务器授权设计.md`、`docs/服务器文件布局.md`、
