@@ -2,6 +2,7 @@ package com.wms.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wms.analytics.api.LineAnalyticsController;
+import com.wms.analytics.app.DailyAggregationService;
 import com.wms.analytics.infra.repository.AnalyticsAggregationRepository;
 import com.wms.analytics.infra.repository.AnalyticsDashboardRepository;
 import com.wms.analytics.infra.repository.LineAnalyticsQueryRepository;
@@ -69,6 +70,52 @@ class P3Batch4ContractTest {
 
     @InjectMocks
     private LineAnalyticsController controller;
+
+    /**
+     * 真实的聚合服务 + mock 仓储（2026-12-12）。
+     *
+     * <p>聚合逻辑从 Controller 下沉到 {@code DailyAggregationService} 后，
+     * 若把 service 也 mock 掉，这些用例就只剩「转发验证」，测不出
+     * 「调度配置读取 / 分页归一化 / 任务不存在判定」的真实口径。</p>
+     *
+     * <p>因此这里用真实 service，只把三个依赖替换成测试替身：</p>
+     * <ul>
+     *   <li>仓储 = mock（各用例自行 stub）；</li>
+     *   <li>执行器 = {@code Runnable::run}（同步执行，测试里不要后台线程，
+     *       否则 {@code submitDailyAggregation} 的异步分支无法断言）；</li>
+     *   <li>事务管理器 = mock（这几个用例不触发写事务，{@code TransactionTemplate}
+     *       只在真正 execute 时才用到它）。</li>
+     * </ul>
+     */
+    @org.junit.jupiter.api.BeforeEach
+    void injectDailyAggregationService() {
+        DailyAggregationService service = new DailyAggregationService(
+                aggregationRepository,
+                synchronousExecutor(),
+                org.mockito.Mockito.mock(org.springframework.transaction.PlatformTransactionManager.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "dailyAggregationService", service);
+    }
+
+    /**
+     * 同步执行器：{@code submit(task)} 当场跑完再返回。
+     *
+     * <p>不能直接用 lambda —— {@code ExecutorService} 有多个抽象方法，不是函数式接口。
+     * 用 mock 只拦 {@code submit(Runnable)}，其余方法不会被调用。</p>
+     *
+     * <p>同步执行是这几个用例的关键：原有断言依赖「提交后立刻能查到任务状态」，
+     * 若真起后台线程，断言会与执行竞态、偶发失败。</p>
+     */
+    private static java.util.concurrent.ExecutorService synchronousExecutor() {
+        java.util.concurrent.ExecutorService executor =
+                org.mockito.Mockito.mock(java.util.concurrent.ExecutorService.class);
+        // lenient：只有走聚合提交分支的用例才会用到 submit，
+        // 其余用例（metadata / line-summary / 看板 CRUD）根本不提交 → 严格模式会误判为「多余 stub」
+        org.mockito.Mockito.lenient().doAnswer(invocation -> {
+            invocation.getArgument(0, Runnable.class).run();
+            return null;
+        }).when(executor).submit(org.mockito.ArgumentMatchers.any(Runnable.class));
+        return executor;
+    }
 
     private MockMvc mvc() {
         // ★ 2026-11-19：注册全局异常处理器 —— 生产环境它是 @RestControllerAdvice（全局生效），

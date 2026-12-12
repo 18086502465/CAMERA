@@ -2,6 +2,7 @@ package com.wms.analytics.api;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.wms.analytics.app.DailyAggregationService;
 import com.wms.analytics.app.DefectImageSummaryFastAggregator;
 import com.wms.analytics.infra.repository.AnalyticsAggregationRepository;
 import com.wms.analytics.infra.repository.AnalyticsDashboardRepository;
@@ -20,9 +21,6 @@ import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.*;
 
 import java.io.ByteArrayOutputStream;
@@ -34,10 +32,6 @@ import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 产线统计 P0 接口。
@@ -109,8 +103,6 @@ public class LineAnalyticsController {
             .ofPattern("uuuu-MM-dd HH:mm:ss")
             .withResolverStyle(java.time.format.ResolverStyle.STRICT);
     private static final int DAILY_AGGREGATION_THRESHOLD_DAYS = 3;
-    /** 近期窗口自动刷新天数：必须覆盖「日聚合阈值」，否则 3 天窗查询会落到未物化的日期上 */
-    private static final int RECENT_REFRESH_WINDOW_DAYS = DAILY_AGGREGATION_THRESHOLD_DAYS;
     /**
      * 默认视图预热间隔（2026-11-25 诊断 O-2）。
      *
@@ -122,18 +114,10 @@ public class LineAnalyticsController {
     private static final long SUMMARY_WARMUP_INTERVAL_MS = 25_000L;
     /** 每分钟第 45 秒起开始预热下一分钟的缓存键 */
     private static final int SUMMARY_WARMUP_NEXT_MINUTE_AFTER_SECOND = 45;
-    /** 近期窗口刷新间隔（与 @Scheduled 的 fixedDelay 保持一致，仅用于日志/说明） */
-    private static final long RECENT_REFRESH_INTERVAL_MS = 5 * 60 * 1000L;
-    /** 查询侧发现聚合落后时，触发后台补齐的最小间隔（防止高频轮询把重建打成风暴） */
-    private static final long STALE_TRIGGER_MIN_INTERVAL_MS = 10 * 60 * 1000L;
-    /** 孤儿聚合行清理的最小间隔（全表 DELETE + JOIN，很重，不能跟着查询跑） */
-    private static final long ORPHAN_PURGE_MIN_INTERVAL_MS = 60 * 60 * 1000L;
-    /**
-     * 日聚合「失败重试」的最小间隔（NEW-01，2026-11-06）。
-     * 成功时靠 {@code lastRunDate} 拦住当天重复执行；这个节流只对「还没成功」生效，
-     * 防止一个持续失败的任务每分钟都把单线程执行器占满。
-     */
-    private static final long SCHEDULED_RETRY_INTERVAL_MS = 10 * 60 * 1000L;
+    // 2026-12-12：RECENT_REFRESH_WINDOW_DAYS / RECENT_REFRESH_INTERVAL_MS /
+    //   STALE_TRIGGER_MIN_INTERVAL_MS / ORPHAN_PURGE_MIN_INTERVAL_MS /
+    //   SCHEDULED_RETRY_INTERVAL_MS 已随聚合逻辑迁至 DailyAggregationService，
+    //   对外暴露的三个值改为读 DailyAggregationService 的公开常量。
     /** line-summary 响应短缓存：TTL 60s（前端 30s 轮询可命中一半以上），容量按并发筛选组合封顶 */
     private static final long SUMMARY_CACHE_TTL_MS = 60 * 1000L;
     private static final int SUMMARY_CACHE_MAX_ENTRIES = 64;
@@ -146,11 +130,17 @@ public class LineAnalyticsController {
     private static final String TREND_DAY_BUCKET = "DATE_FORMAT(f.capture_time,'%Y-%m-%d')";
     private static final int TREND_DAILY_BUCKET_THRESHOLD_DAYS = 3;
     private final ObjectMapper objectMapper = new ObjectMapper();
-    private final ExecutorService aggregationExecutor = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "analytics-daily-aggregation");
-        t.setDaemon(true);
-        return t;
-    });
+
+    /**
+     * 日聚合应用服务（2026-12-12 从本类迁出）。
+     *
+     * <p>原在本类的 {@code @Scheduled} 定时任务、单线程执行器、{@code TransactionTemplate}
+     * 与 4 个节流状态字段，已全部下沉到 {@link com.wms.analytics.app.DailyAggregationService}
+     * 与 {@link com.wms.analytics.infra.task.DailyAggregationTask}（规范 N1 §5.1 铁律④）。
+     * 本类只保留 HTTP 编排：解析参数 → 调服务 → 封装 {@code ResultVO}。</p>
+     */
+    @Autowired
+    private DailyAggregationService dailyAggregationService;
 
     /**
      * line-summary 短缓存（v3 H-2 / PERF-03）。
@@ -166,37 +156,10 @@ public class LineAnalyticsController {
     private final TtlCache<String, Map<String, Object>> summaryCache =
             new TtlCache<>(SUMMARY_CACHE_TTL_MS, SUMMARY_CACHE_MAX_ENTRIES);
 
-    /** 近期窗口刷新是否在跑（单线程执行器排队时不再重复提交） */
-    private final AtomicBoolean recentRefreshInFlight = new AtomicBoolean(false);
-    /** 上次「查询发现落后 → 触发后台补齐」的时间戳 */
-    private final AtomicLong lastStaleTriggerAt = new AtomicLong(0L);
-    /** 上次孤儿聚合行清理时间戳 */
-    private final AtomicLong lastOrphanPurgeAt = new AtomicLong(0L);
-    /** 上次「每日聚合」提交时间戳（NEW-01：失败重试节流） */
-    private final AtomicLong lastScheduledSubmitAt = new AtomicLong(0L);
-    /** 上次近期窗口刷新完成时间（供 /aggregation/schedule 暴露给运维） */
-    private volatile long lastRecentRefreshAt = 0L;
-    /** 「源表为空 → 跳过日聚合」只在本次进程内提示一次，避免 5 分钟一条刷屏 */
-    private final AtomicBoolean emptySourceNoticeLogged = new AtomicBoolean(false);
-
-    @Autowired
-    private PlatformTransactionManager transactionManager;
-
-    private TransactionTemplate txTemplate;
-
-    /** 懒建 TransactionTemplate（避免构造期依赖注入顺序问题） */
-    private TransactionTemplate txTemplate() {
-        TransactionTemplate template = this.txTemplate;
-        if (template == null) {
-            synchronized (this) {
-                if (this.txTemplate == null) {
-                    this.txTemplate = new TransactionTemplate(transactionManager);
-                }
-                template = this.txTemplate;
-            }
-        }
-        return template;
-    }
+    // 2026-12-12：以下并发状态与台账字段已随聚合逻辑迁出至 DailyAggregationService ——
+    //   recentRefreshInFlight / lastStaleTriggerAt / lastOrphanPurgeAt /
+    //   lastScheduledSubmitAt / lastRecentRefreshAt / emptySourceNoticeLogged /
+    //   transactionManager / txTemplate()。读写入口改为 dailyAggregationService.getLastRecentRefreshAt()。
 
     @GetMapping("/metadata")
     public ResultVO<Map<String, Object>> metadata() {
@@ -609,7 +572,8 @@ public class LineAnalyticsController {
             //   这种情况交给 5 分钟刷新任务（它每次都会重建近期窗口，源表有数据就会自动接上），
             //   历史区间则由运维显式调用 /aggregation/daily/run。
             boolean submitted = watermark != null
-                    && requestAsyncAggregation(start.toLocalDate(), end.toLocalDate(), factoryId, aggLineId);
+                    && dailyAggregationService.requestAsyncAggregation(
+                            start.toLocalDate(), end.toLocalDate(), factoryId, aggLineId);
             data.put("aggregationMessage", "日聚合表最新水位为 " + (watermark == null ? "无数据" : watermark.toString())
                     + "，落后于查询区间末 " + expectEnd + "；本次结果仅含已物化部分。"
                     + (submitted
@@ -1441,8 +1405,6 @@ public class LineAnalyticsController {
     }
     @PostMapping("/aggregation/daily/run")
     public ResultVO<Map<String, Object>> runDailyAggregation(@RequestBody(required = false) Map<String, Object> body) {
-        aggregationRepository.ensureDailyAggregationTables();
-        aggregationRepository.ensureAggregationJobTable();
         Map<String, Object> payload = body == null ? new LinkedHashMap<>() : body;
         LocalDate startDate = parseDate(firstNonBlank(strOrNull(payload.get("startDate")), strOrNull(payload.get("startTime"))), LocalDate.now().minusDays(7));
         LocalDate endDate = parseDate(firstNonBlank(strOrNull(payload.get("endDate")), strOrNull(payload.get("endTime"))), LocalDate.now());
@@ -1451,30 +1413,30 @@ public class LineAnalyticsController {
         }
         Long factoryId = longOrNull(payload.get("factoryId"));
         Long lineId = longOrNull(payload.get("lineId"));
-        return ResultVO.success(submitDailyAggregation(startDate, endDate, factoryId, lineId, "MANUAL", null));
+        // 建表检查与任务提交都在 service 内完成（含 ensureDailyAggregationTables / ensureAggregationJobTable）
+        return ResultVO.success(dailyAggregationService
+                .submitDailyAggregation(startDate, endDate, factoryId, lineId, "MANUAL", null));
     }
 
     @GetMapping("/aggregation/schedule")
     public ResultVO<Map<String, Object>> aggregationSchedule() {
-        aggregationRepository.ensureAggregationScheduleTable();
-        Map<String, Object> data = findAggregationSchedule();
+        Map<String, Object> data = dailyAggregationService.findAggregationSchedule();
         // v3 H-1：把「数据新鲜度」一并暴露给运维 —— 改造后查询不再自动重建，
         // 现场若看到水位落后，可据此判断是定时任务没跑还是数据源本身没数据。
         LocalDate watermark = aggregationRepository.latestQualityDay();
         data.put("qualityWatermark", watermark == null ? null : watermark.toString());
-        long refreshedAt = lastRecentRefreshAt;
+        long refreshedAt = dailyAggregationService.getLastRecentRefreshAt();
         data.put("lastRecentRefreshAt", refreshedAt == 0 ? null
                 : java.time.LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(refreshedAt),
                         java.time.ZoneId.systemDefault()).format(DT));
-        data.put("recentRefreshIntervalMinutes", RECENT_REFRESH_INTERVAL_MS / 60000);
-        data.put("recentRefreshWindowDays", RECENT_REFRESH_WINDOW_DAYS);
+        data.put("recentRefreshIntervalMinutes", DailyAggregationService.RECENT_REFRESH_INTERVAL_MS / 60000);
+        data.put("recentRefreshWindowDays", DailyAggregationService.RECENT_REFRESH_WINDOW_DAYS);
         data.put("summaryCacheTtlSeconds", SUMMARY_CACHE_TTL_MS / 1000);
         return ResultVO.success(data);
     }
 
     @PutMapping("/aggregation/schedule")
     public ResultVO<Map<String, Object>> updateAggregationSchedule(@RequestBody(required = false) Map<String, Object> body) {
-        aggregationRepository.ensureAggregationScheduleTable();
         Map<String, Object> payload = body == null ? new LinkedHashMap<>() : body;
         int enabled = boolVal(payload.get("enabled"), true) ? 1 : 0;
         String scheduleTime = firstNonBlank(strOrNull(payload.get("scheduleTime")), "02:00");
@@ -1482,384 +1444,39 @@ public class LineAnalyticsController {
         int lookbackDays = Math.max(1, Math.min(365, intVal(payload.get("lookbackDays"), 7)));
         Long factoryId = longOrNull(payload.get("factoryId"));
         Long lineId = longOrNull(payload.get("lineId"));
-        aggregationRepository.updateAggregationSchedule(enabled, time.toString(), lookbackDays, factoryId, lineId);
-        return ResultVO.success(findAggregationSchedule());
+        dailyAggregationService.updateAggregationSchedule(enabled, time.toString(), lookbackDays, factoryId, lineId);
+        return ResultVO.success(dailyAggregationService.findAggregationSchedule());
     }
 
     @GetMapping("/aggregation/jobs")
     public ResultVO<Map<String, Object>> aggregationJobs(@RequestParam(required = false, defaultValue = "1") Integer page,
                                                          @RequestParam(required = false, defaultValue = "10") Integer pageSize,
                                                          @RequestParam(required = false) String status) {
-        aggregationRepository.ensureAggregationJobTable();
         int p = Math.max(1, page == null ? 1 : page);
         int size = Math.max(5, Math.min(100, pageSize == null ? 10 : pageSize));
-        List<Object> params = new ArrayList<>();
-        String where = "";
-        if (status != null && !status.trim().isEmpty()) {
-            where = " WHERE status = ? ";
-            params.add(status.trim().toUpperCase(Locale.ROOT));
-        }
-        return ResultVO.success(aggregationRepository.queryAggregationJobs(status, p, size));
+        return ResultVO.success(dailyAggregationService.queryAggregationJobs(status, p, size));
     }
 
     @GetMapping("/aggregation/jobs/{id}")
     public ResultVO<Map<String, Object>> aggregationJobDetail(@PathVariable Long id) {
-        aggregationRepository.ensureAggregationJobTable();
-        Map<String, Object> job = findAggregationJob(id);
+        Map<String, Object> job = dailyAggregationService.findAggregationJob(id);
         if (job.isEmpty()) return ResultVO.fail("聚合任务不存在");
         return ResultVO.success(job);
     }
 
     @PostMapping("/aggregation/jobs/{id}/retry")
     public ResultVO<Map<String, Object>> retryAggregationJob(@PathVariable Long id) {
-        aggregationRepository.ensureDailyAggregationTables();
-        aggregationRepository.ensureAggregationJobTable();
-        Map<String, Object> job = findAggregationJob(id);
+        Map<String, Object> job = dailyAggregationService.findAggregationJob(id);
         if (job.isEmpty()) return ResultVO.fail("聚合任务不存在");
         LocalDate startDate = parseDate(strOrNull(job.get("startDate")), LocalDate.now().minusDays(7));
         LocalDate endDate = parseDate(strOrNull(job.get("endDate")), LocalDate.now());
-        return ResultVO.success(submitDailyAggregation(startDate, endDate, longOrNull(job.get("factoryId")), longOrNull(job.get("lineId")), "RETRY", id));
+        return ResultVO.success(dailyAggregationService.submitDailyAggregation(startDate, endDate,
+                longOrNull(job.get("factoryId")), longOrNull(job.get("lineId")), "RETRY", id));
     }
 
     @GetMapping("/aggregation/jobs/recent")
     public ResultVO<List<Map<String, Object>>> recentAggregationJobs() {
-        aggregationRepository.ensureAggregationJobTable();
-        return ResultVO.success(aggregationRepository.queryRecentAggregationJobs());
-    }
-
-    /**
-     * 每日聚合调度检查（每分钟看一眼是否到点）。
-     *
-     * <p><b>NEW-01（2026-11-06 v5 评审）：<code>lastRunDate</code> 不再在提交后立即写。</b>
-     * 改造前是「submit（异步）→ 立刻 updateLastRun(today)」，
-     * 任务在后台 FAILED 时 lastRunDate 已经是今天 → <b>当天不会再重试</b>，
-     * 而 H-1 已拆掉「查询时同步重建」这条自愈通道，一次瞬时故障就是当天数据永久缺口。
-     *
-     * <p>现在：由 {@link #submitDailyAggregation} 在任务<b>成功后</b>回写 lastRunDate；
-     * 失败则保持为空，下一分钟自然重试 —— 但加 10 分钟节流，
-     * 避免一个持续失败的任务每分钟都把整条单线程执行器占住。
-     *
-     * <p>另：原 {@code catch (Exception ignored)} 会把「表不存在」「口令失效」这类
-     * 调度侧故障完全吞掉，本轮改为 ERROR 级日志（这是排查当日数据缺口的唯一线索）。
-     */
-    @Scheduled(fixedDelay = 60000)
-    public void runScheduledDailyAggregationIfNeeded() {
-        try {
-            aggregationRepository.ensureAggregationScheduleTable();
-            Map<String, Object> cfg = findAggregationSchedule();
-            if (!boolVal(cfg.get("enabled"), true)) return;
-            LocalTime scheduleTime = parseScheduleTime(strOrNull(cfg.get("scheduleTime")));
-            LocalDate today = LocalDate.now();
-            String lastRunDate = strOrNull(cfg.get("lastRunDate"));
-            if (LocalTime.now().isBefore(scheduleTime) || today.toString().equals(lastRunDate)) return;
-            // 失败重试节流：成功后 lastRunDate 已写入，此处只对「还没成功」的情况生效
-            long now = System.currentTimeMillis();
-            long lastSubmit = lastScheduledSubmitAt.get();
-            if (now - lastSubmit < SCHEDULED_RETRY_INTERVAL_MS) return;
-            if (!lastScheduledSubmitAt.compareAndSet(lastSubmit, now)) return;
-            int lookbackDays = Math.max(1, Math.min(365, intVal(cfg.get("lookbackDays"), 7)));
-            LocalDate startDate = today.minusDays(lookbackDays - 1L);
-            submitDailyAggregation(startDate, today, longOrNull(cfg.get("factoryId")), longOrNull(cfg.get("lineId")), "SCHEDULE", null);
-        } catch (Exception e) {
-            // 定时检查本身不影响主服务，但必须留痕：这是当日数据缺口的唯一线索
-            log.error("日聚合调度检查失败（今日可能没有聚合数据）: {}", e.getMessage(), e);
-        }
-    }
-
-    // ==================== v3 H-1：聚合数据新鲜度（读路径只读，写库只发生在任务里） ====================
-
-    /**
-     * 近期窗口自动刷新（PERF-02 / v3 H-1，2026-11-06）。
-     *
-     * <p><b>为什么必须有它</b>：H-1 把「查询时同步重建」拿掉之后，日聚合表的新鲜度
-     * 就只能由任务保证。原有 02:00 的日任务只跑一次，白天查询的「今天」全是空档 ——
-     * 因此这里补一个 5 分钟粒度的近期窗口刷新。
-     *
-     * <p><b>为什么只刷近 3 天</b>：{@code shouldUseDailyAggregation} 的阈值是 3 天，
-     * 刷这 3 天已能覆盖「今天/昨天/近三天」这类高频看板查询；更早的历史区间属于
-     * 回溯分析，走显式管理端点 {@code POST /aggregation/daily/run}（可指定任意区间），
-     * 不能让一个定时任务每天去重建几个月的数据。
-     *
-     * <p><b>为什么不在任务表里留记录</b>：5 分钟一次 = 288 条/天，会把
-     * {@code analytics_aggregation_job} 变成日志表，运维真正要找的手工/失败任务
-     * 被淹没。这里只写应用日志；手工/失败任务仍然完整留痕。
-     *
-     * <p>并发保护：单线程执行器 + {@code recentRefreshInFlight} 标志，
-     * 上一轮没跑完（数据量大或夜间日任务占着线程）时本轮直接跳过。
-     */
-    @Scheduled(fixedDelay = 300_000, initialDelay = 90_000)
-    public void refreshRecentDailyAggregation() {
-        if (recentRefreshInFlight.get()) {
-            return;
-        }
-        final LocalDate today = LocalDate.now();
-        final LocalDate startDate = today.minusDays(RECENT_REFRESH_WINDOW_DAYS - 1L);
-        if (!recentRefreshInFlight.compareAndSet(false, true)) {
-            return;
-        }
-        try {
-            aggregationRepository.ensureDailyAggregationTables();
-        } catch (Exception e) {
-            recentRefreshInFlight.set(false);
-            log.warn("日聚合近期刷新前置检查失败: {}", e.getMessage());
-            return;
-        }
-        aggregationExecutor.submit(() -> {
-            long begin = System.currentTimeMillis();
-            try {
-                // ★ 2026-11-15 P0-2：源表常空时不要每 5 分钟空转一次重建。
-                //   空表上的 DELETE+INSERT 一行不写，但仍是写事务（binlog / 行锁 / redo 全都有），
-                //   288 次/天纯属自伤。源表空 → 直接跳过，只更新「最近刷新时间」。
-                if (aggregationRepository.countQualitySourceBetween(
-                        startDate.atStartOfDay(), today.plusDays(1).atStartOfDay()) == 0) {
-                    lastRecentRefreshAt = System.currentTimeMillis();
-                    if (emptySourceNoticeLogged.compareAndSet(false, true)) {
-                        log.info("日聚合近期刷新跳过：agg_quality_30m 在 {} ~ {} 无数据（现场走缺陷图片通道），后续不再重复告警",
-                                startDate, today);
-                    }
-                    return;
-                }
-                int rows = rebuildDailyAtomically(startDate, today, null, null);
-                purgeOrphanAggregationRowsIfDue();
-                lastRecentRefreshAt = System.currentTimeMillis();
-                log.info("日聚合近期窗口刷新完成: {} ~ {}，写入 {} 行，耗时 {} ms",
-                        startDate, today, rows, System.currentTimeMillis() - begin);
-            } catch (Exception e) {
-                log.warn("日聚合近期窗口刷新失败: {} ~ {}，{}", startDate, today, e.getMessage());
-            } finally {
-                recentRefreshInFlight.set(false);
-            }
-        });
-    }
-
-    /**
-     * 把「质量 + 缺陷类型」两张日聚合表的重建放进**一个短事务**。
-     *
-     * <p>原实现 DELETE 与 INSERT 是两条独立语句、各自自动提交 —— 中间窗口内查询会看到
-     * 「今天的数据被删了还没插回来」（表现为看板数字突然掉 0）。放进同一事务后，
-     * InnoDB 的 MVCC 让并发查询要么看到旧版本、要么看到新版本，不会看到空窗。
-     *
-     * <p>注意：事务里只有两条 SQL（INSERT ... SELECT 由 MySQL 内部完成），
-     * 不涉及任何文件 IO / 解码，符合「短事务」要求。
-     */
-    private int rebuildDailyAtomically(LocalDate startDate, LocalDate endDate, Long factoryId, Long lineId) {
-        Integer rows = txTemplate().execute(status -> {
-            int quality = rebuildQualityDaily(startDate, endDate, factoryId, lineId);
-            int defect = rebuildDefectDaily(startDate, endDate, factoryId, lineId);
-            return quality + defect;
-        });
-        return rows == null ? 0 : rows;
-    }
-
-    /**
-     * 查询侧发现聚合落后 → 异步补齐（10 分钟节流）。
-     *
-     * <p>只提交、不等待：本次请求立刻返回已物化结果 + {@code aggregationStale=true}，
-     * 前端据此提示「数据补齐中」。相比改造前每次查询都同步重建，代价从
-     * 「每请求一次全范围写」降到「每 10 分钟最多一次」。
-     */
-    private boolean requestAsyncAggregation(LocalDate startDate, LocalDate endDate, Long factoryId, Long lineId) {
-        long now = System.currentTimeMillis();
-        long last = lastStaleTriggerAt.get();
-        if (now - last < STALE_TRIGGER_MIN_INTERVAL_MS) {
-            return false;
-        }
-        if (!lastStaleTriggerAt.compareAndSet(last, now)) {
-            return false;
-        }
-        try {
-            submitDailyAggregation(startDate, endDate, factoryId, lineId, "AUTO_STALE", null);
-            log.info("检测到日聚合落后（水位不足），已提交后台补齐任务: {} ~ {}", startDate, endDate);
-            return true;
-        } catch (Exception e) {
-            log.warn("提交日聚合补齐任务失败（不影响本次查询）: {}", e.getMessage());
-            return false;
-        }
-    }
-
-    /**
-     * 孤儿聚合行清理（产线/工厂已删除但聚合表残留）—— 每小时最多一次。
-     *
-     * <p>改造前这一步跟着每次报表查询跑：4 张表全表 DELETE + LEFT JOIN，
-     * 是最重的写操作之一，却挂在读路径上。现在只有「近期刷新任务」会触发它，
-     * 且 1 小时节流 —— 产线删除是低频人工操作，1 小时延迟完全可接受。
-     */
-    private void purgeOrphanAggregationRowsIfDue() {
-        long now = System.currentTimeMillis();
-        long last = lastOrphanPurgeAt.get();
-        if (now - last < ORPHAN_PURGE_MIN_INTERVAL_MS) {
-            return;
-        }
-        if (!lastOrphanPurgeAt.compareAndSet(last, now)) {
-            return;
-        }
-        try {
-            int purged = aggregationRepository.purgeOrphanAggregationRows();
-            if (purged > 0) {
-                log.info("已清理孤儿聚合行 {} 条（产线已删除但聚合表残留）", purged);
-            }
-        } catch (Exception e) {
-            log.warn("清理孤儿聚合行失败（不影响统计结果）: {}", e.getMessage());
-        }
-    }
-
-    private Map<String, Object> submitDailyAggregation(LocalDate startDate, LocalDate endDate, Long factoryId, Long lineId, String triggerSource, Long retryFromJobId) {
-        // ★ 必须先确保两张日聚合表存在。
-        //   之前只有 runDailyAggregation / retryAggregationJob 两条入口做了 ensure，
-        //   而 @Scheduled 定时任务走的 submitDailyAggregation 直接就 DELETE，
-        //   线上实测报 "Table 'wms-new.agg_quality_day' doesn't exist" → 任务 FAILED。
-        aggregationRepository.ensureDailyAggregationTables();
-        aggregationRepository.ensureAggregationJobTable();
-        Long jobId = createAggregationJob(startDate, endDate, factoryId, lineId, triggerSource, retryFromJobId);
-        Map<String, Object> job = findAggregationJob(jobId);
-        aggregationExecutor.submit(() -> {
-            try {
-                // ★ 2026-11-15 P0-2：源表为空就没有「物化」可言 —— 记 SKIPPED，不记 SUCCESS。
-                //   缺口 #4 的真相：现场只写 defect_image_*，agg_quality_30m 恒空，
-                //   旧实现每次 DELETE+INSERT 产出 0 行却记 SUCCESS，运维在任务列表里
-                //   看到一串绿色成功，误以为「加速已生效」。
-                long sourceRows = aggregationRepository.countQualitySourceBetween(
-                        startDate.atStartOfDay(), endDate.plusDays(1).atStartOfDay());
-                if (sourceRows == 0) {
-                    String msg = "源表 agg_quality_30m 在 " + startDate + " ~ " + endDate
-                            + " 无数据（现场设备走缺陷图片通道，不写 30 分钟聚合表）→ 本次跳过，未物化任何行";
-                    updateAggregationJob(jobId, "SKIPPED", 0, 0, msg, null);
-                    log.info("日聚合跳过: jobId={}, {} ~ {}, trigger={}（源表空）", jobId, startDate, endDate, triggerSource);
-                    if ("SCHEDULE".equals(triggerSource)) {
-                        // 跳过也要回写 lastRunDate：否则每分钟都会重新提交一次注定空跑的任务
-                        try {
-                            aggregationRepository.updateLastRun(endDate, jobId);
-                        } catch (Exception e) {
-                            log.warn("回写日聚合 lastRunDate 失败: jobId={}, {}", jobId, e.getMessage());
-                        }
-                    }
-                    return;
-                }
-                // ★ H2（2026-11-24 深度评审）：原实现连续调用 rebuildQualityDaily +
-                //   rebuildDefectDaily —— 两条独立的「DELETE + INSERT」自动提交语句，
-                //   绕过了已有的 rebuildDailyAtomically 原子封装。中间窗口并发查询
-                //   会读到「今天数据已删未插」的 0 值；中途失败则留下两表不一致且无法回滚。
-                //   统一改走 rebuildDailyAtomically（单短事务，MVCC 下并发查询无空窗）。
-                int rows = rebuildDailyAtomically(startDate, endDate, factoryId, lineId);
-                int qualityRows = rows; // 原子封装返回两表合计，任务记录沿用该值
-                updateAggregationJob(jobId, "SUCCESS", qualityRows, 0, "日聚合完成", null);
-                // NEW-01：只有【定时任务】且【真正成功】才把「今天跑过了」写进调度表。
-                // 写在提交之后（改造前的做法）会把失败也记成已完成，导致当天不再重试。
-                if ("SCHEDULE".equals(triggerSource)) {
-                    try {
-                        aggregationRepository.updateLastRun(endDate, jobId);
-                    } catch (Exception e) {
-                        // 回写失败只影响「是否会重复跑一次」，不影响数据本身
-                        log.warn("回写日聚合 lastRunDate 失败: jobId={}, {}", jobId, e.getMessage());
-                    }
-                }
-            } catch (Exception e) {
-                String detail = stackTraceText(e);
-                updateAggregationJob(jobId, "FAILED", 0, 0, clip(e.getMessage(), 500), detail);
-                // NEW-01：失败必须留 ERROR 痕，否则「今天数据没了」在日志里查不到原因
-                log.error("日聚合任务失败: jobId={}, {} ~ {}, trigger={}, 原因: {}",
-                        jobId, startDate, endDate, triggerSource, e.getMessage(), e);
-            }
-        });
-        return job;
-    }
-
-    /**
-     * 三个建表动作的「已完成」标志。
-     *
-     * <p><b>2026-10-31 服务器实测发现的问题</b>：
-     * 这三个 {@code ensure*} 方法原本<b>每次被调用都执行一遍 DDL</b>
-     * （{@code CREATE TABLE IF NOT EXISTS ...}），
-     * 而它们被 {@code @Scheduled(fixedDelay = 60000)} 的定时任务每分钟调一次，
-     * 于是<b>每分钟产生 4 条 DDL</b>（schedule + job + 2 张 agg 表）。
-     *
-     * <p>实测证据（服务器 MySQL 慢查询日志 {@code /var/log/mysql/slow.log}）：
-     * <pre>
-     * # Time: 2026-11-01T20:16:24.300856Z
-     * # Query_time: 7.411144  Lock_time: 0.000003
-     * CREATE TABLE IF NOT EXISTS analytics_aggregation_schedule ...
-     * </pre>
-     *
-     * <p>危害：
-     * <ul>
-     *   <li>DDL 会拿 MySQL 的**元数据锁（MDL）**，表越大锁的时间越长，
-     *       期间该表上的其它查询全部排队 —— 实测单次最慢 <b>7.4 秒</b>；</li>
-     *   <li>DDL 不可回滚、不能与事务共存，是 InnoDB 里最重的操作之一；</li>
-     *   <li>每分钟 4 次 = 每天 5760 次无谓 DDL，纯属自伤；</li>
-     *   <li>慢查询日志被自己的 DDL 淹没，真正的业务慢查找不到。</li>
-     * </ul>
-     *
-     * <p>修复：DDL <b>只在表真正缺失时才执行</b>。
-     * 判断依据从「进程内标志位」改成 <b>INFORMATION_SCHEMA 实际存在性</b>：
-     * <ul>
-     *   <li>标志位只能反映「本进程建过」，一旦表被人为删掉（或首次调用时建表失败）
-     *       就永远不会再建 —— 实测线上就出现过
-     *       {@code agg_quality_day} 表缺失导致日聚合任务 FAILED；</li>
-     *   <li>INFORMATION_SCHEMA 查询是内存字典查询（毫秒级），
-     *       比 DDL 轻两个数量级，不构成性能问题。</li>
-     * </ul>
-     */
-    // DDD P5：原 3 个 AtomicBoolean ensured 标志位为死代码（只 set 从不 get 短路），
-    // 已随请求路径惰性建表收敛而删除 —— 启动期由 SchemaInitializer 统一保证表结构，
-    // repository.ensure* 内部自带 INFORMATION_SCHEMA 幂等判断。
-
-    private Map<String, Object> findAggregationSchedule() {
-        aggregationRepository.ensureAggregationScheduleTable();
-        Map<String, Object> row = aggregationRepository.findAggregationSchedule();
-        row.put("enabled", boolVal(row.get("enabled"), true));
-        return row;
-    }
-
-    private Long createAggregationJob(LocalDate startDate, LocalDate endDate, Long factoryId, Long lineId, String triggerSource, Long retryFromJobId) {
-        return aggregationRepository.createAggregationJob(startDate, endDate, factoryId, lineId, triggerSource, retryFromJobId);
-    }
-
-    private void updateAggregationJob(Long jobId, String status, int qualityRows, int defectRows, String message, String errorDetail) {
-        try {
-            aggregationRepository.ensureAggregationJobTable();
-            aggregationRepository.updateAggregationJob(jobId, status, qualityRows, defectRows, message, errorDetail);
-        } catch (Exception e) {
-            // 不向外抛（聚合线程里抛出去也没人接），但必须留痕：
-            // 这里写失败意味着任务状态永远停在 RUNNING，DELETE 掉这条日志等于放弃现场唯一线索。
-            log.error("更新聚合任务状态失败: jobId={}, status={}, {}", jobId, status, e.getMessage(), e);
-        }
-    }
-
-    private Map<String, Object> findAggregationJob(Long jobId) {
-        return aggregationRepository.findAggregationJob(jobId);
-    }
-    private int rebuildQualityDaily(LocalDate startDate, LocalDate endDate, Long factoryId, Long lineId) {
-        List<Object> deleteParams = new ArrayList<>();
-        String deleteWhere = buildDailyDeleteWhere("date_bucket", startDate, endDate, factoryId, lineId, deleteParams);
-        List<Object> insertParams = new ArrayList<>();
-        String sourceWhere = buildDailySourceWhere("time_bucket", startDate, endDate, factoryId, lineId, insertParams);
-        return aggregationRepository.rebuildQualityDaily(deleteWhere, deleteParams, sourceWhere, insertParams);
-    }
-
-    private int rebuildDefectDaily(LocalDate startDate, LocalDate endDate, Long factoryId, Long lineId) {
-        List<Object> deleteParams = new ArrayList<>();
-        String deleteWhere = buildDailyDeleteWhere("date_bucket", startDate, endDate, factoryId, lineId, deleteParams);
-        List<Object> insertParams = new ArrayList<>();
-        String sourceWhere = buildDailySourceWhere("time_bucket", startDate, endDate, factoryId, lineId, insertParams);
-        return aggregationRepository.rebuildDefectDaily(deleteWhere, deleteParams, sourceWhere, insertParams);
-    }
-
-    private String buildDailyDeleteWhere(String column, LocalDate startDate, LocalDate endDate, Long factoryId, Long lineId, List<Object> params) {
-        StringBuilder where = new StringBuilder(" WHERE " + column + " BETWEEN ? AND ? ");
-        params.add(java.sql.Date.valueOf(startDate));
-        params.add(java.sql.Date.valueOf(endDate));
-        add(where, params, "factory_id", factoryId);
-        add(where, params, "line_id", lineId);
-        return where.toString();
-    }
-
-    private String buildDailySourceWhere(String column, LocalDate startDate, LocalDate endDate, Long factoryId, Long lineId, List<Object> params) {
-        StringBuilder where = new StringBuilder(" WHERE " + column + " >= ? AND " + column + " < ? ");
-        params.add(Timestamp.valueOf(startDate.atStartOfDay()));
-        params.add(Timestamp.valueOf(endDate.plusDays(1).atStartOfDay()));
-        add(where, params, "factory_id", factoryId);
-        add(where, params, "line_id", lineId);
-        return where.toString();
+        return ResultVO.success(dailyAggregationService.queryRecentAggregationJobs());
     }
 
     private List<Map<String, Object>> buildDefectPivot(String defectTable, String timeColumn, boolean daily,
