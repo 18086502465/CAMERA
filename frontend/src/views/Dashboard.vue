@@ -381,8 +381,8 @@ watch(linePageSize, () => { linePageNo.value = 1 })
 .filter-bar { display: flex; align-items: center; margin-bottom: 12px; }
 .filter-badge { background: var(--color-primary-bg); color: var(--color-primary); font-size: 13px; padding: 4px 14px; border-radius: 14px; font-weight: 500; }
 .page-intro { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
-.page-intro h2 { margin: 0 0 6px; color: var(--color-text); font-size: 22px; }
-.page-intro p { margin: 0; color: var(--color-text-secondary); font-size: 13px; }
+.page-intro h2 { margin: 0 0 4px; color: var(--color-text); font-size: 20px; font-weight: 700; line-height: 1.3; }
+.page-intro p { margin: 0; color: var(--color-text-secondary); font-size: 12px; }
 /* ★ S-06.1：部分指标失败提示（琥珀色警示，区别于正常卡） */
 .partial-fail-tip { display:flex; align-items:center; gap:10px; margin:0 0 14px; padding:9px 14px;
   border-radius:10px; font-size:12px; line-height:1.5; border:1px solid var(--color-warning-border); background:var(--color-warning-bg-soft); color:var(--color-warning-text); }

@@ -268,13 +268,17 @@ const shiftClass = computed(() => {
 .user-role { font-weight: 700; color: var(--color-primary-active); }
 .user-name { font-weight: 600; color: var(--color-text-regular); }
 .user-sep { color: var(--color-border-light); }
-.tb { background: var(--color-bg-card); border-bottom: 1px solid var(--color-neutral-200); display: flex; padding: 0 20px; overflow-x: auto; }
-.tb-item { display: flex; align-items: center; gap: 8px; padding: 14px 28px; font-size: 15px; color: var(--color-neutral-500); text-decoration: none; border-bottom: 3px solid transparent; transition: all .2s; white-space: nowrap; }
-.tb-item:hover { color: var(--color-primary); background: var(--color-bg-page); }
-.tb-item.active { color: var(--color-primary); border-bottom-color: var(--color-primary); font-weight: 600; }
+/* 顶栏页签（2026-12-12 统一度量）：与页面内 tab 共用 tokens 的 --tab-*。
+   padding 0 4px + item 左右 16px = 首个页签文字距左 20px，
+   与 .cnt 的 20px 内容边距对齐；原来 20+28=48px，首字比页面标题多缩进 28px。 */
+.tb { background: var(--color-bg-card); border-bottom: 1px solid var(--color-neutral-200); display: flex; padding: 0 4px; overflow-x: auto; scrollbar-width: thin; }
+.tb-item { display: flex; align-items: center; gap: var(--tab-gap); height: 44px; padding: 0 var(--tab-pad-x); font-size: var(--tab-font-size); font-weight: var(--tab-font-weight); line-height: var(--tab-line-height); color: var(--tab-color); text-decoration: none; border-bottom: var(--tab-indicator-height) solid transparent; transition: color .15s, background .15s, border-color .15s; white-space: nowrap; }
+.tb-item:hover { color: var(--tab-color-active); background: var(--color-bg-subtle); }
+.tb-item.active { color: var(--tab-color-active); border-bottom-color: var(--tab-color-active); font-weight: var(--tab-font-weight-active); }
+.tb-item:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -3px; }
 /* 配置化页签后 svg 由 v-html 注入，需要自己保证垂直居中与不参与收缩 */
 .tb-icon { display: inline-flex; align-items: center; flex: 0 0 auto; }
-.tb-empty { display: inline-flex; align-items: center; padding: 14px 6px; font-size: 13px; color: var(--color-neutral-400); }
+.tb-empty { display: inline-flex; align-items: center; height: 44px; padding: 0 12px; font-size: 13px; color: var(--color-neutral-400); }
 .cnt { max-width: 1440px; margin: 0 auto; padding: 24px 20px; }
 /* 1635px 是原始布局的实际需求宽度，视口低于此值右侧必然被压 —— 提前收缩 */
 @media (max-width: 1680px) {
@@ -295,5 +299,8 @@ const shiftClass = computed(() => {
   .hdr { min-height: auto; align-items: flex-start; flex-direction: column; padding: 12px 16px; }
   .hdr-center { flex-wrap: wrap; }
   .cnt { padding: 16px 12px; }
+  /* 内容区边距收到 12px，页签首字同步收到 12px，保持与页面标题左对齐 */
+  .tb { padding: 0; }
+  .tb-item { padding: 0 12px; }
 }
 </style>

@@ -1,7 +1,7 @@
 <template>
   <div class="page-container">
-    <div class="page-header">
-      <h2>👤 个人中心</h2>
+    <div class="page-header page-head">
+      <h2>个人中心</h2>
     </div>
 
     <el-row :gutter="24">
@@ -80,7 +80,7 @@ onMounted(() => {
 .page-header {
   margin-bottom: 16px;
 }
-.page-header h2 { margin: 0; font-size: 18px; color: var(--color-chart-ink); }
+.page-header h2 { margin: 0 0 4px; font-size: 20px; font-weight: 700; line-height: 1.3; color: var(--color-text); }
 .profile-card { margin-bottom: 16px; }
 .avatar-section {
   display: flex;

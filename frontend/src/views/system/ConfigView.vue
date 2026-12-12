@@ -1051,8 +1051,8 @@ onMounted(fetchAll)
 .content-header { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; padding-bottom: 16px; border-bottom: 1px solid var(--color-bg-hover); }
 .header-copy { flex: 1; min-width: 0; }
 .header-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; white-space: nowrap; }
-.content-header h2 { margin: 0 0 4px; font-size: 20px; color: var(--color-text); }
-.content-header p { margin: 0; font-size: 13px; color: var(--color-text-secondary); }
+.content-header h2 { margin: 0 0 4px; font-size: 20px; font-weight: 700; line-height: 1.3; color: var(--color-text); }
+.content-header p { margin: 0; font-size: 12px; color: var(--color-text-secondary); }
 .back-btn { border: none !important; font-weight: 700; border-radius: 999px; }
 .panel-toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
 .plus { font-weight: 800; margin-right: 2px; }

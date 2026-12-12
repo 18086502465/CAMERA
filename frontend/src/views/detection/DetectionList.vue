@@ -1,7 +1,7 @@
 ﻿<template>
   <div class="page-container">
-    <div class="page-header">
-      <h2>📋 检测记录</h2>
+    <div class="page-header page-head">
+      <h2>检测记录</h2>
       <div>
         <el-radio-group v-model="activeTab" @change="handleTabChange">
           <el-radio-button value="realtime">实时数据</el-radio-button>
@@ -282,7 +282,7 @@ onMounted(() => {
   align-items: center;
   margin-bottom: 16px;
 }
-.page-header h2 { margin: 0; font-size: 18px; color: var(--color-chart-ink); }
+.page-header h2 { margin: 0 0 4px; font-size: 20px; font-weight: 700; line-height: 1.3; color: var(--color-text); }
 .filter-card { margin-bottom: 16px; }
 .table-card { margin-bottom: 16px; }
 .pagination-wrap { margin-top: 14px; display: flex; justify-content: flex-end; }

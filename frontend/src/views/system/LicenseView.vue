@@ -2,7 +2,7 @@
   <div class="license-page">
     <div class="page-head">
       <div>
-        <h2>服务器授权</h2>
+        <h2>{{ pageTitle }}</h2>
         <p>机器码包 → 离线签发 → 导入授权包。</p>
       </div>
       <div class="head-actions">
@@ -248,6 +248,9 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import { usePageTitle } from '@/composables/usePageTitle'
+// 页面标题 = 顶部页签名称（2026-12-12 统一，避免页签与页面各叫一套）
+const { title: pageTitle } = usePageTitle('授权管理')
 import { useUserStore } from '../../stores/user'
 import {
   getLicenseStatus,
@@ -454,7 +457,7 @@ onMounted(loadStatus)
 <style scoped>
 .license-page { display: flex; flex-direction: column; gap: 16px; }
 .page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
-.page-head h2 { margin: 0 0 4px; font-size: 22px; font-weight: 700; color: var(--color-text); }
+.page-head h2 { margin: 0 0 4px; font-size: 20px; font-weight: 700; line-height: 1.3; color: var(--color-text); }
 .page-head p { margin: 0; color: var(--color-text-secondary); font-size: 13px; }
 .head-actions { display: flex; gap: 10px; flex-shrink: 0; }
 

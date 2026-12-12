@@ -2,7 +2,7 @@
   <div class="line-analytics">
     <section class="hero-card">
       <div>
-        <h2>产线统计</h2>
+        <h2>{{ pageTitle }}</h2>
         <p>工厂质量看板：总览 → 趋势 → 谁最差 → 什么缺陷 → 什么时段。</p>
       </div>
       <div class="hero-actions">
@@ -590,6 +590,9 @@ import { getAnalyticsMetadata, getLineAnalyticsSummary, getDefaultDashboard, get
 import { getDefectImageFilterOptions } from '@/api/camera'
 import EmptyState from '@/components/EmptyState.vue'
 import { BRAND, NEUTRAL, SERIES, STATUS } from '@/styles/chart-palette'
+import { usePageTitle } from '@/composables/usePageTitle'
+// 页面标题 = 顶部页签名称（2026-12-12 统一，避免页签与页面各叫一套）
+const { title: pageTitle } = usePageTitle('产线分析')
 
 const injectedFilters = inject('filterParams', ref({}))
 /** 顶部级联选中的名称（产线名/工位名）——用于「收起筛选」时的当前范围说明 */
@@ -1436,7 +1439,7 @@ function triggerSourceText(s){ return {MANUAL:'手动执行',SCHEDULE:'夜间自
 .line-analytics{display:flex;flex-direction:column;gap:18px}
 .line-analytics{display:flex;flex-direction:column;gap:16px}
 .hero-card{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;padding:0;border:none;background:none;box-shadow:none}
-.hero-card h2{margin:0 0 4px;font-size:22px;font-weight:700;color:var(--color-text)}.hero-card p{margin:0;font-size:13px;color:var(--color-text-secondary)}
+.hero-card h2{margin:0 0 4px;font-size:20px;font-weight:700;line-height:1.3;color:var(--color-text)}.hero-card p{margin:0;font-size:12px;color:var(--color-text-secondary)}
 .hero-actions,.filter-card,.ops-actions,.canvas-actions,.card-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.hero-actions{justify-content:flex-end}
 .filter-card,.ops-card{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:12px 14px;border-radius:14px;background:var(--color-bg-card);border:1px solid var(--color-border)}.ops-card{justify-content:space-between}.ops-card h3{margin:0 0 4px;color:var(--color-text);font-size:16px}.ops-card p{margin:0;color:var(--color-text-secondary);font-size:13px}
 /* ★ 2026-11-04：时间范围快捷按钮组 + 日期选择器响应式宽度 */

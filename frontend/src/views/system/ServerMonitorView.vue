@@ -2,7 +2,7 @@
   <div class="server-monitor-page">
     <div class="page-head">
       <div>
-        <h2>服务器监控</h2>
+        <h2>{{ pageTitle }}</h2>
         <p>本机 CPU、内存、磁盘容量与 I/O 实时指标。</p>
       </div>
       <div class="head-actions">
@@ -202,6 +202,9 @@ import { ref, computed, onMounted, onBeforeUnmount, onActivated, onDeactivated }
 import EChart from '@/components/common/EChart.vue'
 import { getServerMetrics } from '@/api/server-metrics'
 import { ELEMENT } from '@/styles/chart-palette'
+import { usePageTitle } from '@/composables/usePageTitle'
+// 页面标题 = 顶部页签名称（2026-12-12 统一，避免页签与页面各叫一套）
+const { title: pageTitle } = usePageTitle('系统运行')
 
 // ---------- 状态 ----------
 const loading = ref(false)
@@ -565,14 +568,14 @@ function progressColor(percent) {
 
 .page-head h2 {
   margin: 0 0 4px;
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 700;
   color: var(--color-text);
 }
 
 .page-head p {
   margin: 0;
-  font-size: 13px;
+  font-size: 12px;
   color: var(--color-text-secondary);
 }
 

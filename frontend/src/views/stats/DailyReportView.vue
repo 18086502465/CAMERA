@@ -2,7 +2,7 @@
   <div class="page" tabindex="0" @keydown="onKeydown">
     <div class="page-head">
       <div>
-        <h2>产线统计日报</h2>
+        <h2>{{ pageTitle }}</h2>
         <p>选产线 → 点日期 → 看当天各维度；月历按缺陷框量着色。</p>
       </div>
     </div>
@@ -304,6 +304,9 @@
 </template>
 
 <script setup>
+import { usePageTitle } from '@/composables/usePageTitle'
+// 页面标题 = 顶部页签名称（2026-12-12 统一，避免页签与页面各叫一套）
+const { title: pageTitle } = usePageTitle('生产日报')
 /**
  * 日报页视图（2026-12-12 拆分，1074 → 560 行）
  *
@@ -361,8 +364,8 @@ onMounted(() => {
 /* 与其余 Tab 页同款外壳：Layout 已有 24px 内边距，这里不再叠加 */
 .page { outline: none; display: flex; flex-direction: column; gap: 14px; }
 .page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
-.page-head h2 { margin: 0 0 4px; font-size: 22px; font-weight: 700; color: var(--color-text); }
-.page-head p { margin: 0; font-size: 13px; color: var(--color-text-secondary); }
+.page-head h2 { margin: 0 0 4px; font-size: 20px; font-weight: 700; line-height: 1.3; color: var(--color-text); }
+.page-head p { margin: 0; font-size: 12px; color: var(--color-text-secondary); }
 
 /* ---------- 段① 产线切换 ---------- */
 .scope-bar {
@@ -374,11 +377,14 @@ onMounted(() => {
 .scope-tabs { display: flex; gap: 6px; flex-wrap: wrap; flex: 1; }
 .scope-tab {
   border: 1px solid var(--color-border); background: var(--color-bg-card);
-  color: var(--color-text-regular); border-radius: 16px; padding: 5px 14px;
-  font-size: 13px; cursor: pointer; transition: all .15s;
+  color: var(--tab-color); border-radius: 999px; padding: 7px var(--tab-pad-x);
+  font-size: var(--tab-font-size); font-weight: var(--tab-font-weight);
+  line-height: var(--tab-line-height); cursor: pointer;
+  transition: color .15s, background .15s, border-color .15s;
 }
-.scope-tab:hover { border-color: var(--color-border-hover); color: var(--color-primary); }
-.scope-tab.active { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-white); font-weight: 600; }
+.scope-tab:hover { border-color: var(--color-border-hover); color: var(--tab-color-active); }
+.scope-tab:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.scope-tab.active { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-white); font-weight: var(--tab-font-weight-active); }
 .scope-actions { display: flex; gap: 8px; }
 /* 多选产线：右上角计数 + 下方口径说明（合并 ≠ 取某一条代表） */
 .scope-multi-tip {

@@ -3,7 +3,7 @@
     <!-- ========== 页面头：与服务器监控 / 相机状态页保持同一视觉语言 ========== -->
     <div class="page-head">
       <div>
-        <h2>异常告警中心</h2>
+        <h2>{{ pageTitle }}</h2>
         <p>统一汇聚服务器、相机、图片上报、业务数据与合规异常，支持从态势概览下钻到事件取证与处置闭环。</p>
       </div>
       <div class="head-actions">
@@ -545,6 +545,9 @@
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useUserStore } from '@/stores/user'
 import EChart from '@/components/common/EChart.vue'
+import { usePageTitle } from '@/composables/usePageTitle'
+// 页面标题 = 顶部页签名称（2026-12-12 统一，避免页签与页面各叫一套）
+const { title: pageTitle } = usePageTitle('异常告警')
 import BaseEmptyState from '@/components/common/BaseEmptyState.vue'
 import {
   getExceptionList,
@@ -1275,14 +1278,14 @@ onBeforeUnmount(() => {
 
 .page-head h2 {
   margin: 0 0 4px;
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 700;
   color: var(--color-text);
 }
 
 .page-head p {
   margin: 0;
-  font-size: 13px;
+  font-size: 12px;
   color: var(--color-text-secondary);
 }
 
@@ -1390,10 +1393,34 @@ onBeforeUnmount(() => {
   margin-bottom: 10px;
 }
 
+/* 分类页签（2026-12-12 统一度量）：此前完全走 Element 默认（14px / 左右 20px），
+   与顶栏 15px、报表中心 13px、日报胶囊 13px 并存。现统一到 --tab-* 令牌。 */
+.tab-card :deep(.el-tabs__item) {
+  height: var(--tab-height);
+  line-height: var(--tab-line-height);
+  padding: 0 var(--tab-pad-x);
+  font-size: var(--tab-font-size);
+  font-weight: var(--tab-font-weight);
+  color: var(--tab-color);
+  transition: color .15s;
+}
+.tab-card :deep(.el-tabs__item.is-active) {
+  color: var(--tab-color-active);
+  font-weight: var(--tab-font-weight-active);
+}
+.tab-card :deep(.el-tabs__item:hover) {
+  color: var(--tab-color-active);
+}
+.tab-card :deep(.el-tabs__active-bar) {
+  height: var(--tab-indicator-height);
+  border-radius: 2px;
+  background-color: var(--tab-color-active);
+}
+
 .tab-label {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--tab-gap);
 }
 
 .tab-count {

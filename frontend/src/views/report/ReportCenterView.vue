@@ -339,7 +339,7 @@ onBeforeUnmount(() => {
   align-items: flex-end;
   justify-content: space-between;
   gap: 12px;
-  padding: 4px 2px 10px;
+  padding: 4px 0 10px;
   flex-wrap: wrap;
 }
 .page-head h2 {
@@ -410,11 +410,10 @@ onBeforeUnmount(() => {
 /* Tab 条：白底 + 下边框，与现网顶栏同一视觉语言 */
 .tab-bar {
   display: flex;
-  gap: 2px;
   background: var(--color-bg-card);
   border: 1px solid var(--color-border);
   border-radius: 12px 12px 0 0;
-  padding: 6px 8px 0;
+  padding: 6px 4px 0;
   overflow-x: auto;
   scrollbar-width: thin;
 }

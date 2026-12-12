@@ -209,4 +209,19 @@
   --color-neutral-700: #374151;
   --color-neutral-800: #262626;
   --color-neutral-900: #111827;
+
+  /* ---------- 页签（Tab）统一度量：顶栏页签 + 页面内 tab 共用 ---------- */
+  /* 历史：顶栏 15px / 左右 28px、报表中心 13px、日报产线胶囊 13px、
+     异常分类走 Element 默认 14px/左右 20px —— 同一站内四套页签度量。
+     收敛为一套后，改这里一次，四处同时生效（2026-12-12）。 */
+  --tab-font-size: 14px;
+  --tab-line-height: 20px;
+  --tab-font-weight: 500;
+  --tab-font-weight-active: 600;
+  --tab-pad-x: 16px;
+  --tab-gap: 6px;
+  --tab-height: 40px;
+  --tab-color: var(--color-text-regular);
+  --tab-color-active: var(--color-primary);
+  --tab-indicator-height: 2px;
 }

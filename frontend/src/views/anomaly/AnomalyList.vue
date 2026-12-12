@@ -232,7 +232,7 @@ onMounted(() => loadData())
   display: flex; justify-content: space-between; align-items: center;
   margin-bottom: 16px; flex-wrap: wrap; gap: 10px;
 }
-.page-header h2 { margin: 0; font-size: 18px; color: var(--color-chart-ink); }
+.page-header h2 { margin: 0 0 4px; font-size: 20px; font-weight: 700; line-height: 1.3; color: var(--color-text); }
 .header-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .table-card { margin-bottom: 16px; }
 .pagination-wrap { margin-top: 14px; display: flex; justify-content: flex-end; }

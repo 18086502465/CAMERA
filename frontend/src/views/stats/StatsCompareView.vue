@@ -2,7 +2,7 @@
   <div class="stats-compare-page">
     <div class="page-head">
       <div>
-        <h2>统计对比</h2>
+        <h2>{{ pageTitle }}</h2>
         <p>多产线 / 工位 / 相机同一时间轴横向比对，预聚合优先、越过水位自动回退明细。</p>
       </div>
       <div class="head-actions">
@@ -269,6 +269,9 @@ import { ElMessage } from 'element-plus'
 import * as echarts from '@/utils/echarts-core'
 import { getStatsCompareMetadata, queryStatsCompare } from '@/api/stats-compare'
 import { BRAND, NEUTRAL, SERIES, STATUS } from '@/styles/chart-palette'
+import { usePageTitle } from '@/composables/usePageTitle'
+// 页面标题 = 顶部页签名称（2026-12-12 统一，避免页签与页面各叫一套）
+const { title: pageTitle } = usePageTitle('数据对比')
 
 /**
  * 系列配色与全站令牌同源（主蓝 / 琥珀 / 绿 / 紫 / 红 / 青 / 粉 / 灰），
@@ -1444,8 +1447,8 @@ onBeforeUnmount(() => {
 /* 与其余 Tab 页同款外壳：16px 纵向间距 / 22px 标题 / 14px 圆角卡片 / 12-14px 辅助文字 */
 .stats-compare-page { display: flex; flex-direction: column; gap: 16px; }
 .page-head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }
-.page-head h2 { margin: 0 0 4px; font-size: 22px; font-weight: 700; color: var(--color-text); }
-.page-head p { margin: 0; color: var(--color-text-secondary); font-size: 13px; }
+.page-head h2 { margin: 0 0 4px; font-size: 20px; font-weight: 700; line-height: 1.3; color: var(--color-text); }
+.page-head p { margin: 0; color: var(--color-text-secondary); font-size: 12px; }
 .head-actions { display: flex; align-items: center; gap: 10px; }
 
 .layout { display: flex; gap: 16px; align-items: flex-start; }
