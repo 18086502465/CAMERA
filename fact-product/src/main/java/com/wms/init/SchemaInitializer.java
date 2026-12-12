@@ -56,6 +56,10 @@ public class SchemaInitializer {
     @Autowired
     private com.wms.analytics.infra.repository.AnomalyAlertRepository anomalyAlertRepository;
 
+    /** 2026-12-12 报表中心（快照 + 产线配置 + 锁版审计，共 4 张表） */
+    @Autowired
+    private com.wms.analytics.report.infra.ReportSnapshotRepository reportSnapshotRepository;
+
     /**
      * 启动期按域依次保证表结构就绪。顺序无依赖（各 ensure 幂等），
      * 仅按「设置 → 缺陷图片 → 统计聚合」的业务链排列便于阅读日志。
@@ -113,6 +117,15 @@ public class SchemaInitializer {
             anomalyAlertRepository.ensureMessageColumnWidth();
         } catch (Exception e) {
             log.error("[SchemaInitializer] analytics 域聚合表保证失败（服务继续启动，聚合任务会自行重试建表）: {}",
+                    e.getMessage(), e);
+        }
+        // 2026-12-12 报表中心四张表：独立 try —— 报表表缺失不该连累聚合表，
+        // 且它必须在 agg_stats_* 之后（报表只读聚合表，建表顺序本身无依赖，
+        // 但排在这里日志读起来是「先聚合、再报表」的业务顺序）。
+        try {
+            reportSnapshotRepository.ensureTables();
+        } catch (Exception e) {
+            log.error("[SchemaInitializer] 报表中心表结构保证失败（报表页会报缺表，其余功能不受影响）: {}",
                     e.getMessage(), e);
         }
     }

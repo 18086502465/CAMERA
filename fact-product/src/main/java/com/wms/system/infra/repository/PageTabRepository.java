@@ -122,9 +122,11 @@ public class PageTabRepository {
     public void seedDefaults() {
         seed("camera-status", "相机状态", "/camera-status", "camera", 10, "相机实时状态，现场最常用，建议永远保留");
         seed("stats-images", "图像记录", "/stats/images", "image", 20, "缺陷图片记录与筛选");
-        seed("line-analytics", "产线统计", "/line-analytics", "chart", 30, "产线维度统计分析");
-        seed("daily-report", "统计日报", "/daily-report", "calendar", 40, "按天快照的生产日报");
-        seed("stats-compare", "统计对比", "/stats/compare", "compare", 45, "多维度多指标对比（预聚合表驱动）");
+        // 2026-12-12 报表中心上线：替代「产线统计 / 统计日报 / 统计对比」三页。
+        // 旧三页不再作为新环境的默认页签 —— 它们的口径（图片口径）已废止，
+        // 在新库上还默认展示旧页，等于让新现场继续看算错的数。
+        seed("report-center", "报表中心", "/report-center", "report", 30,
+                "8 Tab 统一报表（概览/日报/月报/产线/工位横比/对比/缺陷/口径）· 计数口径");
         seed("exceptions", "异常中心", "/exceptions", "alert", 50, "服务器/相机/图片/业务/安全五域异常统一入口");
         seed("server-monitor", "服务器监控", "/server-monitor", "server", 60, "服务器负载与运行指标");
         seed("system-license", "服务器授权", "/system/license", "license", 70, "授权状态、剩余天数、机器码");

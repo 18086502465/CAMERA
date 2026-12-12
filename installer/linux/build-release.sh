@@ -355,15 +355,21 @@ REQUIRED_SQL=(
   18_stats_compare_tab.sql
   # 2026-12-12 查询效率：相机汇总 / 图片明细窗口 / 心跳水位三组覆盖索引（幂等）。
   19_perf_index_2.sql
+  # 2026-12-12 报表中心入库：4 张表（日报/月报快照、产线差异阈值配置、锁版审计）
+  # + 已锁快照不可变触发器（BEFORE UPDATE）。幂等；含 DROP TRIGGER IF EXISTS，可重复执行。
+  20_report_center.sql
+  # 2026-12-12 报表中心页签：新增 report-center，隐藏 line-analytics/daily-report/
+  # stats-compare 三个旧页签（is_visible=0，不删行）。幂等；必须排在 14 之后。
+  21_report_center_tab.sql
 )
 log "⑥ 复制建库脚本"
 install -m 0644 "${BACKEND_DIR}/src/main/resources/sql/deploy/"*.sql "${STAGE_DIR}/sql/"
 for _sql in "${REQUIRED_SQL[@]}"; do
-  [[ -f "${STAGE_DIR}/sql/${_sql}" ]] || die "建库脚本缺少 ${_sql}（应为 ${#REQUIRED_SQL[@]} 份，01→05 建库 + 06→19 幂等补丁）"
+  [[ -f "${STAGE_DIR}/sql/${_sql}" ]] || die "建库脚本缺少 ${_sql}（应为 ${#REQUIRED_SQL[@]} 份，01→05 建库 + 06→21 幂等补丁）"
 done
 SQL_COUNT=$(find "${STAGE_DIR}/sql" -name "*.sql" | wc -l | tr -d ' ')
 [[ "$SQL_COUNT" -eq "${#REQUIRED_SQL[@]}" ]] || die "建库脚本应为 ${#REQUIRED_SQL[@]} 个，实际 ${SQL_COUNT} 个"
-ok "建库脚本 ${SQL_COUNT} 个（01→05 建库 + 06→19 补丁）"
+ok "建库脚本 ${SQL_COUNT} 个（01→05 建库 + 06→21 补丁）"
 
 log "⑦ 复制 Linux 部署脚本与 systemd unit"
 install -m 0755 "${LINUX_DIR}/scripts/"*.sh "${STAGE_DIR}/scripts/"

@@ -131,6 +131,12 @@ public class SecurityConfig {
                     "/anomaly",
                     "/stats/**",
                     "/line-analytics",
+                    // 报表中心（2026-12-12 新增）：8 个 Tab 的统一报表页。
+                    // 与 /server-monitor 同理 —— 页面本身要能直接打开/刷新；
+                    // 数据请求走 /api/v1/report-center/**，仍受登录鉴权保护，
+                    // 其中配置写入与手动锁版另有 @PreAuthorize(ADMIN)。
+                    "/report-center",
+                    "/report-center/**",
                     // 产线统计日报页（2026-11-17 新增）：SPA 深链，刷新需先拿到 index.html
                     "/daily-report",
                     "/companies",

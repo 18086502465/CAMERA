@@ -66,16 +66,18 @@ class PageTabRepositoryTest {
     }
 
     @Test
-    @DisplayName("seedDefaults 写入 8 个内置页签（含统计对比），按 sort_order 升序")
-    void seedDefaultsCreatesSevenTabs() {
+    @DisplayName("seedDefaults 写入 6 个内置页签（报表中心已替代三个旧报表页），按 sort_order 升序")
+    void seedDefaultsCreatesSixTabs() {
         repository.seedDefaults();
         List<Map<String, Object>> all = repository.listAll();
-        assertEquals(8, all.size());
+        // ★ 2026-12-12：报表中心上线后，种子里不再包含 line-analytics / daily-report /
+        //   stats-compare 三页（口径已废止），改为 report-center。
+        //   8 - 3 + 1 = 6。这不是"少了两个功能"，是三个旧入口合并成了一个。
+        assertEquals(6, all.size());
         assertEquals("camera-status", all.get(0).get("tabKey"));
-        // 统计对比排在「统计日报」之后、「异常中心」之前（sort=45）
-        assertEquals("daily-report", all.get(3).get("tabKey"));
-        assertEquals("stats-compare", all.get(4).get("tabKey"));
-        assertEquals("system-license", all.get(7).get("tabKey"));
+        assertEquals("stats-images", all.get(1).get("tabKey"));
+        assertEquals("report-center", all.get(2).get("tabKey"), "报表中心应排在图片记录之后、异常中心之前");
+        assertEquals("system-license", all.get(5).get("tabKey"));
         assertTrue(repository.hasAnyRow());
         // 种子默认全部可见、所有角色可见
         for (Map<String, Object> row : all) {
@@ -93,7 +95,7 @@ class PageTabRepositoryTest {
         repository.seedDefaults();   // 模拟重启
 
         List<Map<String, Object>> all = repository.listAll();
-        assertEquals(8, all.size(), "重复 seed 不能插入重复行");
+        assertEquals(6, all.size(), "重复 seed 不能插入重复行");
         Map<String, Object> license = find(all, "system-license");
         assertEquals(0, ((Number) license.get("isVisible")).intValue(), "现场隐藏状态被种子冲掉了");
         assertEquals(1, ((Number) license.get("minRole")).intValue(), "现场 min_role 被种子冲掉了");
@@ -105,9 +107,9 @@ class PageTabRepositoryTest {
         repository.seedDefaults();
         repository.updateTab("server-monitor", null, null, null, null, null, 1);
 
-        assertEquals(7, repository.listVisibleForRole(false).size(), "普通用户应只看到 7 个");
-        assertEquals(8, repository.listVisibleForRole(true).size(), "管理员应看到全部 8 个");
-        assertEquals(8, repository.listAll().size(), "listAll 不看 min_role");
+        assertEquals(5, repository.listVisibleForRole(false).size(), "普通用户应只看到 5 个");
+        assertEquals(6, repository.listVisibleForRole(true).size(), "管理员应看到全部 6 个");
+        assertEquals(6, repository.listAll().size(), "listAll 不看 min_role");
     }
 
     @Test
@@ -116,11 +118,11 @@ class PageTabRepositoryTest {
         repository.seedDefaults();
         repository.updateTab("exceptions", 0, null, null, null, null, null);
 
-        assertEquals(7, repository.listVisibleForRole(true).size());
-        assertEquals(8, repository.listAll().size(), "隐藏后行必须还在（删除会导致无法恢复）");
+        assertEquals(5, repository.listVisibleForRole(true).size());
+        assertEquals(6, repository.listAll().size(), "隐藏后行必须还在（删除会导致无法恢复）");
 
         repository.updateTab("exceptions", 1, null, null, null, null, null);
-        assertEquals(8, repository.listVisibleForRole(true).size());
+        assertEquals(6, repository.listVisibleForRole(true).size());
     }
 
     @Test
@@ -128,14 +130,14 @@ class PageTabRepositoryTest {
     void updateTabUpdatesFields() {
         repository.seedDefaults();
 
-        int updated = repository.updateTab("daily-report", null, 5, "生产日报", "/daily-report", "calendar", null);
+        int updated = repository.updateTab("report-center", null, 5, "统计报表", "/report-center", "report", null);
         assertEquals(1, updated);
 
         List<Map<String, Object>> all = repository.listAll();
-        Map<String, Object> report = find(all, "daily-report");
-        assertEquals("生产日报", report.get("tabName"));
+        Map<String, Object> report = find(all, "report-center");
+        assertEquals("统计报表", report.get("tabName"));
         assertEquals(5, ((Number) report.get("sortOrder")).intValue());
-        assertEquals("daily-report", all.get(0).get("tabKey"), "sort_order=5 后应排到第一位");
+        assertEquals("report-center", all.get(0).get("tabKey"), "sort_order=5 后应排到第一位");
 
         assertEquals(0, repository.updateTab("not-exists", 1, null, null, null, null, null));
         assertEquals(0, repository.updateTab("daily-report", null, null, null, null, null, null),
