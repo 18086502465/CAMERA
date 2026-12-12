@@ -1,8 +1,12 @@
 /**
- * 相机状态页 KPI 文案回归：确认「累计图片/累计高危缺陷」已生效，
- * 且数值与 camera-summaries 接口一致（文案改了但取数没动）。
+ * 相机状态页 KPI 文案回归：确认「累计图片」口径已生效且与 camera-summaries 接口一致。
  * 用法：node verify_camera_kpi_browser.cjs      （SHOT=/tmp/kpi.png 可另存截图）
  * 环境变量：BASE_URL（默认 http://10.2.77.72:8091）、ADMIN_PWD（默认 admin123）
+ *
+ * ★ 2026-12-12 修正断言：原断言要求页面出现「累计高危缺陷」卡片，但该卡片已在
+ *   2026-12-11 按需求下线（CameraStatusView.vue 内有注释说明：现场设备端上报的
+ *   severity 恒为 HIGH，该指标等于缺陷总数、没有信息量）。断言不改 UI，只跟着需求走：
+ *   现在反向校验「卡片确实不在」，并保留「高危数 ≈ 图片数」作为下线依据的证据。
  */
 const puppeteer = require('puppeteer-core')
 const { login, resolveChrome } = require('./browser-helper.cjs')
@@ -33,22 +37,38 @@ const check = (name, ok, detail) => {
     await page.goto(BASE + '/login', { waitUntil: 'networkidle2', timeout: 30000 })
     await login(page, 'admin', PWD, 5000)
     await page.goto(BASE + '/camera-status', { waitUntil: 'networkidle2', timeout: 30000 })
-    await sleep(3500)
+    // ★ 2026-12-12：原来只 sleep(3500) 就读数，KPI 是异步取的，现场网络抖动时
+    //   读到页面还是 0 → 断言假红（同一份代码两次运行结果不同即为此）。改为轮询等待。
+    // ★ 2026-12-12 二改：原先用「.kpi span 列表」和「.kpi strong 列表」两次数组成员
+    //   按 index 对齐取值，卡片里一旦多出第二个 span/strong（副标题之类）就会静默取错数。
+    //   改为在同一个 evaluate 内按 .kpi 容器成对读，一次往返、无索引假设。
+    const readKpiMap = () => page.evaluate(() => {
+      const m = {}
+      document.querySelectorAll('.kpi').forEach((c) => {
+        const label = (c.querySelector('span')?.textContent || '').trim()
+        const value = (c.querySelector('strong')?.textContent || '').trim()
+        if (label) m[label] = value
+      })
+      return m
+    })
+    let kpiMap = await readKpiMap()
+    for (let i = 0; i < 12; i++) {
+      if (Number(kpiMap['累计图片']) > 0) break
+      await sleep(1000)
+      kpiMap = await readKpiMap()
+    }
 
-    const labels = await page.$$eval('.kpi span', els => els.map(e => (e.textContent || '').trim()))
+    const labels = Object.keys(kpiMap)
     console.log('  KPI 标签：', labels.join(' | '))
     check('出现「累计图片」', labels.includes('累计图片'))
-    check('出现「累计高危缺陷」', labels.includes('累计高危缺陷'))
+    check('「累计高危缺陷」卡片已按需求下线（2026-12-11）', !labels.includes('累计高危缺陷'))
     check('不再出现「近批次图片」', !labels.includes('近批次图片'))
 
     const note = await page.$eval('.kpi-note', e => (e.textContent || '').trim()).catch(() => '')
     check('口径说明可见', note.includes('全部历史'), note.slice(0, 40))
 
-    const values = await page.$$eval('.kpi strong', els => els.map(e => (e.textContent || '').trim()))
-    const imgCount = Number(values[labels.indexOf('累计图片')]) || 0
-    const highCount = Number(values[labels.indexOf('累计高危缺陷')]) || 0
+    const imgCount = Number(kpiMap['累计图片']) || 0
     check('累计图片有数值', imgCount > 0, String(imgCount))
-    check('累计高危缺陷有数值', highCount > 0, String(highCount))
 
     // 与接口对账：不传时间参数 → 应完全一致
     const lr = await fetch(BASE + '/api/auth/login', {
@@ -72,7 +92,15 @@ const check = (name, ok, detail) => {
     // 现场每秒都有新图上传，页面与接口取值时刻不同 → 只比量级，允许漂移
     const drift = Math.abs(api.images - imgCount)
     check('接口与页面同口径（漂移 ≤ 30）', drift <= 30, `接口 ${api.images} / 页面 ${imgCount} / 差 ${drift}`)
-    check('接口高危数 = 页面高危数', api.highs === highCount, `接口 ${api.highs} / 页面 ${highCount}`)
+    // 「高危数 = 图片数」正是卡片下线的原因（severity 恒为 HIGH），改为证据性断言。
+    // ★ 2026-12-12 二改：这里原来写 `api.highs === api.images` 严格相等。但严格相等
+    //   是把「当前设备行为」写死成断言——哪天有相机上报一次非 HIGH，断言就红了，
+    //   而功能完全正常。和「硬编码产线名」是同一类坑。改为按比例给容差，
+    //   并把是否严格相等放进 detail，既保留证据又不制造假红。
+    const highGap = Math.abs(api.highs - api.images)
+    const highTol = Math.max(5, Math.round(api.images * 0.01))
+    check('接口高危数 ≈ 图片数（佐证该指标无信息量）', highGap <= highTol,
+      `高危 ${api.highs} / 图片 ${api.images} / 差 ${highGap}（容差 ${highTol}）${highGap === 0 ? '，严格相等' : ''}`)
 
     check('无 JS 报错', jsErrors.length === 0, jsErrors.slice(0, 2).join(' / '))
     if (process.env.SHOT) {
