@@ -114,10 +114,7 @@
                 v-for="g in meta.granularities"
                 :key="g.code"
                 :class="{ on: state.granularity === g.code }"
-                :disabled="!granCapacity[g.code]?.ok"
-                :title="granCapacity[g.code]?.ok
-                  ? `当前区间将产生 ${granCapacity[g.code].count} 个时间桶`
-                  : `当前区间会产生 ${granCapacity[g.code]?.count || 0} 个桶，超过上限 ${g.maxBuckets}，请缩短区间或改用更粗粒度`"
+                :title="granTitle(g)"
                 @click="setGranularity(g.code)"
               >
                 {{ g.label }}
@@ -700,6 +697,58 @@ function shiftDate(base, days) {
 }
 
 /**
+ * 后端硬限：单次查询区间跨度不得超过 400 天（StatsCompareController.MAX_RANGE_DAYS）。
+ * 前端必须自己先守住，否则用户会对着一条「参数错误」的红条发愣。
+ */
+const MAX_RANGE_DAYS = 400
+
+/**
+ * 各粒度的默认回看跨度（天）。
+ *
+ * <p>★ 两个约束同时满足才算合格：① ≤ {@link MAX_RANGE_DAYS}（后端区间硬限）；
+ * ② 对齐后的桶数 ≤ 该粒度 maxBuckets（周从周一、月从月初对齐会多出 1 个桶）。
+ * 2026-12-12 之前「季」的默认是 730 天 —— 桶数没超，但区间撞破 400 天，
+ * 于是「所有时间维度都变灰、点了就报参数错误」。
+ */
+const DEFAULT_SPAN = {
+  HOUR: 0,        // 今天 24 桶 / 上限 48（留一半余量，多拉一天也不会撞墙）
+  SHIFT: 30,      // 61 桶 / 上限 124
+  DAY: 91,        // 92 桶 / 上限 124
+  WEEK: 168,      // 25 桶 / 上限 27（半年，按周看最常用）
+  MONTH: 365,     // 13 桶 / 上限 24（一年）
+  QUARTER: 365    // 5 桶 / 上限 12（365 天才不撞 400 天硬限）
+}
+
+const DEFAULT_SPAN_LABEL = {
+  HOUR: '今天', SHIFT: '近 1 个月', DAY: '近 3 个月',
+  WEEK: '近半年', MONTH: '近 1 年', QUARTER: '近 1 年'
+}
+
+/** 区间跨度（含首尾），与后端 ChronoUnit 口径一致 */
+function spanDays(startStr, endStr) {
+  const s = new Date(startStr + 'T00:00:00')
+  const e = new Date(endStr + 'T00:00:00')
+  return Math.round((e - s) / 86400000) + 1
+}
+
+/**
+ * 程序内部改区间时的「静默深度」。
+ *
+ * <p>watch 靠它区分「用户手动改区间」和「切粒度/自愈时程序自己改区间」——
+ * 后者不能再触发一次查询，否则一次点击会发两个请求（还会来回抖动）。
+ */
+let quietDepth = 0
+
+function quiet(fn) {
+  quietDepth++
+  try {
+    fn()
+  } finally {
+    quietDepth--
+  }
+}
+
+/**
  * 某粒度在给定区间内会产生多少个时间桶。
  *
  * <p>★ 必须与后端 buildBuckets **逐条对齐**（周从周一算、月从月初算），
@@ -740,7 +789,7 @@ function bucketCount(gran, startStr, endStr) {
   }
 }
 
-/** 当前区间下，每个粒度是否还装得下（供按钮置灰 + 自动降级用） */
+/** 当前区间下，每个粒度会产生多少桶、是否装得下（供提示文案 + 自动降级用，不再用于置灰） */
 const granCapacity = computed(() => {
   const map = {}
   meta.granularities.forEach(g => {
@@ -759,37 +808,88 @@ const finestFitGran = computed(() => {
 /**
  * 切换粒度时重置区间。
  *
- * <p>★ 2026-12-12：原来各粒度的默认跨度是手写的（周 = 83 天、月 = 335 天），
+ * <p>★ 2026-12-12（第二版）：原来各粒度的默认跨度是手写的（周 = 83 天、月 = 335 天），
  * 而周/月要按自然周期对齐 → 83 天的周桶实际是 **13 个**，335 天的月桶也是 13 个，
  * 双双顶破当时 12 的上限：**点「周」或「月」粒度 100% 报错**。
- * 现在改为「上限 - 对齐余量」反推，保证切过去一定装得下。
+ * 后来又踩到第二层坑：跨度本身还有后端 400 天的硬限，而「季」的默认 730 天
+ * 直接把 400 天撞破 → 切到季就红条报错。
+ *
+ * <p>现在默认跨度都由「后端 400 天硬限」和「该粒度桶数上限」双向约束，
+ * 保证切过去一定发得出去（400 天硬限 + 桶数上限双重校验）。
  */
 function applyDefaultRange(gran) {
   const end = todayStr()
-  const span = {
-    HOUR: 1,      // 24 桶
-    SHIFT: 30,    // 60 班（上限 62）
-    DAY: 91,      // 一个季度（上限 92）
-    WEEK: 84,     // 12 周（上限 27，留出对齐余量）
-    MONTH: 365,   // 13 个月（上限 24）
-    QUARTER: 730  // 9 个季度（上限 12）
-  }[gran] || 30
-  state.end = end
-  state.start = shiftDate(end, -span)
+  // ★ 必须用 ?? 不能用 || —— 「时」的默认跨度是 0（只看今天），
+  //   0 || 30 会静默变成 30 天，于是点「时」实际拿到「班」的区间。
+  const span = DEFAULT_SPAN[gran] ?? 30
+  quiet(() => {
+    state.end = end
+    state.start = shiftDate(end, -span)
+  })
+}
+
+/** 点粒度按钮时，这个粒度会切到哪个区间（用于按钮 title，别让用户猜） */
+function granTitle(g) {
+  const span = DEFAULT_SPAN[g.code] ?? 30
+  const end = todayStr()
+  const start = shiftDate(end, -span)
+  const n = bucketCount(g.code, start, end)
+  return `切到「${g.label}」：${DEFAULT_SPAN_LABEL[g.code] || span + ' 天'}（${start} ~ ${end}，${n} 个时间桶）`
+}
+
+/**
+ * 区间自愈 —— 所有非法区间都在这里收敛掉，而不是等后端回一条红条。
+ *
+ * <p>两条约束按顺序处理：
+ * <ol>
+ *   <li><b>跨度 ≤ {@link MAX_RANGE_DAYS} 天</b>（后端硬限）。超了就整段重置回当前粒度的
+ *       默认区间，而不是把结束日截掉：截断会留下一个「停在半年前」的空窗口，
+ *       用户以为没数据，其实是区间被悄悄改了；</li>
+ *   <li><b>当前粒度装得下</b>：桶数超了就退到能装下的最细粒度（用户选的区间保留）。</li>
+ * </ol>
+ * 返回是否发生了调整。内部改值一律走 {@link quiet}，避免 watch 递归重查。
+ */
+function normalizeRange() {
+  if (!state.start || !state.end) return false
+  let changed = false
+  // 起止颠倒（手动输入）先摆正
+  if (state.end < state.start) {
+    quiet(() => { state.end = state.start })
+    changed = true
+  }
+  if (spanDays(state.start, state.end) > MAX_RANGE_DAYS) {
+    const label = (meta.granularities.find(g => g.code === state.granularity) || {}).label || ''
+    applyDefaultRange(state.granularity)
+    changed = true
+    ElMessage.warning(`查询区间不得超过 ${MAX_RANGE_DAYS} 天，已重置为「${label}」默认区间 ${state.start} ~ ${state.end}`)
+  }
+
+  // 粒度装不下 → 退到能装下的最细粒度（meta 顺序即由细到粗）
+  const cap = granCapacity.value[state.granularity]
+  if (cap && !cap.ok && meta.granularities.length) {
+    const fit = finestFitGran.value
+    if (fit) {
+      const oldLabel = (meta.granularities.find(g => g.code === state.granularity) || {}).label
+      const fitLabel = (meta.granularities.find(g => g.code === fit) || {}).label
+      state.granularity = fit
+      ElMessage.info(`区间较长：「${oldLabel}」需 ${cap.count} 个时间桶（上限 ${cap.max}），已切到「${fitLabel}」`)
+      changed = true
+    }
+  }
+  return changed
 }
 
 const granHint = computed(() => {
   const g = meta.granularities.find(x => x.code === state.granularity)
   if (!g) return ''
   const cap = granCapacity.value[state.granularity]
-  const base = `最多 ${g.maxBuckets} 个时间桶`
-    + (g.realtimeCapable ? '' : ' · 超出水位部分无法实时补齐')
   if (cap && !cap.ok) {
     const fit = finestFitGran.value
     const fitLabel = (meta.granularities.find(x => x.code === fit) || {}).label
     return `当前区间需 ${cap.count} 个桶，超过上限 ${g.maxBuckets}${fit ? ` · 已自动切到「${fitLabel}」` : ''}`
   }
-  return base
+  const tail = g.realtimeCapable ? '' : ' · 超出水位部分无法实时补齐'
+  return `${cap ? cap.count : '-'} 个时间桶 / 上限 ${g.maxBuckets}${tail}`
 })
 
 // ==================== 交互 ====================
@@ -876,22 +976,25 @@ function enableColumnFor(code) {
   if (col && col in state.cols) state.cols[col] = true
 }
 
+/**
+ * 切时间维度。
+ *
+ * <p>★ 2026-12-12（第二版）：改前是「装不下就置灰」，结果用户一拉长区间，
+ * 六个维度全变灰、一个都点不了，页面等于锁死。现在**任何粒度都可点**：
+ * 点下去先把日期控件换成该粒度的默认区间（见 {@link DEFAULT_SPAN}），再查询。
+ * 这样「当前区间装不下」这个状态根本不会出现，用户也就不会看到一串灰按钮。
+ */
 function setGranularity(code) {
-  // 置灰的粒度理论上点不到，这里再兜一层：超限直接提示，不发那个必然 400 的请求
-  const cap = granCapacity.value[code]
-  if (cap && !cap.ok) {
-    ElMessage.warning(`当前区间会产生 ${cap.count} 个时间桶，超过「${(meta.granularities.find(g => g.code === code) || {}).label}」粒度上限 ${cap.max}，请缩短区间`)
-    return
-  }
   state.granularity = code
   applyDefaultRange(code)
   runQuery()
 }
 
 /**
- * 改区间后重新查询（粒度纠偏由下面那个 watch 统一负责）。
+ * 改区间后重新查询（区间自愈由下面那个 watch 统一负责）。
  */
 function onRangeChange() {
+  normalizeRange()
   runQuery()
 }
 
@@ -1308,19 +1411,14 @@ watch(filterParams, () => onScopeChange(), { deep: true })
 //   要主动收回合并态，否则用户看到「合并」高亮、内部状态却仍是并排
 watch(canSide, ok => { if (!ok && state.viewMode === 'side') state.viewMode = 'merge' })
 
-// ★ 区间一变长，当前粒度就可能装不下（200 天 + 日粒度 = 201 个桶 > 124）。
-//   这里兜住**所有**改区间的路径（日期面板、快捷键、代码重置），
-//   自动切到能装下该区间的最细粒度，并说明原因 —— 而不是发一个必然 400 的请求，
-//   让用户对着一条红色报错自己猜该换成什么粒度。
+// ★ 区间一变长就可能既撞后端 400 天硬限、又装不下当前粒度（200 天 + 日粒度 = 201 桶 > 124）。
+//   这里兜住**所有**改区间的路径（日期面板、快捷键、代码重置），先自愈再查，
+//   而不是发一个必然 400 的请求，让用户对着红条自己猜。
+//   quiet 深度：切粒度时 applyDefaultRange 自己改的区间不算「用户手动改」，不重复查。
 watch([() => state.start, () => state.end], () => {
-  const cap = granCapacity.value[state.granularity]
-  if (!cap || cap.ok || !meta.granularities.length) return
-  const fit = finestFitGran.value
-  if (!fit) return
-  const oldLabel = (meta.granularities.find(g => g.code === state.granularity) || {}).label
-  const fitLabel = (meta.granularities.find(g => g.code === fit) || {}).label
-  state.granularity = fit
-  ElMessage.info(`区间较长：「${oldLabel}」需 ${cap.count} 个时间桶（上限 ${cap.max}），已切到「${fitLabel}」`)
+  if (quietDepth > 0) return
+  normalizeRange()
+  runQuery()
 })
 
 // ==================== 生命周期 ====================

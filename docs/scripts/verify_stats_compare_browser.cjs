@@ -140,38 +140,97 @@ async function main() {
   })
   check('缺陷类型报表图表仍在', typeSeries)
 
-  // 粒度切换
-  // ★ 2026-12-12 回归：点「周」曾 100% 报「最多 12 个时间桶，当前区间产生 13 个」
-  //   （默认区间 83 天 + 按周一自然对齐会多出 1 个桶，正好顶破旧上限 12）。
-  await page.evaluate(() => {
-    const btns = Array.from(document.querySelectorAll('.seg button'))
-    const b = btns.find(x => (x.textContent || '').trim() === '周')
-    if (b) b.click()
+  // ==================== 时间维度：任何粒度都可点，点了就换成该粒度的默认区间 ====================
+  // ★ 2026-12-12 现场问题：粒度按钮用「当前区间装不装得下」来决定置灰，用户把区间拉长到
+  //   730 天后六个维度全灰、页面锁死；且「季」的默认区间本身就是 730 天 → 撞后端 400 天硬限。
+  //   现在改为：按钮永不置灰，点下去把日期控件重置为该粒度的默认区间。
+  const granBtns = await page.evaluate(() => {
+    const row = document.querySelector('.time-row')
+    return Array.from(row.querySelectorAll('.seg button')).map(b => ({
+      text: (b.textContent || '').trim(), disabled: b.disabled, title: b.title
+    }))
   })
-  await sleep(3000)
-  const weekState = await page.evaluate(() => ({
-    err: Array.from(document.querySelectorAll('.el-message--error'))
-      .map(e => (e.textContent || '').trim()).filter(Boolean),
-    ds: (document.querySelector('.ds-tag')?.textContent || '').trim(),
-    hint: (document.querySelector('.time-row .sub')?.textContent || '').trim(),
-    disabled: Array.from(document.querySelectorAll('.seg button'))
-      .filter(b => b.disabled).map(b => (b.textContent || '').trim())
-  }))
+  check('时间维度按钮全部可点（不再置灰）',
+    granBtns.length >= 6 && granBtns.every(b => !b.disabled),
+    granBtns.map(b => `${b.text}${b.disabled ? '(灰)' : ''}`).join('/'))
+
+  const clickGran = async label => {
+    await page.evaluate(l => {
+      const row = document.querySelector('.time-row')
+      const b = Array.from(row.querySelectorAll('.seg button')).find(x => (x.textContent || '').trim() === l)
+      if (b) b.click()
+    }, label)
+    await sleep(3000)
+    return page.evaluate(() => {
+      const row = document.querySelector('.time-row')
+      const vals = Array.from(row.querySelectorAll('input')).map(i => i.value)
+      const span = vals.length >= 2 && vals[0] && vals[1]
+        ? Math.round((new Date(vals[1] + 'T00:00:00') - new Date(vals[0] + 'T00:00:00')) / 86400000) + 1
+        : -1
+      return {
+        vals, span,
+        on: Array.from(row.querySelectorAll('.seg button')).filter(b => b.className.includes('on'))
+          .map(b => (b.textContent || '').trim()),
+        err: Array.from(document.querySelectorAll('.el-message--error')).map(e => (e.textContent || '').trim()),
+        ds: (document.querySelector('.ds-tag')?.textContent || '').trim(),
+        hint: (document.querySelector('.time-row .sub')?.textContent || '').trim()
+      }
+    })
+  }
+
+  const weekState = await clickGran('周')
   check('切「周」粒度不再报时间桶超限', weekState.err.length === 0,
     `报错=${weekState.err.join(' / ') || '无'} hint=${weekState.hint}`)
   check('切「周」后正常出数', weekState.ds.includes('数据来源'), weekState.ds.replace(/\s+/g, ' '))
+  check('切「周」：日期控件换成近半年默认区间（约 169 天）且按钮高亮',
+    weekState.span >= 160 && weekState.span <= 175 && weekState.on.includes('周'),
+    `区间=${weekState.vals.join(' ~ ')} 跨度=${weekState.span} 高亮=${weekState.on.join(',')}`)
 
-  await page.evaluate(() => {
-    const btns = Array.from(document.querySelectorAll('.seg button'))
-    const b = btns.find(x => (x.textContent || '').trim() === '月')
-    if (b) b.click()
+  const monthState = await clickGran('月')
+  check('切「月」粒度后仍出数', monthState.ds.includes('数据来源'), monthState.ds.replace(/\s+/g, ' '))
+  check('切「月」：日期控件换成近 1 年（约 366 天）',
+    monthState.span >= 360 && monthState.span <= 370 && monthState.on.includes('月'),
+    `区间=${monthState.vals.join(' ~ ')} 跨度=${monthState.span}`)
+
+  // 历史坑：季的默认 730 天 → 后端 400 天硬限 → 红条「查询区间不得超过 400 天」
+  const quarterState = await clickGran('季')
+  check('切「季」不再撞后端 400 天硬限', quarterState.err.length === 0,
+    `报错=${quarterState.err.join(' / ') || '无'} 区间=${quarterState.vals.join(' ~ ')}`)
+  check('切「季」：日期控件换成不超 400 天的默认区间',
+    quarterState.span > 0 && quarterState.span <= 400 && quarterState.on.includes('季'),
+    `跨度=${quarterState.span} 天`)
+
+  const hourState = await clickGran('时')
+  // ★ HOUR 的默认跨度是 0（只看今天）—— 0 曾被 `|| 30` 吞成 30 天，点「时」实际拿到「班」的区间
+  check('切「时」：日期控件换成今天（单日 24 桶）',
+    hourState.span === 1 && hourState.hint.includes('24 个时间桶') && hourState.err.length === 0,
+    `区间=${hourState.vals.join(' ~ ')} 跨度=${hourState.span} hint=${hourState.hint}`)
+
+  // 手动把开始日期拉到 730 天前：前端必须先自愈（收到 400 天），不能把红条甩给用户
+  const clampState = await page.evaluate(async () => {
+    const row = document.querySelector('.time-row')
+    const input = row.querySelectorAll('input')[0]
+    input.focus(); input.click()
+    await new Promise(r => setTimeout(r, 300))
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
+    setter.call(input, '2024-12-12')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    input.blur()
+    await new Promise(r => setTimeout(r, 3000))
+    const vals = Array.from(row.querySelectorAll('input')).map(i => i.value)
+    const span = vals[0] && vals[1]
+      ? Math.round((new Date(vals[1] + 'T00:00:00') - new Date(vals[0] + 'T00:00:00')) / 86400000) + 1
+      : -1
+    return {
+      vals, span,
+      err: Array.from(document.querySelectorAll('.el-message--error')).map(e => (e.textContent || '').trim()),
+      warn: Array.from(document.querySelectorAll('.el-message--warning')).map(e => (e.textContent || '').trim())
+    }
   })
-  await sleep(3000)
-  const afterGran = await page.evaluate(() =>
-    (document.querySelector('.ds-tag')?.textContent || '').trim())
-  check('切换「月」粒度后仍出数', afterGran.includes('数据来源'), afterGran.replace(/\s+/g, ' '))
-  check('时段可用的粒度自动置灰（不可点的按钮带 disabled）',
-    weekState.disabled.length >= 1, `置灰=${weekState.disabled.join('/') || '无'}`)
+  check('手动拉长到 730 天：前端自动收到 400 天以内，不发非法请求',
+    clampState.err.length === 0 && clampState.span > 0 && clampState.span <= 400,
+    `区间=${clampState.vals.join(' ~ ')} 跨度=${clampState.span} 报错=${clampState.err.join('/') || '无'} 提示=${clampState.warn.join('/') || '无'}`)
 
   // ==================== 2026-12-11 改版新增：多选维度 / 新图表 / 合并-单独 ====================
 
@@ -310,14 +369,17 @@ async function main() {
   })
   check('环形图可渲染', pie.exists && pie.w > 0, `canvas=${pie.w}`)
 
-  // 环形两环不能串位：检测总数（有值）应画出扇区；缺陷数（现场全 0）应只显示「无数据」文字。
+  // 环形两环不能串位：每个环的渲染状态必须与「它自己的合计」一致 ——
+  //   有合计的环要画出扇区；合计为 0 的环只画灰色占位环（不能借别的环的扇区）。
   // ★ 2026-12-12：多个环现在画在同一张 canvas 上（不再一指标一 canvas），
   //   所以改为**分左右半幅**统计饱和色像素 —— 左 = 检测总数环、右 = 缺陷数环。
   //   ECharts 对「合计为 0」的饼图会硬等分画出扇区（并把别的环的百分比标签混进来），
-  //   所以全 0 的指标现在画灰色占位环，右半必须是 0 饱和色。
+  //   所以全 0 的指标现在画灰色占位环。
+  // ★ 2026-12-12 二次修正：期望值不能硬编码「缺陷数一定为 0」——区间一变它就有值了，
+  //   那样断言的其实是数据而不是渲染。改成先从表格数据算出两个指标各自的合计，再决定期望。
   const pieHalves = await page.evaluate(() => {
     const c = document.querySelector('.chart canvas')
-    if (!c) return [0, 0]
+    if (!c) return { halves: [0, 0], detect: 0, defect: 0 }
     const ctx = c.getContext('2d')
     const half = Math.floor(c.width / 2)
     const stat = (x0, w) => {
@@ -330,11 +392,25 @@ async function main() {
       }
       return total ? +(sat / total * 100).toFixed(2) : 0
     }
-    return [stat(0, half), stat(half, c.width - half)]
+    // 从表格「行=时间」求和，判断两个数量指标是否真的都为 0
+    const heads = Array.from(document.querySelectorAll('.el-table__header th .cell'))
+      .map(x => (x.textContent || '').trim())
+    const idxDetect = heads.indexOf('检测总数')
+    const idxDefect = heads.indexOf('缺陷数')
+    const sumCol = idx => idx < 0 ? 0 : Array.from(document.querySelectorAll('.el-table__body tr'))
+      .reduce((acc, tr) => {
+        const cell = tr.querySelectorAll('td .cell')[idx]
+        const n = parseFloat((cell?.textContent || '').replace(/[^\d.-]/g, ''))
+        return acc + (isNaN(n) ? 0 : n)
+      }, 0)
+    return { halves: [stat(0, half), stat(half, c.width - half)], detect: sumCol(idxDetect), defect: sumCol(idxDefect) }
   })
-  check('环形两环不串位（有值的环出扇区、全 0 的环只画灰色占位环）',
-    pieHalves.length === 2 && pieHalves[0] > 2 && pieHalves[1] < 0.5,
-    `左半饱和色 ${pieHalves[0]}% / 右半 ${pieHalves[1]}%`)
+  const [leftSat, rightSat] = pieHalves.halves
+  // 左环 = 检测总数、右环 = 缺陷数；有合计 → 必须出扇区，合计为 0 → 必须只画灰环
+  const expectRing = (sum, sat) => (sum > 0 ? sat > 2 : sat < 0.5)
+  check('环形两环不串位（有合计的环出扇区、合计为 0 的环只画灰色占位环）',
+    expectRing(pieHalves.detect, leftSat) && expectRing(pieHalves.defect, rightSat),
+    `检测总数合计=${pieHalves.detect} 左环 ${leftSat}% / 缺陷数合计=${pieHalves.defect} 右环 ${rightSat}%`)
 
   // 表格新增列（良品数）
   await page.evaluate(() => {
