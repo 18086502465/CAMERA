@@ -564,6 +564,7 @@ import {
   updateAlertRule,
   toggleAlertRule
 } from '@/api/alertRule'
+import { NEUTRAL, STATUS } from '@/styles/chart-palette'
 import { ElMessage, ElMessageBox } from '@/utils/message.js'
 
 const userStore = useUserStore()
@@ -581,10 +582,10 @@ const tabs = [
 
 // ECharts 用 canvas 渲染，不认 CSS 变量；下列值对应 tokens.css 的同名令牌
 const CHART_COLORS = {
-  error: '#dc2626',
-  warning: '#f59e0b',
-  axis: '#94a3b8',
-  split: '#e2e8f0'
+  error: STATUS.errorDeep,
+  warning: STATUS.warning,
+  axis: NEUTRAL.axis,
+  split: NEUTRAL.border
 }
 
 const EVENT_TYPE_LABELS = {

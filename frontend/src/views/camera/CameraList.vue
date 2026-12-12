@@ -150,6 +150,7 @@ import { Search } from '@element-plus/icons-vue'
 import { getCameraList, getCameraImages } from '../../api/camera'
 import { getFactoryList } from '../../api/factory'
 import { getLineList } from '../../api/line'
+import { ELEMENT } from '@/styles/chart-palette'
 
 const activeTab = ref('factory')
 const keyword = ref('')
@@ -182,9 +183,9 @@ const calcAccuracy = (row) => {
 
 const accuracyColor = (row) => {
   const rate = parseFloat(calcAccuracy(row))
-  if (rate >= 98) return '#67c23a'
-  if (rate >= 95) return '#e6a23c'
-  return '#f56c6c'
+  if (rate >= 98) return ELEMENT.success
+  if (rate >= 95) return ELEMENT.warning
+  return ELEMENT.danger
 }
 
 const getImageUrl = (path) => path || ''

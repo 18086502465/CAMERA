@@ -526,7 +526,7 @@ onBeforeUnmount(() => {
 .severity-stack .medium { color: var(--color-warning-text); background: var(--color-warning-bg); }
 .severity-stack .low { color: var(--color-primary-active); background: var(--color-primary-lighter); }
 .metric-pill { display: inline-flex; justify-content: center; min-width: 58px; padding: 3px 7px; border-radius: 999px; font-size: 12px; font-weight: 700; }
-.metric-pill.is-normal { color: #15803d; background: var(--color-success-bg); }
+.metric-pill.is-normal { color: var(--color-success-strong); background: var(--color-success-bg); }
 .metric-pill.is-warning { color: var(--color-warning-text); background: var(--color-warning-bg); }
 .metric-pill.is-danger { color: var(--color-error-dark); background: var(--color-error-bg); }
 .metric-pill.is-empty { color: var(--color-text-secondary); background: var(--color-bg-subtle); }

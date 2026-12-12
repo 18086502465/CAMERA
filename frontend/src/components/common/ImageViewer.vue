@@ -242,7 +242,7 @@ defineExpose({ resetView })
 .img-viewer__nav:hover{background:var(--color-bg-card)}
 .img-viewer__counter{position:absolute;left:50%;bottom:96px;transform:translateX(-50%);z-index:3;padding:4px 12px;border-radius:999px;background:rgba(15,23,42,.78);color:var(--color-white);font-size:12px;font-weight:700}
 .img-viewer__thumbs{position:absolute;left:0;right:0;bottom:14px;z-index:3;display:flex;justify-content:center;gap:8px;padding:0 16px;overflow-x:auto}
-.img-viewer__thumb{width:64px;height:48px;border-radius:6px;overflow:hidden;border:2px solid rgba(148,163,184,.45);background:#1e293b;cursor:pointer;flex:none}
+.img-viewer__thumb{width:64px;height:48px;border-radius:6px;overflow:hidden;border:2px solid rgba(148,163,184,.45);background:var(--color-text-heading);cursor:pointer;flex:none}
 .img-viewer__thumb.active{border-color:#60a5fa;box-shadow:0 0 0 2px rgba(96,165,250,.3)}
 .img-viewer__thumb img{width:100%;height:100%;object-fit:cover;display:block}
 @media (max-width:900px){.img-viewer__stage{padding:56px 44px 80px}.img-viewer__toolbar{flex-direction:column;align-items:flex-start}.img-viewer__nav{width:38px;height:38px;font-size:22px}}

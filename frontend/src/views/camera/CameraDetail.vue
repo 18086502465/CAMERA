@@ -51,6 +51,7 @@ import { ref, onMounted, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
 import * as echarts from '@/utils/echarts-core'
 import { getCameraDetail } from '@/api/camera'
+import { BRAND, STATUS } from '@/styles/chart-palette'
 
 const route = useRoute()
 const previewVisible = ref(false)
@@ -121,8 +122,8 @@ const initChart = () => {
       { type: 'value', name: '良率%', min: 94, max: 100 }
     ],
     series: [
-      { name: '产量', type: 'bar', data: times.map(() => Math.floor(Math.random()*100+50)), itemStyle: { color: '#3b82f6', borderRadius: [4,4,0,0] }, barMaxWidth: 16 },
-      { name: '良率', type: 'line', yAxisIndex: 1, data: times.map(() => +(95+Math.random()*4).toFixed(1)), smooth: true, itemStyle: { color: '#22c55e' } }
+      { name: '产量', type: 'bar', data: times.map(() => Math.floor(Math.random()*100+50)), itemStyle: { color: BRAND.primaryMid, borderRadius: [4,4,0,0] }, barMaxWidth: 16 },
+      { name: '良率', type: 'line', yAxisIndex: 1, data: times.map(() => +(95+Math.random()*4).toFixed(1)), smooth: true, itemStyle: { color: STATUS.success } }
     ]
   })
 }
@@ -139,5 +140,5 @@ onMounted(async () => { await fetchCamera(); await nextTick(); initChart() })
 .recent-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .recent-item { cursor: pointer; text-align: center; }
 .recent-placeholder { width: 100%; aspect-ratio: 4/3; background: var(--color-divider); border-radius: 4px; display: flex; align-items: center; justify-content: center; font-size: 28px; }
-.recent-placeholder:hover { background: #e0e0e0; }
+.recent-placeholder:hover { background: var(--color-neutral-300); }
 </style>

@@ -53,4 +53,23 @@ export default [
       }],
     },
   },
+  {
+    /**
+     * 图表色值守护（规范 N3 §6）。
+     *
+     * ECharts 在 canvas 里绘制，读不到 CSS 自定义属性：把 `var(--color-x)` 写进
+     * series.color 会被当成无效颜色静默丢弃，图表直接变黑且不报错。所以 script
+     * 里的色值必须走 `@/styles/chart-palette` 常量，这条规则就是拦这个坑。
+     *
+     * 2026-12-12：9 个文件 120 处 hex 已全部换名（同值，零视觉变更）。当前零残留，
+     * 因此直接是 error。样式块 `<style>` 不受影响（ESLint 不解析 CSS）。
+     */
+    files: ['src/views/**/*.vue', 'src/components/**/*.vue'],
+    rules: {
+      'no-restricted-syntax': ['error', {
+        selector: 'Literal[value=/^#[0-9a-fA-F]{3,8}$/]',
+        message: '图表色值请从 @/styles/chart-palette 取常量（规范 N3 §6）',
+      }],
+    },
+  },
 ]

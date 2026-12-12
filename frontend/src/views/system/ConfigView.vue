@@ -1014,7 +1014,7 @@ onMounted(fetchAll)
 .merge-notice { margin-bottom: 12px; border-radius: 12px; }
 .config-layout { display: flex; min-height: calc(100vh - 200px); background: var(--color-bg-card); border-radius: 18px; box-shadow: 0 14px 34px rgba(15,23,42,.08); overflow: hidden; border: 1px solid rgba(226,232,240,.9); position: relative; }
 /* 宽度由 JS 拖拽写入 CSS 变量 --sidebar-width（默认值 288px） */
-.config-sidebar { width: var(--sidebar-width, 288px); background: linear-gradient(180deg,#f8fbff 0%,#f9fbff 48%,var(--color-white) 100%); border-right: 1px solid var(--color-border); padding: 18px 14px; flex-shrink: 0; position: relative; transition: width .12s ease; }
+.config-sidebar { width: var(--sidebar-width, 288px); background: linear-gradient(180deg,var(--color-bg-glow) 0%,#f9fbff 48%,var(--color-white) 100%); border-right: 1px solid var(--color-border); padding: 18px 14px; flex-shrink: 0; position: relative; transition: width .12s ease; }
 /* 拖拽把手：贴在侧边栏右边缘。
    ⚠️ 必须用 `right: -4px` 而不是 `margin-left:-4px` ——
    后者会把元素推到侧栏盒子之外，被父级 overflow:hidden 裁掉，导致拖不动。 */
@@ -1056,11 +1056,11 @@ onMounted(fetchAll)
 .cfg-table :deep(.el-table__row:hover) { background: var(--color-primary-bg) !important; }
 .cfg-table code { background: var(--color-bg-subtle); padding: 2px 7px; border-radius: 5px; font-size: 12px; color: var(--color-primary); }
 .status-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 54px; height: 24px; padding: 0 10px; border-radius: 999px; font-size: 12px; font-weight: 800; }
-.status-badge.ok { background: var(--color-success-bg); color: #15803d; }
+.status-badge.ok { background: var(--color-success-bg); color: var(--color-success-strong); }
 .status-badge.warn { background: var(--color-warning-bg); color: var(--color-warning-text); }
 .status-badge.danger { background: var(--color-error-bg); color: var(--color-error-dark); }
 .status-badge.off { background: var(--color-bg-subtle); color: var(--color-text-muted); }
-.status-badge.neutral { background: #e0f2fe; color: #0369a1; }
+.status-badge.neutral { background: var(--color-info-bg); color: var(--color-info-text); }
 /* 操作列按钮组
    ★ 2026-11-02 修正「部分行只剩删除按钮、编辑按钮消失」：
      1) width:160 太窄，两个按钮 + gap + padding 实际超过列宽，
@@ -1076,11 +1076,11 @@ onMounted(fetchAll)
 .cfg-table :deep(.el-table__fixed-right .cell),
 .cfg-table :deep(.el-table-fixed-column--right .cell) { white-space: nowrap; overflow: visible; }
 .action-btn.edit { color: var(--color-primary); background: var(--color-primary-bg); }
-.action-btn.del { color: var(--color-error); background: #fff1f2; }
+.action-btn.del { color: var(--color-error); background: var(--color-error-bg-tint); }
 .action-btn.edit:hover { color: var(--color-white); background: var(--color-primary); }
 .action-btn.del:hover { color: var(--color-white); background: var(--color-error); }
 .pager-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-top: 14px; font-size: 12px; color: var(--color-text-secondary); }
-.import-intro { display: flex; justify-content: space-between; gap: 16px; padding: 14px 16px; border: 1px solid #e0f2fe; border-radius: 14px; background: linear-gradient(135deg,#f0f9ff 0%,var(--color-white) 100%); margin-bottom: 16px; }
+.import-intro { display: flex; justify-content: space-between; gap: 16px; padding: 14px 16px; border: 1px solid var(--color-info-bg); border-radius: 14px; background: linear-gradient(135deg,var(--color-info-bg-soft) 0%,var(--color-white) 100%); margin-bottom: 16px; }
 .import-intro h3 { margin: 0 0 6px; font-size: 16px; color: var(--color-text); }
 .import-intro p { margin: 0; color: var(--color-text-secondary); font-size: 13px; line-height: 1.6; }
 .import-alert { margin: 8px 0 14px; border-radius: 10px; }
@@ -1155,15 +1155,15 @@ onMounted(fetchAll)
 /* 告警语义：橙（缺配置）/ 红（绑定异常） */
 .summary-card.warn { border-color: var(--color-warning-border); background: var(--color-warning-bg-soft); }
 .summary-card.warn strong { color: var(--color-warning-dark); }
-.summary-card.warn:hover { border-color: #fbbf24; }
-.summary-card.danger { border-color: #fecaca; background: #fff1f2; }
+.summary-card.warn:hover { border-color: var(--color-warning-border-strong); }
+.summary-card.danger { border-color: var(--color-error-border); background: var(--color-error-bg-tint); }
 .summary-card.danger strong { color: var(--color-error); }
-.summary-card.danger:hover { border-color: #f87171; }
+.summary-card.danger:hover { border-color: var(--color-error-border-strong); }
 
 /* 数值为 0 时回到中性态：现场常态是 0，不应长期显示告警色 */
-.summary-card.is-clear { border-color: #d1fae5; background: #ecfdf5; }
-.summary-card.is-clear strong { color: #059669; }
-.summary-card.is-clear:hover { border-color: #6ee7b7; }
+.summary-card.is-clear { border-color: var(--color-success-border); background: var(--color-success-bg-soft); }
+.summary-card.is-clear strong { color: var(--color-success-emerald); }
+.summary-card.is-clear:hover { border-color: var(--color-success-border-strong); }
 .result-title { font-size: 14px; font-weight: 800; color: var(--color-text); margin-bottom: 10px; }
 .result-grid { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 10px; margin-bottom: 12px; }
 .result-grid div { padding: 10px; border-radius: 12px; background: var(--color-bg-page); border: 1px solid var(--color-bg-hover); }
@@ -1173,8 +1173,8 @@ onMounted(fetchAll)
 .result-grid strong.danger { color: var(--color-error); }
 .result-list { padding: 10px 12px; border-radius: 12px; margin-top: 10px; font-size: 12px; line-height: 1.6; }
 .result-list p { margin: 4px 0 0; }
-.result-list.warn { background: var(--color-warning-bg-soft); color: #92400e; border: 1px solid var(--color-warning-border); }
-.result-list.error { background: #fef2f2; color: var(--color-error-dark); border: 1px solid #fecaca; }
+.result-list.warn { background: var(--color-warning-bg-soft); color: var(--color-warning-strong); border: 1px solid var(--color-warning-border); }
+.result-list.error { background: var(--color-error-bg-soft); color: var(--color-error-dark); border: 1px solid var(--color-error-border); }
 @media (max-width: 900px) {
   .config-layout { flex-direction: column; }
   .config-sidebar { width: 100%; border-right: none; border-bottom: 1px solid var(--color-border); padding: 12px; }
@@ -1205,20 +1205,20 @@ onMounted(fetchAll)
 .config-tree { margin: 0 2px 14px; padding: 8px 6px; border: 1px solid #e8eef7; border-radius: 16px; background: var(--color-bg-card); max-height: calc(100vh - 360px); min-height: 260px; overflow: auto; box-shadow: inset 0 1px 0 rgba(255,255,255,.8); }
 .config-tree :deep(.el-tree-node__content) { height: auto; min-height: 36px; border-radius: 12px; margin: 2px 0; padding-right: 6px; transition: background .15s ease, box-shadow .15s ease; }
 .config-tree :deep(.el-tree-node__content:hover) { background: #f1f7ff; }
-.config-tree :deep(.el-tree-node.is-current > .el-tree-node__content) { background: linear-gradient(90deg,#eaf2ff 0%,#f8fbff 100%); box-shadow: inset 3px 0 0 var(--color-primary); }
+.config-tree :deep(.el-tree-node.is-current > .el-tree-node__content) { background: linear-gradient(90deg,#eaf2ff 0%,var(--color-bg-glow) 100%); box-shadow: inset 3px 0 0 var(--color-primary); }
 .config-tree :deep(.el-tree-node__expand-icon) { color: var(--color-text-placeholder); font-size: 13px; }
 .config-tree :deep(.el-tree-node__expand-icon.expanded) { color: var(--color-primary); }
 .tree-node { width: 100%; min-width: 0; display: grid; grid-template-columns: 28px minmax(0,1fr) auto; align-items: center; gap: 8px; padding: 4px 4px 4px 0; }
 .tree-icon { width: 26px; height: 26px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 900; color: var(--color-primary); background: var(--color-primary-bg); border: 1px solid var(--color-primary-lighter); flex-shrink: 0; }
-.tree-node-factory .tree-icon { color: #047857; background: #ecfdf5; border-color: #bbf7d0; }
+.tree-node-factory .tree-icon { color: #047857; background: var(--color-success-bg-soft); border-color: #bbf7d0; }
 .tree-node-line .tree-icon { color: #7c3aed; background: #f5f3ff; border-color: #ddd6fe; }
 .tree-node-workstation .tree-icon { color: var(--color-warning-dark); background: var(--color-warning-bg-soft); border-color: var(--color-warning-border); }
-.tree-node-camera .tree-icon { color: #0891b2; background: #ecfeff; border-color: #bae6fd; }
+.tree-node-camera .tree-icon { color: var(--color-info); background: #ecfeff; border-color: #bae6fd; }
 .tree-text { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 /* ★ 2026-11-04：改为「完整显示」而非省略号截断。
    工位名较长（如「产品正面胶污检测」），固定 288px 侧栏下会被截成「产品正面…」。
    现在允许换行完整展示；配合侧栏拖拽调宽，绝大多数情况一行即可放下。 */
-.tree-label { display: block; max-width: 100%; color: #1e293b; font-size: 13px; font-weight: 750; line-height: 1.3; white-space: normal; word-break: break-word; overflow-wrap: anywhere; }
+.tree-label { display: block; max-width: 100%; color: var(--color-text-heading); font-size: 13px; font-weight: 750; line-height: 1.3; white-space: normal; word-break: break-word; overflow-wrap: anywhere; }
 .tree-meta { color: var(--color-text-placeholder); font-size: 11px; line-height: 1.15; }
 .tree-count { min-width: 24px; height: 20px; padding: 0 7px; display: inline-flex; align-items: center; justify-content: center; gap: 1px; border-radius: 999px; background: var(--color-bg-page); border: 1px solid var(--color-border-strong); color: var(--color-text-muted); font-size: 11px; font-weight: 800; }
 /* ★ 2026-11-04：徽标单位（厂/线/位/机），消除「数字含义不明」导致的误读 */

@@ -201,6 +201,7 @@
 import { ref, computed, onMounted, onBeforeUnmount, onActivated, onDeactivated } from 'vue'
 import EChart from '@/components/common/EChart.vue'
 import { getServerMetrics } from '@/api/server-metrics'
+import { ELEMENT } from '@/styles/chart-palette'
 
 // ---------- 状态 ----------
 const loading = ref(false)
@@ -269,9 +270,9 @@ const historyWindowLabel = computed(() => {
 
 // ---------- 图表配置 ----------
 const axisBase = {
-  axisLine: { lineStyle: { color: '#dcdfe6' } },
-  axisLabel: { color: '#606266', fontSize: 11 },
-  splitLine: { lineStyle: { color: '#ebeef5' } }
+  axisLine: { lineStyle: { color: ELEMENT.border } },
+  axisLabel: { color: ELEMENT.text, fontSize: 11 },
+  splitLine: { lineStyle: { color: ELEMENT.borderLight } }
 }
 
 function timeAxis() {
@@ -313,8 +314,8 @@ const cpuChartOption = computed(() => ({
       name: 'CPU 使用率',
       type: 'line',
       smooth: true,
-      showSymbol: false, itemStyle: { color: '#409eff' }, // 图例图标取 itemStyle.color，不设会跟 lineStyle 撞色
-      lineStyle: { width: 2, color: '#409eff' },
+      showSymbol: false, itemStyle: { color: ELEMENT.primary }, // 图例图标取 itemStyle.color，不设会跟 lineStyle 撞色
+      lineStyle: { width: 2, color: ELEMENT.primary },
       areaStyle: { color: 'rgba(64,158,255,0.12)' },
       data: history.value.map((p) => p.cpuUsagePercent)
     }
@@ -335,8 +336,8 @@ const memoryChartOption = computed(() => ({
       name: '内存使用率',
       type: 'line',
       smooth: true,
-      showSymbol: false, itemStyle: { color: '#67c23a' }, // 图例图标取 itemStyle.color，不设会跟 lineStyle 撞色
-      lineStyle: { width: 2, color: '#67c23a' },
+      showSymbol: false, itemStyle: { color: ELEMENT.success }, // 图例图标取 itemStyle.color，不设会跟 lineStyle 撞色
+      lineStyle: { width: 2, color: ELEMENT.success },
       areaStyle: { color: 'rgba(103,194,58,0.12)' },
       data: history.value.map((p) => p.memoryUsagePercent)
     },
@@ -345,8 +346,8 @@ const memoryChartOption = computed(() => ({
       type: 'line',
       yAxisIndex: 1,
       smooth: true,
-      showSymbol: false, itemStyle: { color: '#e6a23c' }, // 图例图标取 itemStyle.color，不设会跟 lineStyle 撞色
-      lineStyle: { width: 1.5, type: 'dashed', color: '#e6a23c' },
+      showSymbol: false, itemStyle: { color: ELEMENT.warning }, // 图例图标取 itemStyle.color，不设会跟 lineStyle 撞色
+      lineStyle: { width: 1.5, type: 'dashed', color: ELEMENT.warning },
       data: history.value.map((p) => p.memoryUsedBytes)
     }
   ]
@@ -366,8 +367,8 @@ const ioRateChartOption = computed(() => ({
       name: '读速率',
       type: 'line',
       smooth: true,
-      showSymbol: false, itemStyle: { color: '#909399' }, // 图例图标取 itemStyle.color，不设会跟 lineStyle 撞色
-      lineStyle: { width: 2, color: '#909399' },
+      showSymbol: false, itemStyle: { color: ELEMENT.info }, // 图例图标取 itemStyle.color，不设会跟 lineStyle 撞色
+      lineStyle: { width: 2, color: ELEMENT.info },
       areaStyle: { color: 'rgba(144,147,153,0.12)' },
       // null 值会让 ECharts 断线，正好表达"首次采样无数据"
       data: history.value.map((p) => p.readBytesPerSec)
@@ -376,8 +377,8 @@ const ioRateChartOption = computed(() => ({
       name: '写速率',
       type: 'line',
       smooth: true,
-      showSymbol: false, itemStyle: { color: '#f56c6c' }, // 图例图标取 itemStyle.color，不设会跟 lineStyle 撞色
-      lineStyle: { width: 2, color: '#f56c6c' },
+      showSymbol: false, itemStyle: { color: ELEMENT.danger }, // 图例图标取 itemStyle.color，不设会跟 lineStyle 撞色
+      lineStyle: { width: 2, color: ELEMENT.danger },
       areaStyle: { color: 'rgba(245,108,108,0.12)' },
       data: history.value.map((p) => p.writeBytesPerSec)
     }
@@ -398,16 +399,16 @@ const iopsChartOption = computed(() => ({
       name: '读 IOPS',
       type: 'line',
       smooth: true,
-      showSymbol: false, itemStyle: { color: '#409eff' }, // 图例图标取 itemStyle.color，不设会跟 lineStyle 撞色
-      lineStyle: { width: 2, color: '#409eff' },
+      showSymbol: false, itemStyle: { color: ELEMENT.primary }, // 图例图标取 itemStyle.color，不设会跟 lineStyle 撞色
+      lineStyle: { width: 2, color: ELEMENT.primary },
       data: history.value.map((p) => p.readOpsPerSec)
     },
     {
       name: '写 IOPS',
       type: 'line',
       smooth: true,
-      showSymbol: false, itemStyle: { color: '#e6a23c' }, // 图例图标取 itemStyle.color，不设会跟 lineStyle 撞色
-      lineStyle: { width: 2, color: '#e6a23c' },
+      showSymbol: false, itemStyle: { color: ELEMENT.warning }, // 图例图标取 itemStyle.color，不设会跟 lineStyle 撞色
+      lineStyle: { width: 2, color: ELEMENT.warning },
       data: history.value.map((p) => p.writeOpsPerSec)
     }
   ]
@@ -545,10 +546,10 @@ function formatTime(ts) {
 }
 
 function progressColor(percent) {
-  if (percent === null || percent === undefined) return '#909399'
-  if (percent >= 90) return '#f56c6c'
-  if (percent >= 75) return '#e6a23c'
-  return '#67c23a'
+  if (percent === null || percent === undefined) return ELEMENT.info
+  if (percent >= 90) return ELEMENT.danger
+  if (percent >= 75) return ELEMENT.warning
+  return ELEMENT.success
 }
 </script>
 

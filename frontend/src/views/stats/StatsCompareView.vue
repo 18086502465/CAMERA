@@ -268,12 +268,13 @@ import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick, i
 import { ElMessage } from 'element-plus'
 import * as echarts from '@/utils/echarts-core'
 import { getStatsCompareMetadata, queryStatsCompare } from '@/api/stats-compare'
+import { BRAND, NEUTRAL, SERIES, STATUS } from '@/styles/chart-palette'
 
 /**
  * 系列配色与全站令牌同源（主蓝 / 琥珀 / 绿 / 紫 / 红 / 青 / 粉 / 灰），
  * 与「相机状态」页的语义色一致，不再使用页面私有的临工深蓝。
  */
-const PALETTE = ['#2563eb', '#f59e0b', '#16a34a', '#7c3aed', '#dc2626', '#0891b2', '#db2777', '#64748b']
+const PALETTE = [BRAND.primary, STATUS.warning, STATUS.successDeep, SERIES.violetDeep, STATUS.errorDeep, STATUS.infoDeep, SERIES.pinkDeep, NEUTRAL.textMuted]
 
 /**
  * 指标目录兜底：正常情况用后端 /metadata 下发的 metrics（单一真源），
@@ -1189,18 +1190,18 @@ function trendOption(panel) {
   const yAxis = [{
     type: 'value',
     name: hasRate && hasCount ? '数量' : (hasRate ? rateUnit : '数量'),
-    nameTextStyle: { color: '#94a3b8', fontSize: 11 },
-    splitLine: { lineStyle: { color: '#eef2f7', type: 'dashed' } },
-    axisLabel: { color: '#64748b' }
+    nameTextStyle: { color: NEUTRAL.axis, fontSize: 11 },
+    splitLine: { lineStyle: { color: NEUTRAL.bgMuted, type: 'dashed' } },
+    axisLabel: { color: NEUTRAL.textMuted }
   }]
   if (hasRate) {
     yAxis.push({
       type: 'value',
       name: rateUnit,
-      nameTextStyle: { color: '#94a3b8', fontSize: 11 },
+      nameTextStyle: { color: NEUTRAL.axis, fontSize: 11 },
       position: 'right',
       splitLine: { show: false },
-      axisLabel: { color: '#64748b' }
+      axisLabel: { color: NEUTRAL.textMuted }
     })
   }
 
@@ -1224,21 +1225,21 @@ function trendOption(panel) {
             const total = series.value
               .filter(s => s.metric === code)
               .reduce((sum, s) => sum + (Number((s.values || [])[idx]) || 0), 0)
-            html += `<br/><span style="color:#94a3b8">${metricLabel(code)}合计</span>：<b>${fmtNum(total)}${metricUnit(code)}</b>`
+            html += `<br/><span style="color:${NEUTRAL.axis}">${metricLabel(code)}合计</span>：<b>${fmtNum(total)}${metricUnit(code)}</b>`
           })
         }
         return html
       }
     },
     legend: showLegend
-      ? { data: list.map(s => s.name), top: 0, type: 'scroll', textStyle: { color: '#64748b' } }
+      ? { data: list.map(s => s.name), top: 0, type: 'scroll', textStyle: { color: NEUTRAL.textMuted } }
       : { show: false },
     grid: { left: 60, right: hasRate ? 58 : 24, top: showLegend ? 44 : 28, bottom: 44 },
     xAxis: {
       type: 'category',
       data: buckets.value.map(b => b.label),
-      axisLine: { lineStyle: { color: '#e2e8f0' } },
-      axisLabel: { color: '#64748b', hideOverlap: true }
+      axisLine: { lineStyle: { color: NEUTRAL.border } },
+      axisLabel: { color: NEUTRAL.textMuted, hideOverlap: true }
     },
     yAxis,
     series: list.map((s, i) => {
@@ -1268,7 +1269,7 @@ function trendOption(panel) {
         label: {
           show: state.showValues,
           position: insideLabel ? 'inside' : 'top',
-          color: insideLabel ? '#fff' : '#334155',
+          color: insideLabel ? NEUTRAL.white : NEUTRAL.textStrong,
           fontSize: 10,
           formatter: p => (p.value == null ? '' : p.value + unitOf(s.metric))
         },
@@ -1316,7 +1317,7 @@ function pieOption(list) {
       title: {
         text: '所选区间无数据',
         left: 'center', top: '44%',
-        textStyle: { color: '#94a3b8', fontSize: 12, fontWeight: 'normal' }
+        textStyle: { color: NEUTRAL.axis, fontSize: 12, fontWeight: 'normal' }
       },
       series: []
     }
@@ -1335,7 +1336,7 @@ function pieOption(list) {
         text: g.total > 0 ? g.title : `${g.title}（无数据）`,
         left: centerX(i), top: 6,
         textAlign: 'center',
-        textStyle: { color: '#475569', fontSize: 12, fontWeight: 700 }
+        textStyle: { color: NEUTRAL.text, fontSize: 12, fontWeight: 700 }
       }))
       : { show: false },
     tooltip: {
@@ -1350,7 +1351,7 @@ function pieOption(list) {
     legend: {
       bottom: 0,
       type: 'scroll',
-      textStyle: { color: '#64748b', fontSize: 11 },
+      textStyle: { color: NEUTRAL.textMuted, fontSize: 11 },
       data: ((groups.find(g => g.total > 0) || groups[0]).data || []).map(d => d.name)
     },
     series: groups.map((g, i) => {
@@ -1364,7 +1365,7 @@ function pieOption(list) {
           radius,
           center: [centerX(i), '50%'],
           silent: true,
-          itemStyle: { color: '#eef2f7', borderColor: '#fff', borderWidth: 2 },
+          itemStyle: { color: NEUTRAL.bgMuted, borderColor: NEUTRAL.white, borderWidth: 2 },
           label: { show: false },
           labelLine: { show: false },
           emphasis: { disabled: true },
@@ -1376,12 +1377,12 @@ function pieOption(list) {
         radius,
         center: [centerX(i), '50%'],
         avoidLabelOverlap: true,
-        itemStyle: { borderColor: '#fff', borderWidth: 2 },
+        itemStyle: { borderColor: NEUTRAL.white, borderWidth: 2 },
         // 百分比自己算：按需构建的 echarts-core 里 ECharts 回传的 percent 恒为 0（实测）
         // 只有一片（单对象）时 100% 没有信息量，且会跟底部图例打架，直接不显示
         label: {
           show: !singleObj,
-          color: '#475569',
+          color: NEUTRAL.text,
           fontSize: 11,
           formatter: q => ((q.value / g.total) * 100).toFixed(1) + '%'
         },

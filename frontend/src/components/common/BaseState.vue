@@ -60,8 +60,8 @@ const defaultText = computed(() => ({
   line-height: 1.6;
 }
 .base-state.is-error {
-  background: #fff7ed;
-  border-color: #fed7aa;
+  background: var(--color-warning-bg-tint);
+  border-color: var(--color-warning-border-soft);
 }
 .base-state.is-error .state-title { color: #c2410c; }
 .base-state.is-loading {

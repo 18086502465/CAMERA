@@ -59,6 +59,7 @@
 import { ref, computed, inject, watch, onMounted, nextTick } from 'vue'
 import * as echarts from '@/utils/echarts-core'
 import { getDefectStats, getDefectHeatmap, getDefectTrend } from '@/api/stats'
+import { BRAND, SERIES, STATUS } from '@/styles/chart-palette'
 
 const c1 = ref(null), c2 = ref(null), c3 = ref(null), c4 = ref(null), c5 = ref(null)
 let charts = []
@@ -173,7 +174,7 @@ const initCharts = () => {
     const c = echarts.init(c2.value)
     const types = defectTypeData.value.map(d => d.defectType)
     const counts = defectTypeData.value.map(d => d.count)
-    const colors = ['#ef4444', '#f59e0b', '#3b82f6', '#22c55e', '#8b5cf6', '#ec4899']
+    const colors = [STATUS.error, STATUS.warning, BRAND.primaryMid, STATUS.success, SERIES.violet, SERIES.pink]
     c.setOption({
       tooltip: {},
       angleAxis: { show: false },
@@ -200,7 +201,7 @@ const initCharts = () => {
       tooltip: {}, grid: { left: 80, right: 20, top: 20, bottom: 60 },
       xAxis: { type: 'category', data: hm.sizeLevels, position: 'top' },
       yAxis: { type: 'category', data: hm.areas, inverse: true },
-      visualMap: { min: 0, max: maxVal, calculable: true, orient: 'horizontal', left: 'center', bottom: 0, inRange: { color: ['#22c55e', '#eab308', '#f97316', '#dc2626'] } },
+      visualMap: { min: 0, max: maxVal, calculable: true, orient: 'horizontal', left: 'center', bottom: 0, inRange: { color: [STATUS.success, STATUS.warningDeep, SERIES.orange, STATUS.errorDeep] } },
       series: [{ type: 'heatmap', data: hd, label: { show: true } }]
     }); charts.push(c)
   }
@@ -218,7 +219,7 @@ const initCharts = () => {
       series: [{
         type: 'bar', data: hd.map((h, i) => {
           const isDay = i >= 8 && i < 20
-          return { value: h.severe + h.major + h.minor, itemStyle: { color: isDay ? '#3b82f6' : '#93c5fd', borderRadius: [4, 4, 0, 0] } }
+          return { value: h.severe + h.major + h.minor, itemStyle: { color: isDay ? BRAND.primaryMid : BRAND.primaryLight, borderRadius: [4, 4, 0, 0] } }
         }), barMaxWidth: 16,
       }]
     }); charts.push(c)
@@ -233,7 +234,7 @@ const initCharts = () => {
       yAxis: { type: 'category', data: areaData.value.map(a => a.area), inverse: true },
       series: [{
         type: 'bar', data: areaData.value.map(a => a.count),
-        itemStyle: { borderRadius: [0, 4, 4, 0], color: '#f59e0b' }, barMaxWidth: 22,
+        itemStyle: { borderRadius: [0, 4, 4, 0], color: STATUS.warning }, barMaxWidth: 22,
       }]
     }); charts.push(c)
   }
@@ -251,10 +252,10 @@ watch(() => filterParams.value, async () => { await fetchAll(); await nextTick()
 .filter-hint { font-size: 13px; color: var(--color-primary-hover); background: var(--color-primary-bg); padding: 3px 12px; border-radius: 12px; }
 .kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 16px; }
 .kpi-card { background: var(--color-bg-card); border-radius: 12px; padding: 24px 20px; box-shadow: 0 1px 3px rgba(0,0,0,.06); display: flex; flex-direction: column; gap: 6px; text-align: center; }
-.kpi-label { font-size: 14px; color: #737373; } .kpi-value { font-size: 36px; font-weight: 700; }
+.kpi-label { font-size: 14px; color: var(--color-neutral-500); } .kpi-value { font-size: 36px; font-weight: 700; }
 .panel-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
 .panel { background: var(--color-bg-card); border-radius: 12px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
-.panel-head { padding: 16px 20px; font-size: 16px; font-weight: 600; color: #262626; border-bottom: 1px solid #e5e5e5; }
+.panel-head { padding: 16px 20px; font-size: 16px; font-weight: 600; color: var(--color-neutral-800); border-bottom: 1px solid var(--color-neutral-200); }
 .panel-body { padding: 16px 20px; } .p0 { padding: 0; }
 .chart { width: 100%; height: 320px; }
 .data-table :deep(.el-table__row:hover) { background: var(--color-primary-bg) !important; }

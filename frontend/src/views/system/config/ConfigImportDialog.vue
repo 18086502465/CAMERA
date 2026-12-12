@@ -134,7 +134,7 @@ const updatedTotal = computed(() => {
 </script>
 
 <style scoped>
-.import-intro { display: flex; justify-content: space-between; gap: 16px; padding: 14px 16px; border: 1px solid #e0f2fe; border-radius: 14px; background: linear-gradient(135deg,#f0f9ff 0%,var(--color-white) 100%); margin-bottom: 16px; }
+.import-intro { display: flex; justify-content: space-between; gap: 16px; padding: 14px 16px; border: 1px solid var(--color-info-bg); border-radius: 14px; background: linear-gradient(135deg,var(--color-info-bg-soft) 0%,var(--color-white) 100%); margin-bottom: 16px; }
 .import-intro h3 { margin: 0 0 6px; font-size: 16px; color: var(--color-text); }
 .import-intro p { margin: 0; color: var(--color-text-secondary); font-size: 13px; line-height: 1.6; }
 .import-alert { margin: 8px 0 14px; border-radius: 10px; }
@@ -151,8 +151,8 @@ const updatedTotal = computed(() => {
 .result-grid strong.danger { color: var(--color-error); }
 .result-list { padding: 10px 12px; border-radius: 12px; margin-top: 10px; font-size: 12px; line-height: 1.6; }
 .result-list p { margin: 4px 0 0; }
-.result-list.warn { background: var(--color-warning-bg-soft); color: #92400e; border: 1px solid var(--color-warning-border); }
-.result-list.error { background: #fef2f2; color: var(--color-error-dark); border: 1px solid #fecaca; }
+.result-list.warn { background: var(--color-warning-bg-soft); color: var(--color-warning-strong); border: 1px solid var(--color-warning-border); }
+.result-list.error { background: var(--color-error-bg-soft); color: var(--color-error-dark); border: 1px solid var(--color-error-border); }
 .import-fix-tips { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--color-bg-page); border: 1px solid var(--color-primary-lighter); color: var(--color-text-muted); font-size: 12px; line-height: 1.7; }
 .import-fix-tips b { color: var(--color-primary-active); }
 .import-fix-tips ul { margin: 6px 0 0; padding-left: 18px; }

@@ -133,6 +133,7 @@ import * as echarts from '@/utils/echarts-core'
 import { getDashboardOverview, getDefectStats } from '@/api/stats'
 import { getCameraOptions } from '@/api/camera'
 import { getActiveAlerts } from '@/api/alerts'
+import { BRAND, NEUTRAL, STATUS } from '@/styles/chart-palette'
 
 const pageSizeOptions = [10, 20, 50, 100]
 const linePageNo = ref(1)
@@ -315,7 +316,7 @@ const loadData = async () => {
 }
 
 const emptyGraphic = (show, text = '暂无数据') => show ? {
-  type: 'text', left: 'center', top: 'middle', style: { text, fill: '#9ca3af', fontSize: 14, fontWeight: 500 }
+  type: 'text', left: 'center', top: 'middle', style: { text, fill: NEUTRAL.placeholder, fontSize: 14, fontWeight: 500 }
 } : undefined
 
 const initCharts = () => {
@@ -329,8 +330,8 @@ const initCharts = () => {
       grid: { t: 44, r: 20, b: 36, l: 58 },
       xAxis: { type: 'category', data: lines.map(l => l.lineName), axisLabel: { fontSize: 10 } }, yAxis: { type: 'value' },
       series: [
-        { name: '产量', type: 'bar', data: lines.map(l => l.total), itemStyle: { color: '#3b82f6', borderRadius: [4, 4, 0, 0] }, barMaxWidth: 52 },
-        { name: 'NG', type: 'bar', data: lines.map(l => l.ng), itemStyle: { color: '#ef4444', borderRadius: [4, 4, 0, 0] }, barMaxWidth: 52 }
+        { name: '产量', type: 'bar', data: lines.map(l => l.total), itemStyle: { color: BRAND.primaryMid, borderRadius: [4, 4, 0, 0] }, barMaxWidth: 52 },
+        { name: 'NG', type: 'bar', data: lines.map(l => l.ng), itemStyle: { color: STATUS.error, borderRadius: [4, 4, 0, 0] }, barMaxWidth: 52 }
       ]
     })
     charts.push(c)
@@ -343,7 +344,7 @@ const initCharts = () => {
       grid: { t: 28, r: 24, b: 36, l: 52 },
       xAxis: { type: 'category', data: sorted.map(l => l.lineName), axisLabel: { fontSize: 10 } },
       yAxis: { type: 'value', min: 85, max: 100 },
-      series: [{ name: '良率', type: 'bar', data: sorted.map(l => l.yield), itemStyle: { color: (p) => p.value >= 97 ? '#22c55e' : p.value >= 94 ? '#f59e0b' : '#ef4444', borderRadius: [4, 4, 0, 0] }, markLine: { data: [{ yAxis: 97, name: '目标' }], lineStyle: { color: '#22c55e', type: 'dashed' } } }]
+      series: [{ name: '良率', type: 'bar', data: sorted.map(l => l.yield), itemStyle: { color: (p) => p.value >= 97 ? STATUS.success : p.value >= 94 ? STATUS.warning : STATUS.error, borderRadius: [4, 4, 0, 0] }, markLine: { data: [{ yAxis: 97, name: '目标' }], lineStyle: { color: STATUS.success, type: 'dashed' } } }]
     })
     charts.push(c)
   }
@@ -385,7 +386,7 @@ watch(linePageSize, () => { linePageNo.value = 1 })
 .partial-fail-tip b { font-weight:700; white-space:nowrap; }
 .kpi-row { display: grid; grid-template-columns: repeat(6, 1fr); gap: 14px; margin-bottom: 20px; }
 .kpi-card { background: var(--color-bg-card); border-radius: 12px; padding: 20px 18px; box-shadow: 0 1px 3px rgba(0,0,0,.06); display: flex; flex-direction: column; gap: 8px; }
-.kpi-label { font-size: 13px; color: #737373; }
+.kpi-label { font-size: 13px; color: var(--color-neutral-500); }
 .kpi-value { font-size: 34px; font-weight: 800; line-height: 1; }
 .kpi-value.blue { color:var(--color-primary-hover); } .kpi-value.purple { color:#8b5cf6; } .kpi-value.red, .r { color:var(--color-error-light); } .kpi-value.orange, .y { color:var(--color-warning); } .g { color:var(--color-success-light); }
 .kpi-sub { font-size: 12px; color: var(--color-text-placeholder); }
@@ -393,7 +394,7 @@ watch(linePageSize, () => { linePageNo.value = 1 })
 .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 20px; margin-bottom: 20px; }
 .panel { background: var(--color-bg-card); border-radius: 12px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
 .main-line-panel { margin-bottom: 20px; }
-.panel-head { padding: 16px 20px; font-size: 16px; font-weight: 700; color: #262626; border-bottom: 1px solid #e5e5e5; display: flex; align-items: center; gap: 8px; }
+.panel-head { padding: 16px 20px; font-size: 16px; font-weight: 700; color: var(--color-neutral-800); border-bottom: 1px solid var(--color-neutral-200); display: flex; align-items: center; gap: 8px; }
 .head-sub { font-weight: 400; font-size: 12px; color: #999; }
 .panel-body { padding: 16px 20px; }
 .p0 { padding: 0; }
@@ -404,10 +405,10 @@ watch(linePageSize, () => { linePageNo.value = 1 })
 .g, .y, .r { font-weight: 700; }
 .alert-grid { display:grid;grid-template-columns:repeat(2,1fr);gap:10px }
 .alert-item { display: flex; gap: 10px; padding: 10px 14px; border-radius: 8px; font-size: 13px; }
-.alert-item.lv-critical { background: #fef2f2; border-left: 3px solid var(--color-error-light); }
+.alert-item.lv-critical { background: var(--color-error-bg-soft); border-left: 3px solid var(--color-error-light); }
 .alert-item.lv-warning { background: var(--color-warning-bg-soft); border-left: 3px solid var(--color-warning); }
 .alert-icon { font-size: 18px; flex-shrink: 0; }
 .alert-body { display: flex; flex-direction: column; gap: 2px; }
-.alert-msg { font-size: 12px; color: #737373; }
+.alert-msg { font-size: 12px; color: var(--color-neutral-500); }
 @media (max-width: 1280px) { .kpi-row { grid-template-columns: repeat(3, 1fr); } .panel-grid, .grid-3 { grid-template-columns: 1fr; } .page-intro { flex-direction: column; } }
 </style>

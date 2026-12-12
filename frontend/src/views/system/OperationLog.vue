@@ -340,12 +340,12 @@ onMounted(loadData)
 .summary-card strong { color: var(--color-primary-active); font-size: 24px; }
 .summary-card.ok strong { color: var(--color-success); }
 .summary-card.danger strong { color: var(--color-error); }
-.summary-card.info strong { color: #0891b2; }
+.summary-card.info strong { color: var(--color-info); }
 .filter-panel { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 14px; border: 1px solid var(--color-border); border-radius: 16px; background: var(--color-bg-card); }
 .log-table { border-radius: 14px; overflow: hidden; }
 .log-table code { background: var(--color-bg-subtle); padding: 2px 7px; border-radius: 6px; color: var(--color-primary); }
 .result-pill { display: inline-flex; align-items: center; justify-content: center; min-width: 46px; height: 24px; padding: 0 8px; border-radius: 999px; font-size: 12px; font-weight: 800; }
-.result-pill.ok { background: var(--color-success-bg); color: #15803d; }
+.result-pill.ok { background: var(--color-success-bg); color: var(--color-success-strong); }
 .result-pill.fail { background: var(--color-error-bg); color: var(--color-error-dark); }
 .action-group { display: inline-flex; align-items: center; gap: 8px; }
 .pagination-wrapper { display: flex; justify-content: flex-end; padding-top: 4px; }

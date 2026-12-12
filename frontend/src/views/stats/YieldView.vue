@@ -58,6 +58,7 @@
 import { ref, computed, inject, watch, onMounted, nextTick } from 'vue'
 import * as echarts from '@/utils/echarts-core'
 import { getYieldTrend, getProductShiftYield, getStationRanking, getBrandCompare } from '@/api/stats'
+import { BRAND, STATUS } from '@/styles/chart-palette'
 
 const c1 = ref(null), c2 = ref(null), c3 = ref(null), c4 = ref(null)
 let charts = []
@@ -194,8 +195,8 @@ const initCharts = () => {
       yAxis: { type: 'value', min: 80, max: 100 },
       series: [{
         type: 'line', data: d.yieldRates || [], smooth: true,
-        itemStyle: { color: '#3b82f6' }, areaStyle: { color: 'rgba(59,130,246,.08)' },
-        markLine: { data: [{ yAxis: d.thresholdLine || 95, lineStyle: { color: '#ef4444', type: 'dashed' }, label: { formatter: '阈值 ' + (d.thresholdLine || 95) + '%' } }] }
+        itemStyle: { color: BRAND.primaryMid }, areaStyle: { color: 'rgba(59,130,246,.08)' },
+        markLine: { data: [{ yAxis: d.thresholdLine || 95, lineStyle: { color: STATUS.error, type: 'dashed' }, label: { formatter: '阈值 ' + (d.thresholdLine || 95) + '%' } }] }
       }]
     }); charts.push(c)
   }
@@ -210,8 +211,8 @@ const initCharts = () => {
       xAxis: { type: 'category', data: d.dateLabels, axisLabel: { fontSize: 10 } },
       yAxis: { type: 'value', min: 80, max: 100 },
       series: [
-        { name: '白班', type: 'bar', data: d.dayYieldRates || [], itemStyle: { color: '#3b82f6', borderRadius: [4, 4, 0, 0] } },
-        { name: '夜班', type: 'bar', data: d.nightYieldRates || [], itemStyle: { color: '#93c5fd', borderRadius: [4, 4, 0, 0] } },
+        { name: '白班', type: 'bar', data: d.dayYieldRates || [], itemStyle: { color: BRAND.primaryMid, borderRadius: [4, 4, 0, 0] } },
+        { name: '夜班', type: 'bar', data: d.nightYieldRates || [], itemStyle: { color: BRAND.primaryLight, borderRadius: [4, 4, 0, 0] } },
       ]
     }); charts.push(c)
   }
@@ -226,7 +227,7 @@ const initCharts = () => {
       yAxis: { type: 'category', data: top10.map(s => s.stationName).reverse(), inverse: true },
       series: [{
         type: 'bar', data: top10.map(s => s.yieldRate).reverse(),
-        itemStyle: { borderRadius: [0, 4, 4, 0], color: p => Number(p.value) >= 98 ? '#22c55e' : Number(p.value) >= 96 ? '#3b82f6' : '#f59e0b' },
+        itemStyle: { borderRadius: [0, 4, 4, 0], color: p => Number(p.value) >= 98 ? STATUS.success : Number(p.value) >= 96 ? BRAND.primaryMid : STATUS.warning },
         barMaxWidth: 22
       }]
     }); charts.push(c)
@@ -240,7 +241,7 @@ const initCharts = () => {
       tooltip: {}, grid: { t: 10, r: 20, b: 20, l: 45 },
       xAxis: { type: 'category', data: bs.map(b => b.brandName) },
       yAxis: { type: 'value', min: 80, max: 100 },
-      series: [{ type: 'bar', data: bs.map(b => b.avgYieldRate), itemStyle: { color: '#f59e0b', borderRadius: [4, 4, 0, 0] }, barMaxWidth: 48 }]
+      series: [{ type: 'bar', data: bs.map(b => b.avgYieldRate), itemStyle: { color: STATUS.warning, borderRadius: [4, 4, 0, 0] }, barMaxWidth: 48 }]
     }); charts.push(c)
   }
 }
@@ -257,10 +258,10 @@ watch(() => filterParams.value, async () => { await fetchAll(); await nextTick()
 .filter-hint { font-size: 13px; color: var(--color-primary-hover); background: var(--color-primary-bg); padding: 3px 12px; border-radius: 12px; }
 .kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 16px; }
 .kpi-card { background: var(--color-bg-card); border-radius: 12px; padding: 24px 20px; box-shadow: 0 1px 3px rgba(0,0,0,.06); display: flex; flex-direction: column; gap: 6px; text-align: center; }
-.kpi-label { font-size: 14px; color: #737373; } .kpi-value { font-size: 36px; font-weight: 700; }
+.kpi-label { font-size: 14px; color: var(--color-neutral-500); } .kpi-value { font-size: 36px; font-weight: 700; }
 .panel-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
 .panel { background: var(--color-bg-card); border-radius: 12px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,.06); margin-bottom: 16px; }
-.panel-head { padding: 16px 20px; font-size: 16px; font-weight: 600; color: #262626; border-bottom: 1px solid #e5e5e5; }
+.panel-head { padding: 16px 20px; font-size: 16px; font-weight: 600; color: var(--color-neutral-800); border-bottom: 1px solid var(--color-neutral-200); }
 .panel-body { padding: 16px 20px; } .p0 { padding: 0; }
 .chart { width: 100%; height: 320px; } .chart-lg { height: 360px; }
 .data-table :deep(.el-table__row:hover) { background: var(--color-primary-bg) !important; }

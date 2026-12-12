@@ -140,4 +140,44 @@
 
   /* 图表专用深色（ECharts 轴标签/标题，非页面文本色） */
   --color-chart-ink: #1a1a2e;
+
+  /* ===== 2026-12-12 第二批：状态卡/树节点的浅底与深字 =====
+     来源是 Tailwind green/red/amber/sky 色阶的成对用法
+     （浅底 + 深字 + 浅边三件套）。同样逐字相等，零视觉变更。
+     命名规则：-bg 浅底、-border 浅边、-strong 深字。 */
+
+  --color-bg-glow: #f8fbff;
+
+  --color-text-heading: #1e293b;
+
+  --color-success-strong: #15803d;
+  --color-success-emerald: #059669;
+  --color-success-bg-soft: #ecfdf5;
+  --color-success-border: #d1fae5;
+  --color-success-border-strong: #6ee7b7;
+
+  --color-warning-strong: #92400e;
+  --color-warning-bg-tint: #fff7ed;
+  --color-warning-border-soft: #fed7aa;
+  --color-warning-border-strong: #fbbf24;
+
+  --color-error-bg-soft: #fef2f2;
+  --color-error-bg-tint: #fff1f2;
+  --color-error-border: #fecaca;
+  --color-error-border-strong: #f87171;
+
+  --color-info: #0891b2;
+  --color-info-text: #0369a1;
+  --color-info-bg: #e0f2fe;
+  --color-info-bg-soft: #f0f9ff;
+
+  /* 中性灰阶（neutral-*，用于打印区/许可证说明这类非 Tailwind-slate 语境） */
+  --color-neutral-200: #e5e5e5;
+  --color-neutral-300: #e0e0e0;
+  --color-neutral-400: #a3a3a3;
+  --color-neutral-500: #737373;
+  --color-neutral-600: #525252;
+  --color-neutral-700: #374151;
+  --color-neutral-800: #262626;
+  --color-neutral-900: #111827;
 }
