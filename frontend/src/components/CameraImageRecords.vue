@@ -3,9 +3,9 @@
     <div v-if="!embedded" class="page-header page-head">
       <div>
         <h2>{{ pageTitle }}</h2>
-        <p>按相机聚合缺陷图片，展开后按库分页查询。</p>
+        <p>按相机聚合缺陷图片，默认展示近 30 天；展开相机可按库分页查历史。</p>
       </div>
-      <span class="filter-hint" v-if="filterInfo">当前筛选：{{ filterInfo }}</span>
+      <span class="range-badge">{{ rangeText }}</span>
     </div>
     <div v-else class="section-header">
       <div>
@@ -15,30 +15,92 @@
       <router-link v-if="showMoreLink" to="/stats/images" class="more-link">进入图像记录</router-link>
     </div>
 
+    <!-- 筛选区重构（2026-12-12）：
+         原先是「页头右侧一个只读徽标 + 一行挤 6 个控件」，两个问题：
+         ① 从相机在线跳进来时那个「当前筛选：相机 XXX」既不能取消也不能更换，
+            与工具栏构成两套筛选机制，用户不知道哪个说了算；
+         ② 一行塞下 搜索框+3 下拉+双日历+2 按钮，1080 视口下日历被压扁、按钮换行。
+         现在改成：范围行（相机/关键字/时间）+ 属性行（严重度/类型/分辨率/动作/统计），
+         已选条件统一落到下方 chips，每个 chip 自带取消，相机维度可换可加。 -->
     <div v-if="!embedded" class="records-toolbar">
-      <div class="toolbar-filters">
-        <el-input v-model="searchKeyword" clearable class="image-search" placeholder="搜索相机名称、设备编号、工位、文件名" @keyup.enter="loadData" @clear="loadData" />
-        <el-select v-model="imageFilters.severity" clearable placeholder="严重度" style="width:110px" @change="loadData">
-          <el-option label="HIGH" value="HIGH" />
-          <el-option label="MEDIUM" value="MEDIUM" />
-          <el-option label="LOW" value="LOW" />
+      <div class="filter-row filter-row--scope">
+        <el-select
+          v-model="selectedCameraCodes"
+          multiple
+          collapse-tags
+          collapse-tags-tooltip
+          filterable
+          clearable
+          class="camera-select"
+          placeholder="全部相机（可多选）"
+          :multiple-limit="8"
+          @change="onCameraFilterChange"
+        >
+          <el-option v-for="opt in cameraOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
         </el-select>
-        <el-select v-model="imageFilters.defectType" clearable filterable placeholder="缺陷类型" style="width:170px" @change="loadData">
+        <el-input
+          v-model="searchKeyword"
+          clearable
+          class="image-search"
+          placeholder="搜索工位、文件名、缺陷类型"
+          @keyup.enter="loadData"
+          @clear="loadData"
+        />
+        <el-date-picker
+          v-model="dateRange"
+          type="daterange"
+          range-separator="至"
+          start-placeholder="开始日期"
+          end-placeholder="结束日期"
+          value-format="YYYY-MM-DD"
+          :shortcuts="dateShortcuts"
+          :clearable="false"
+          unlink-panels
+          class="date-range"
+          @change="loadData"
+        />
+      </div>
+
+      <div class="filter-row filter-row--attr">
+        <el-select v-model="imageFilters.severity" clearable placeholder="严重度" class="filter-sev" @change="loadData">
+          <el-option label="高" value="HIGH" />
+          <el-option label="中" value="MEDIUM" />
+          <el-option label="低" value="LOW" />
+        </el-select>
+        <el-select v-model="imageFilters.defectType" clearable filterable placeholder="缺陷类型" class="filter-type" @change="loadData">
           <el-option v-for="t in defectTypeOptions" :key="t.defectType" :label="`${t.defectType}（${t.imageCount}）`" :value="t.defectType" />
         </el-select>
-        <el-select v-model="imageFilters.resolution" clearable placeholder="分辨率" style="width:135px" @change="loadData">
+        <el-select v-model="imageFilters.resolution" clearable placeholder="分辨率" class="filter-res" @change="loadData">
           <el-option v-for="r in resolutionOptions" :key="r.resolution" :label="`${r.resolution}（${r.imageCount}）`" :value="r.resolution" />
         </el-select>
-        <el-date-picker v-model="imageTimeRange" type="datetimerange" range-separator="至" start-placeholder="开始时间" end-placeholder="结束时间" value-format="YYYY-MM-DD HH:mm:ss" style="width:320px" @change="loadData" />
-        <!-- 按钮包一层：窄屏整组换行，避免「查询」留在上一行、「重置」被挤到下一行 -->
         <div class="toolbar-actions">
           <el-button type="primary" plain @click="loadData">查询</el-button>
           <el-button @click="resetImageFilters">重置</el-button>
         </div>
+        <div class="toolbar-summary">
+          <span>相机 {{ filteredCameras.length }} 台</span>
+          <span>图片 {{ filteredImageCount }} 张</span>
+        </div>
       </div>
-      <div class="toolbar-summary">
-        <span>相机 {{ filteredCameras.length }} 台</span>
-        <span>图片 {{ filteredImageCount }} 张</span>
+
+      <div v-if="activeChips.length" class="filter-chips">
+        <span class="chips-label">已选条件</span>
+        <span
+          v-for="chip in activeChips"
+          :key="chip.key"
+          class="filter-chip"
+          :class="{ 'is-readonly': chip.readonly }"
+        >
+          {{ chip.label }}
+          <button
+            v-if="!chip.readonly"
+            type="button"
+            class="chip-x"
+            :title="`移除「${chip.label}」`"
+            @click="removeChip(chip)"
+          >×</button>
+        </span>
+        <button v-if="hasRemovableChip" type="button" class="chip-clear" @click="resetImageFilters">清空条件</button>
       </div>
     </div>
 
@@ -159,7 +221,7 @@
       </el-col>
     </el-row>
 
-    <EmptyState v-else text="当前筛选条件下暂无图像记录" />
+    <EmptyState v-else :text="emptyText" />
 
     <el-dialog v-model="previewVisible" :title="previewTitle" width="820px" :close-on-click-modal="false">
       <div v-if="previewData" class="preview-content">
@@ -215,7 +277,7 @@
 
 <script setup>
 import { computed, inject, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { getCameraOptions, getDefectImageCameraSummaries, getDefectImageFilterOptions, getDefectImageHistory } from '@/api/camera'
 import EmptyState from '@/components/EmptyState.vue'
 import BasePagination from '@/components/common/BasePagination.vue'
@@ -236,13 +298,83 @@ const { title: tabTitle } = usePageTitle('图片记录')
 const pageTitle = computed(() => (props.embedded ? props.title : tabTitle.value))
 
 const route = useRoute()
+const router = useRouter()
+
+/**
+ * 时间范围默认值（2026-12-12）：
+ * 原来 `imageTimeRange` 初始为 `[]`，进页面看到两个空 placeholder，
+ * 用户不知道到底查了哪一段（后端不加 startTime/endTime 就是不限时间）。
+ * 而主表本身只保留近 31 天，更早的在月归档表（查询会变慢）。
+ * 所以默认显式给「近 30 天」，既符合数据实际保留期，也避免误查归档。
+ */
+const DEFAULT_RANGE_DAYS = 30
+const pad2 = n => String(n).padStart(2, '0')
+const toDateText = date => `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
+const shiftDays = days => {
+  const date = new Date()
+  date.setHours(0, 0, 0, 0)
+  date.setDate(date.getDate() + days)
+  return date
+}
+/** 默认近 30 天（含今天，共 30 个自然日） */
+const buildDefaultRange = () => [toDateText(shiftDays(-(DEFAULT_RANGE_DAYS - 1))), toDateText(shiftDays(0))]
+const dateRange = ref(buildDefaultRange())
+const dateShortcuts = [
+  { text: '今天', value: () => [shiftDays(0), shiftDays(0)] },
+  { text: '近 7 天', value: () => [shiftDays(-6), shiftDays(0)] },
+  { text: '近 30 天', value: () => [shiftDays(-29), shiftDays(0)] },
+  { text: '近 3 个月', value: () => {
+    const end = shiftDays(0)
+    const start = new Date(end)
+    start.setMonth(start.getMonth() - 3)
+    return [start, end]
+  } }
+]
+const isDefaultRange = () => {
+  const now = buildDefaultRange()
+  const cur = dateRange.value || []
+  return cur.length === 2 && cur[0] === now[0] && cur[1] === now[1]
+}
+/** 页头只读说明：让「查的是哪一段」始终可读，而不是靠日期控件里的文字去猜 */
+const rangeText = computed(() => {
+  const cur = dateRange.value || []
+  if (cur.length !== 2) return '全部时间'
+  const days = Math.round((parseTime(cur[1]) - parseTime(cur[0])) / 86400000) + 1
+  const suffix = isDefaultRange() ? '（默认）' : ''
+  return `${cur[0]} ~ ${cur[1]} · 共 ${days} 天${suffix}`
+})
+
+/**
+ * 相机维度筛选（2026-12-12 新增）：
+ * 从相机在线点「记录」跳过来时 route.query.cameraId 只能当初始值 ——
+ * 原来它被渲染成页头一个只读徽标，用户既取消不掉也换不了相机。
+ * 现在作为选择器的初始选中项，可多选、可清空，删空即回到全部相机。
+ */
+const initialCameraId = String(route.query.cameraId || '').trim()
+const routeCameraName = ref(String(route.query.cameraName || '').trim())
+const selectedCameraCodes = ref(initialCameraId ? [initialCameraId] : [])
+/** 相机下拉选项：直接复用已加载的 /cameras/options，不额外发请求 */
+const cameraOptions = computed(() => {
+  const list = cameras.value.map(cam => ({
+    value: cam.cameraCode || cam.cameraId || String(cam.id || ''),
+    label: cam.cameraName && cam.cameraCode ? `${cam.cameraName} · ${cam.cameraCode}` : (cam.cameraName || cam.cameraCode || '')
+  })).filter(opt => opt.value)
+  // 跳转带入的相机可能被顶栏范围挡在 /cameras/options 之外，补一个占位项，避免选择器显示成裸编号
+  selectedCameraCodes.value.forEach(code => {
+    if (!list.some(opt => opt.value === code)) {
+      list.unshift({ value: code, label: routeCameraName.value || code })
+    }
+  })
+  return list
+})
+/** route.query 只作初始值；本地改动时置位，避免 replace 回写 query 触发第二次 loadData */
+let skipRouteReload = false
 
 const loading = ref(false)
 const cameras = ref([])
 const summaries = ref([])
 const searchKeyword = ref('')
 const imageFilters = reactive({ severity: '', defectType: '', resolution: '' })
-const imageTimeRange = ref([])
 /**
  * 筛选下拉选项：由后端从**实际上报数据**聚合而来。
  * 不用静态清单 —— dim_defect_type 里配的 15 个标准类型与现场口径（接头/小污点/胶滴）
@@ -257,7 +389,7 @@ const resolutionOptions = ref([])
  * 结果正确但可能较慢，这里给用户一个预期。
  */
 const historyQueryHint = computed(() => {
-  const range = imageTimeRange.value
+  const range = dateRange.value
   if (!range || range.length !== 2) return false
   const start = new Date(String(range[0]).replace(/-/g, '/')).getTime()
   if (Number.isNaN(start)) return false
@@ -422,18 +554,19 @@ const cameraIdentityKey = item => item?.cameraCode || item?.deviceId || item?.ca
 const latestTimeOfGroup = (group = []) => group.reduce((max, img) => Math.max(max, parseTime(img.sortTime || img.receiveTime || img.createTime || img.uploadTime || img.captureTime)), 0)
 const buildImageQueryParams = (base = {}) => {
   const params = buildScopedParams(base)
-  const routeCameraId = String(route.query.cameraId || '').trim()
-  const routeCameraName = String(route.query.cameraName || '').trim()
-  if (routeCameraId) params.cameraId = routeCameraId
-  if (!routeCameraId && routeCameraName) params.cameraName = routeCameraName
+  // 相机维度：后端只接受单个 cameraId（f.camera_id = ?），
+  // 因此单选时下推给库（省传输），多选时不下推、由 filteredCameras 在前端取交集。
+  const chosen = selectedCameraCodes.value
+  if (chosen.length === 1) params.cameraId = chosen[0]
   const keyword = searchKeyword.value.trim()
   if (keyword) params.keyword = keyword
   if (imageFilters.severity) params.severity = imageFilters.severity
   if (imageFilters.defectType && imageFilters.defectType.trim()) params.defectType = imageFilters.defectType.trim()
   if (imageFilters.resolution) params.resolution = imageFilters.resolution
-  if (imageTimeRange.value && imageTimeRange.value.length === 2) {
-    params.startTime = imageTimeRange.value[0]
-    params.endTime = imageTimeRange.value[1]
+  // 日期控件只到天，接口要秒级：起点取 00:00:00、终点取 23:59:59（含当天最后一秒）
+  if (dateRange.value && dateRange.value.length === 2) {
+    params.startTime = `${dateRange.value[0]} 00:00:00`
+    params.endTime = `${dateRange.value[1]} 23:59:59`
   }
   return params
 }
@@ -471,7 +604,31 @@ const resetImageFilters = () => {
   imageFilters.severity = ''
   imageFilters.defectType = ''
   imageFilters.resolution = ''
-  imageTimeRange.value = []
+  // 重置回到「近 30 天」，而不是清成空区间 —— 空区间等于不限时间，
+  // 会连带把 31 天前的月度归档表也扫一遍，且用户无从判断查了多长。
+  dateRange.value = buildDefaultRange()
+  selectedCameraCodes.value = []
+  syncRouteCamera(true)
+  loadData()
+}
+/**
+ * 把相机选择写回 URL，保证「刷新/分享链接」与界面一致。
+ * skipReload=true 表示调用方自己会 loadData，别再让 route watch 二次触发。
+ */
+const syncRouteCamera = skipReload => {
+  const currentId = String(route.query.cameraId || '').trim()
+  const nextId = selectedCameraCodes.value.length === 1 ? selectedCameraCodes.value[0] : ''
+  const hasName = !!route.query.cameraName
+  if (currentId === nextId && !hasName) return
+  const query = { ...route.query }
+  if (nextId) query.cameraId = nextId
+  else delete query.cameraId
+  delete query.cameraName
+  skipRouteReload = !!skipReload
+  router.replace({ path: route.path, query })
+}
+const onCameraFilterChange = () => {
+  syncRouteCamera(false)
   loadData()
 }
 const stationLabel = (item = {}) => {
@@ -573,12 +730,11 @@ const filteredCameras = computed(() => {
   const lineIds = f.lineIds || []
   const stationIds = f.stationIds || []
   const keyword = searchKeyword.value.trim().toLowerCase()
-  const routeCameraId = String(route.query.cameraId || '').trim().toLowerCase()
-  const routeCameraName = String(route.query.cameraName || '').trim().toLowerCase()
+  // 相机多选：命中任意一个即保留（单选走接口下推，这里仍要过滤，避免多选残留）
+  const chosenCodes = selectedCameraCodes.value.map(code => String(code).toLowerCase())
   return allCards.value.filter(c => {
     const cameraKeys = [c.name, ...(c.keys || [])].filter(Boolean).map(v => String(v).toLowerCase())
-    if (routeCameraId && !cameraKeys.includes(routeCameraId)) return false
-    if (routeCameraName && !cameraKeys.includes(routeCameraName)) return false
+    if (chosenCodes.length && !chosenCodes.some(code => cameraKeys.includes(code))) return false
     if (f.factoryId && !sameId(c.factoryId, f.factoryId)) return false
     if (lineIds.length && !lineIds.some(id => sameId(id, c.lineId))) return false
     if (stationIds.length && !stationIds.some(id => sameId(id, c.stationId))) return false
@@ -592,17 +748,57 @@ const cameraMatchesKeyword = (cam, keyword) => {
   const haystack = [cam.name, cam.station, cam.statusName, ...(cam.keys || []), imageText].filter(Boolean).join(' ').toLowerCase()
   return haystack.includes(keyword)
 }
-const filterInfo = computed(() => {
+const SEVERITY_LABEL = { HIGH: '高', MEDIUM: '中', LOW: '低' }
+/**
+ * 已选条件 chips（2026-12-12 取代页头「当前筛选：…」只读徽标）：
+ * 徽标的问题是不告诉你哪个条件在生效、更不能撤销。
+ * 现在每个生效条件都是一个带 ✕ 的 chip，点掉即失效。
+ * 顶栏的工厂/产线/工位是全局范围，标记 readonly（只能回顶栏改），避免误以为能在此单独解除。
+ */
+const activeChips = computed(() => {
   const f = filterParams.value || {}
   const labels = filterLabels.value || {}
-  const parts = []
-  const routeCameraId = String(route.query.cameraId || '').trim()
-  const routeCameraName = String(route.query.cameraName || '').trim()
-  if (routeCameraId || routeCameraName) parts.push(`相机 ${routeCameraName || routeCameraId}`)
-  if (f.factoryId) parts.push(labels.factoryName || `工厂 ${f.factoryId}`)
-  if ((f.lineIds || []).length) parts.push((labels.lineNames || []).join('、') || `产线 ${f.lineIds.length} 条`)
-  if ((f.stationIds || []).length) parts.push((labels.stationNames || []).join('、') || `工位 ${f.stationIds.length} 个`)
-  return parts.join(' / ')
+  const chips = []
+  if (f.factoryId) chips.push({ key: 'factory', label: `工厂 ${labels.factoryName || f.factoryId}`, readonly: true })
+  if ((f.lineIds || []).length) chips.push({ key: 'line', label: `产线 ${(labels.lineNames || []).join('、') || f.lineIds.length + ' 条'}`, readonly: true })
+  if ((f.stationIds || []).length) chips.push({ key: 'station', label: `工位 ${(labels.stationNames || []).join('、') || f.stationIds.length + ' 个'}`, readonly: true })
+  selectedCameraCodes.value.forEach(code => {
+    const opt = cameraOptions.value.find(item => item.value === code)
+    chips.push({ key: `camera-${code}`, label: `相机 ${opt?.label || code}`, kind: 'camera', value: code })
+  })
+  if (imageFilters.severity) chips.push({ key: 'severity', label: `严重度 ${SEVERITY_LABEL[imageFilters.severity] || imageFilters.severity}`, kind: 'severity' })
+  if (imageFilters.defectType) chips.push({ key: 'defectType', label: `缺陷类型 ${imageFilters.defectType}`, kind: 'defectType' })
+  if (imageFilters.resolution) chips.push({ key: 'resolution', label: `分辨率 ${imageFilters.resolution}`, kind: 'resolution' })
+  if (searchKeyword.value.trim()) chips.push({ key: 'keyword', label: `关键字 ${searchKeyword.value.trim()}`, kind: 'keyword' })
+  if (!isDefaultRange()) chips.push({ key: 'range', label: `时间 ${dateRange.value[0]} ~ ${dateRange.value[1]}`, kind: 'range' })
+  return chips
+})
+const hasRemovableChip = computed(() => activeChips.value.some(chip => !chip.readonly))
+const removeChip = chip => {
+  switch (chip.kind) {
+    case 'camera':
+      selectedCameraCodes.value = selectedCameraCodes.value.filter(code => code !== chip.value)
+      syncRouteCamera(false)
+      break
+    case 'severity': imageFilters.severity = ''; break
+    case 'defectType': imageFilters.defectType = ''; break
+    case 'resolution': imageFilters.resolution = ''; break
+    case 'keyword': searchKeyword.value = ''; break
+    case 'range': dateRange.value = buildDefaultRange(); break
+    default: return
+  }
+  loadData()
+}
+/**
+ * 空结果提示要能区分「本来就无图」和「筛选把结果筛没了」。
+ * 尤其从相机在线带相机跳进来、又叠了 30 天默认范围时，
+ * 只显示「当前筛选条件下暂无」会让人以为相机坏了。
+ */
+const emptyText = computed(() => {
+  if (selectedCameraCodes.value.length || searchKeyword.value.trim()) {
+    return `所选相机在 ${dateRange.value[0] || ''} ~ ${dateRange.value[1] || ''} 内没有图片记录，可扩大时间范围或清除筛选`
+  }
+  return '当前时间范围内暂无图像记录'
 })
 const isExpanded = id => !!expandedMap[id]
 const emptyThumbCount = cam => Math.max(0, 5 - cam.recentImages.length)
@@ -632,6 +828,22 @@ const toggleExpand = async cam => {
   if (!cam?.id) return
   expandedMap[cam.id] = !expandedMap[cam.id]
   if (expandedMap[cam.id]) await loadCameraHistory(cam, historyPageOf(cam), historyPageSize.value)
+}
+/**
+ * 从相机在线点「记录」跳进来的场景，用户意图就是「看这台相机的图」，
+ * 落地后还要再点一次「展开」是多余动作 —— 单选一台且有记录时自动展开一次。
+ * 用 key 去重：只自动展开一次，之后用户手动收起不再被强行撑开。
+ */
+let autoExpandedKey = ''
+const maybeAutoExpand = cams => {
+  if (selectedCameraCodes.value.length !== 1) return
+  if (!Array.isArray(cams) || cams.length !== 1) return
+  const cam = cams[0]
+  const key = `${cam.id}`
+  if (autoExpandedKey === key) return
+  autoExpandedKey = key
+  if (!Number(cam.historyTotal || 0)) return
+  if (!isExpanded(cam.id)) toggleExpand(cam)
 }
 const handleHistoryPageSizeChange = async size => {
   historyPageSize.value = size
@@ -723,8 +935,20 @@ onMounted(() => {
   loadFilterOptions()
 })
 watch(filterParams, loadData, { deep: true })
-watch(() => route.query, () => loadData(), { deep: true })
-watch(filteredCameras, cams => { cams.forEach(cam => setHistoryPage(cam, historyPageOf(cam))) })
+watch(() => route.query, () => {
+  // 自身 syncRouteCamera 回写 URL 时不重复拉数据
+  if (skipRouteReload) { skipRouteReload = false; return }
+  // 支持「已在图片记录页时，从别处再次带 cameraId 跳进来」→ 同步选择器
+  const nextId = String(route.query.cameraId || '').trim()
+  routeCameraName.value = String(route.query.cameraName || '').trim()
+  if (nextId && !selectedCameraCodes.value.includes(nextId)) selectedCameraCodes.value = [nextId]
+  if (!nextId && routeCameraName.value) selectedCameraCodes.value = []
+  loadData()
+}, { deep: true })
+watch(filteredCameras, cams => {
+  cams.forEach(cam => setHistoryPage(cam, historyPageOf(cam)))
+  maybeAutoExpand(cams)
+})
 watch(previewVisible, visible => {
   if (!visible) {
     previewList.value = []
@@ -737,10 +961,11 @@ defineExpose({ reload: loadData })
 </script>
 
 <style scoped>
-.image-records{display:flex;flex-direction:column;gap:16px}.page-header,.section-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}.page-header h2,.section-header h3{margin:0 0 4px;color:var(--color-text);font-weight:700}.page-header h2{font-size:22px}.section-header h3{font-size:16px}.page-header p,.section-header p{margin:0;color:var(--color-text-secondary);font-size:13px}.filter-hint,.more-link{font-size:13px;color:var(--color-primary);background:var(--color-primary-bg);padding:6px 12px;border-radius:999px;text-decoration:none;white-space:nowrap}.records-toolbar{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:12px 14px;background:var(--color-bg-card);border:1px solid var(--color-border);border-radius:14px}.toolbar-filters{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}.toolbar-actions{display:flex;gap:10px;flex:none}.image-search{width:300px;max-width:100%}.toolbar-summary{display:flex;align-items:center;gap:8px;color:var(--color-text-secondary);font-size:12px;white-space:nowrap}.toolbar-summary span,.image-total{padding:4px 10px;border-radius:999px;background:var(--color-bg-page);border:1px solid var(--color-border)}.cam-col{margin-bottom:16px}.cam-card{background:var(--color-bg-card);border-radius:14px;border:1px solid var(--color-border);overflow:hidden;transition:border-color .2s}.cam-card:hover{border-color:var(--color-primary-hover)}.cam-hd{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 18px;cursor:pointer;border-bottom:1px solid var(--color-bg-subtle)}.cam-hd:hover{background:var(--color-bg-page)}.cam-hd-left,.cam-hd-right{display:flex;align-items:center;gap:10px;min-width:0}.cam-hd-left{flex:1}.cam-name{color:var(--color-text);font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cam-station,.cam-expand-icon,.image-total{color:var(--color-text-secondary);font-size:12px;white-space:nowrap}
+.image-records{display:flex;flex-direction:column;gap:16px}.page-header,.section-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}.page-header h2,.section-header h3{margin:0 0 4px;color:var(--color-text);font-weight:700}.page-header h2{font-size:22px}.section-header h3{font-size:16px}.page-header p,.section-header p{margin:0;color:var(--color-text-secondary);font-size:13px}.range-badge{font-size:12px;color:var(--color-text-secondary);background:var(--color-bg-page);border:1px solid var(--color-border);padding:6px 12px;border-radius:999px;white-space:nowrap;font-variant-numeric:tabular-nums}.more-link{font-size:13px;color:var(--color-primary);background:var(--color-primary-bg);padding:6px 12px;border-radius:999px;text-decoration:none;white-space:nowrap}.records-toolbar{display:flex;flex-direction:column;gap:10px;padding:12px 14px;background:var(--color-bg-card);border:1px solid var(--color-border);border-radius:14px}.filter-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}.filter-row--scope{border-bottom:1px dashed var(--color-border);padding-bottom:10px}.camera-select{width:290px;flex:none}.filter-row .image-search{flex:1 1 200px;min-width:160px}.date-range{width:250px;flex:none}.filter-sev{width:104px;flex:none}.filter-type{width:172px;flex:none}.filter-res{width:148px;flex:none}.toolbar-actions{display:flex;gap:8px;flex:none}.toolbar-summary{display:flex;align-items:center;gap:8px;margin-left:auto;color:var(--color-text-secondary);font-size:12px;white-space:nowrap}.toolbar-summary span,.image-total{padding:4px 10px;border-radius:999px;background:var(--color-bg-page);border:1px solid var(--color-border)}.filter-chips{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-top:10px;border-top:1px dashed var(--color-border)}.chips-label{font-size:12px;color:var(--color-text-placeholder);flex:none}.filter-chip{display:inline-flex;align-items:center;gap:5px;font-size:12px;line-height:1.5;padding:3px 9px;border-radius:999px;background:var(--color-primary-bg);color:var(--color-primary);border:1px solid transparent;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.filter-chip.is-readonly{background:var(--color-bg-page);color:var(--color-text-secondary);border-color:var(--color-border)}.chip-x{border:none;background:none;padding:0 2px;margin-left:1px;color:inherit;cursor:pointer;font-size:14px;line-height:1;opacity:.7}.chip-x:hover{opacity:1;color:var(--color-error-dark)}.chip-clear{border:none;background:none;padding:0;color:var(--color-primary);font-size:12px;cursor:pointer;text-decoration:underline}.cam-col{margin-bottom:16px}.cam-card{background:var(--color-bg-card);border-radius:14px;border:1px solid var(--color-border);overflow:hidden;transition:border-color .2s}.cam-card:hover{border-color:var(--color-primary-hover)}.cam-hd{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 18px;cursor:pointer;border-bottom:1px solid var(--color-bg-subtle)}.cam-hd:hover{background:var(--color-bg-page)}.cam-hd-left,.cam-hd-right{display:flex;align-items:center;gap:10px;min-width:0}.cam-hd-left{flex:1}.cam-name{color:var(--color-text);font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cam-station,.cam-expand-icon,.image-total{color:var(--color-text-secondary);font-size:12px;white-space:nowrap}
 /* ★ 2026-11-20：相机编号用等宽字体（它是编码，不是文字）；维度标签用浅底色区分 */
 .cam-code{color:var(--color-text-secondary);font-size:12px;white-space:nowrap;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-.cam-dim{color:var(--color-text-secondary);font-size:12px;white-space:nowrap;padding:2px 8px;border-radius:999px;background:var(--color-bg-page);border:1px solid var(--color-border)}.cam-status{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:700;padding:2px 9px;border-radius:999px;white-space:nowrap}.st-dot{width:6px;height:6px;border-radius:50%}.st-running{color:var(--color-success-strong);background:var(--color-success-bg)}.st-running .st-dot{background:var(--color-success-light)}.st-stopped{color:var(--color-text-muted);background:var(--color-bg-subtle)}.st-stopped .st-dot{background:var(--color-text-secondary)}.st-standby{color:var(--color-warning-text);background:var(--color-warning-bg)}.st-standby .st-dot{background:var(--color-warning)}.st-fault{color:var(--color-error-dark);background:var(--color-error-bg)}.st-fault .st-dot{background:var(--color-error-light)}.st-offline{color:var(--color-text-secondary);background:var(--color-bg-subtle)}.st-offline .st-dot{background:var(--color-text-placeholder)}.severity-pill{font-size:12px;padding:2px 8px;border-radius:999px;font-weight:700}.severity-pill.high{color:var(--color-error-dark);background:var(--color-error-bg)}.severity-pill.medium{color:var(--color-warning-text);background:var(--color-warning-bg)}.severity-pill.low{color:var(--color-primary-active);background:var(--color-primary-lighter)}.cam-body{padding:14px 18px}.thumb-none{font-size:12px;color:var(--color-text-placeholder);padding:2px 0}.thumb-label{color:var(--color-text-secondary);font-size:12px;margin-bottom:10px}.thumb-row{display:flex;gap:8px;flex-wrap:wrap}.thumb-item{cursor:pointer}.thumb-img-wrap{width:96px;height:72px;border-radius:8px;border:1px solid var(--color-border);background:var(--color-bg-page);position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;color:var(--color-border-light)}.thumb-img-wrap img{width:100%;height:100%;object-fit:cover;transition:transform .2s}.thumb-img-wrap:hover img{transform:scale(1.08)}.thumb-placeholder{font-size:12px;color:var(--color-text-placeholder)}.thumb-placeholder.invalid{color:var(--color-warning-text);background:var(--color-warning-bg-soft);width:100%;height:100%;display:flex;align-items:center;justify-content:center}.thumb-severity{position:absolute;right:4px;bottom:4px;color:var(--color-white);font-size:11px;line-height:1;padding:3px 6px;border-radius:4px}.thumb-severity.high{background:var(--color-error-light)}.thumb-severity.medium{background:var(--color-warning)}.thumb-severity.low{background:var(--color-primary-hover)}.empty-thumb{cursor:default;font-size:20px}.cam-history{padding:0 18px 16px}.history-divider{height:1px;background:var(--color-bg-subtle);margin-bottom:14px}.history-title{font-size:13px;font-weight:700;color:var(--color-neutral-700);margin-bottom:10px}.history-title span{color:var(--color-text-placeholder);font-weight:400}.hist-thumb{width:42px;height:32px;border-radius:6px;overflow:hidden;border:1px solid var(--color-border);background:var(--color-bg-page);display:flex;align-items:center;justify-content:center;cursor:pointer}.hist-thumb img{width:100%;height:100%;object-fit:cover}.pager{margin-top:12px;justify-content:center}.preview-content{display:flex;flex-direction:column;gap:16px}.preview-img-wrap{position:relative;min-height:320px;max-height:520px;background:var(--color-text);border-radius:12px;overflow:hidden;display:flex;align-items:center;justify-content:center}.preview-img-wrap img{max-width:100%;max-height:520px;object-fit:contain}.preview-nav{position:absolute;top:50%;z-index:2;transform:translateY(-50%);width:40px;height:40px;border:none;background:rgba(255,255,255,.9);color:var(--color-text);font-size:24px;font-weight:800;box-shadow:0 6px 18px rgba(15,23,42,.22)}.preview-nav.prev{left:14px}.preview-nav.next{right:14px}.preview-zoom{position:absolute;right:14px;top:12px;z-index:3;background:rgba(255,255,255,.94);border-color:rgba(148,163,184,.6);color:var(--color-text);font-weight:600;box-shadow:0 4px 12px rgba(15,23,42,.2)}.preview-zoom:hover{background:var(--color-bg-card);color:var(--color-primary);border-color:var(--color-primary)}.preview-zoom-icon{font-size:14px;line-height:1;margin-right:2px}.preview-img-wrap img{cursor:zoom-in}.preview-counter{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);z-index:2;padding:4px 10px;border-radius:999px;background:rgba(15,23,42,.72);color:var(--color-white);font-size:12px;font-weight:700}.preview-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:32px;color:var(--color-text-secondary);text-align:center;background:var(--color-bg-page);width:100%;min-height:320px}.preview-empty strong{color:var(--color-text-regular);font-size:15px}.preview-empty span{max-width:520px;font-size:13px;line-height:1.6}.preview-info-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.info-item{display:flex;gap:8px;padding:9px 12px;background:var(--color-bg-page);border-radius:8px;min-width:0}.info-item span{color:var(--color-text-secondary);font-size:12px;flex:none}.info-item strong{color:var(--color-neutral-900);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.defect-table{margin-top:2px}@media (max-width:1280px){.cam-hd{align-items:flex-start;flex-direction:column}.preview-info-grid{grid-template-columns:1fr}}@media (max-width:720px){.records-toolbar{align-items:stretch;flex-direction:column}.toolbar-filters{align-items:stretch;flex-direction:column}.image-search{width:100%}.toolbar-summary{justify-content:flex-start}}
+.cam-dim{color:var(--color-text-secondary);font-size:12px;white-space:nowrap;padding:2px 8px;border-radius:999px;background:var(--color-bg-page);border:1px solid var(--color-border)}.cam-status{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:700;padding:2px 9px;border-radius:999px;white-space:nowrap}.st-dot{width:6px;height:6px;border-radius:50%}.st-running{color:var(--color-success-strong);background:var(--color-success-bg)}.st-running .st-dot{background:var(--color-success-light)}.st-stopped{color:var(--color-text-muted);background:var(--color-bg-subtle)}.st-stopped .st-dot{background:var(--color-text-secondary)}.st-standby{color:var(--color-warning-text);background:var(--color-warning-bg)}.st-standby .st-dot{background:var(--color-warning)}.st-fault{color:var(--color-error-dark);background:var(--color-error-bg)}.st-fault .st-dot{background:var(--color-error-light)}.st-offline{color:var(--color-text-secondary);background:var(--color-bg-subtle)}.st-offline .st-dot{background:var(--color-text-placeholder)}.severity-pill{font-size:12px;padding:2px 8px;border-radius:999px;font-weight:700}.severity-pill.high{color:var(--color-error-dark);background:var(--color-error-bg)}.severity-pill.medium{color:var(--color-warning-text);background:var(--color-warning-bg)}.severity-pill.low{color:var(--color-primary-active);background:var(--color-primary-lighter)}.cam-body{padding:14px 18px}.thumb-none{font-size:12px;color:var(--color-text-placeholder);padding:2px 0}.thumb-label{color:var(--color-text-secondary);font-size:12px;margin-bottom:10px}.thumb-row{display:flex;gap:8px;flex-wrap:wrap}.thumb-item{cursor:pointer}.thumb-img-wrap{width:96px;height:72px;border-radius:8px;border:1px solid var(--color-border);background:var(--color-bg-page);position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;color:var(--color-border-light)}.thumb-img-wrap img{width:100%;height:100%;object-fit:cover;transition:transform .2s}.thumb-img-wrap:hover img{transform:scale(1.08)}.thumb-placeholder{font-size:12px;color:var(--color-text-placeholder)}.thumb-placeholder.invalid{color:var(--color-warning-text);background:var(--color-warning-bg-soft);width:100%;height:100%;display:flex;align-items:center;justify-content:center}.thumb-severity{position:absolute;right:4px;bottom:4px;color:var(--color-white);font-size:11px;line-height:1;padding:3px 6px;border-radius:4px}.thumb-severity.high{background:var(--color-error-light)}.thumb-severity.medium{background:var(--color-warning)}.thumb-severity.low{background:var(--color-primary-hover)}.empty-thumb{cursor:default;font-size:20px}.cam-history{padding:0 18px 16px}.history-divider{height:1px;background:var(--color-bg-subtle);margin-bottom:14px}.history-title{font-size:13px;font-weight:700;color:var(--color-neutral-700);margin-bottom:10px}.history-title span{color:var(--color-text-placeholder);font-weight:400}.hist-thumb{width:42px;height:32px;border-radius:6px;overflow:hidden;border:1px solid var(--color-border);background:var(--color-bg-page);display:flex;align-items:center;justify-content:center;cursor:pointer}.hist-thumb img{width:100%;height:100%;object-fit:cover}.pager{margin-top:12px;justify-content:center}.preview-content{display:flex;flex-direction:column;gap:16px}.preview-img-wrap{position:relative;min-height:320px;max-height:520px;background:var(--color-text);border-radius:12px;overflow:hidden;display:flex;align-items:center;justify-content:center}.preview-img-wrap img{max-width:100%;max-height:520px;object-fit:contain}.preview-nav{position:absolute;top:50%;z-index:2;transform:translateY(-50%);width:40px;height:40px;border:none;background:rgba(255,255,255,.9);color:var(--color-text);font-size:24px;font-weight:800;box-shadow:0 6px 18px rgba(15,23,42,.22)}.preview-nav.prev{left:14px}.preview-nav.next{right:14px}.preview-zoom{position:absolute;right:14px;top:12px;z-index:3;background:rgba(255,255,255,.94);border-color:rgba(148,163,184,.6);color:var(--color-text);font-weight:600;box-shadow:0 4px 12px rgba(15,23,42,.2)}.preview-zoom:hover{background:var(--color-bg-card);color:var(--color-primary);border-color:var(--color-primary)}.preview-zoom-icon{font-size:14px;line-height:1;margin-right:2px}.preview-img-wrap img{cursor:zoom-in}.preview-counter{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);z-index:2;padding:4px 10px;border-radius:999px;background:rgba(15,23,42,.72);color:var(--color-white);font-size:12px;font-weight:700}.preview-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:32px;color:var(--color-text-secondary);text-align:center;background:var(--color-bg-page);width:100%;min-height:320px}.preview-empty strong{color:var(--color-text-regular);font-size:15px}.preview-empty span{max-width:520px;font-size:13px;line-height:1.6}.preview-info-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.info-item{display:flex;gap:8px;padding:9px 12px;background:var(--color-bg-page);border-radius:8px;min-width:0}.info-item span{color:var(--color-text-secondary);font-size:12px;flex:none}.info-item strong{color:var(--color-neutral-900);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.defect-table{margin-top:2px}@media (max-width:1280px){.cam-hd{align-items:flex-start;flex-direction:column}.preview-info-grid{grid-template-columns:1fr}}@media (max-width:900px){.records-toolbar{gap:10px}.filter-row--scope{align-items:stretch;flex-direction:column}.camera-select,.filter-row .image-search,.date-range{width:100%;flex:1 1 auto}.toolbar-summary{margin-left:0}}
+@media (max-width:720px){.cam-hd{align-items:flex-start;flex-direction:column}.preview-info-grid{grid-template-columns:1fr}.filter-row--attr .filter-sev,.filter-row--attr .filter-type,.filter-row--attr .filter-res{width:100%}}
 .cell-empty{color:var(--color-text-placeholder)}
 /* 延迟 >10min 标红：补传/积压信号。值跨两台机器时钟，仅作提示不作 SLA */
 .delay-slow{color:var(--color-error);font-weight:600}
