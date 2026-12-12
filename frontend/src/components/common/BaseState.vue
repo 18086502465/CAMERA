@@ -47,7 +47,7 @@ const defaultText = computed(() => ({
   padding: 44px 20px;
   color: var(--color-text-placeholder);
   text-align: center;
-  background: linear-gradient(180deg, #fff 0%, var(--color-bg-page) 100%);
+  background: linear-gradient(180deg, var(--color-white) 0%, var(--color-bg-page) 100%);
   border: 1px dashed #dbe3ef;
   border-radius: 12px;
 }
@@ -66,6 +66,6 @@ const defaultText = computed(() => ({
 .base-state.is-error .state-title { color: #c2410c; }
 .base-state.is-loading {
   background: var(--color-primary-bg);
-  border-color: #bfdbfe;
+  border-color: var(--color-primary-light);
 }
 </style>

@@ -1460,14 +1460,14 @@ onBeforeUnmount(() => {
   border: 1px solid transparent; background: transparent; border-radius: 10px; cursor: pointer;
   color: var(--color-text-regular); margin-bottom: 3px; font-size: 13px; }
 .side-item:hover { background: var(--color-bg-page); }
-.side-item.active { background: var(--color-primary-bg); border-color: #dbeafe; color: var(--color-primary-active); font-weight: 700; }
-.side-item .radio { width: 14px; height: 14px; border: 2px solid #cbd5e1; border-radius: 50%; flex: none; }
+.side-item.active { background: var(--color-primary-bg); border-color: var(--color-primary-lighter); color: var(--color-primary-active); font-weight: 700; }
+.side-item .radio { width: 14px; height: 14px; border: 2px solid var(--color-border-light); border-radius: 50%; flex: none; }
 .side-item.active .radio { border-color: var(--color-primary); background: radial-gradient(circle, var(--color-primary) 45%, transparent 50%); }
 /* 多选项：方形勾选框，与上方单选的圆点区分开 */
-.side-item .check { width: 14px; height: 14px; border: 2px solid #cbd5e1; border-radius: 4px; flex: none; position: relative; }
+.side-item .check { width: 14px; height: 14px; border: 2px solid var(--color-border-light); border-radius: 4px; flex: none; position: relative; }
 .side-item.active .check { border-color: var(--color-primary); background: var(--color-primary); }
 .side-item.active .check::after { content: ''; position: absolute; left: 3px; top: 0; width: 4px; height: 8px;
-  border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(42deg); }
+  border: solid var(--color-white); border-width: 0 2px 2px 0; transform: rotate(42deg); }
 .side-item .unit { margin-left: auto; font-style: normal; font-size: 11px; color: var(--color-text-placeholder); font-weight: 400; }
 
 .content { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
@@ -1489,8 +1489,8 @@ onBeforeUnmount(() => {
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--color-border);
   border-radius: 999px; font-size: 12px; cursor: pointer; background: var(--color-bg-card); color: var(--color-text-regular); }
 .chip:hover { border-color: var(--color-primary); }
-.chip.on { background: var(--color-primary); border-color: var(--color-primary); color: #fff; }
-.chip .dot { width: 8px; height: 8px; border-radius: 50%; background: #cbd5e1; display: inline-block; }
+.chip.on { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-white); }
+.chip .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--color-border-light); display: inline-block; }
 .chip.sm { padding: 3px 9px; }
 .empty-hint { margin-top: 12px; font-size: 12px; color: var(--color-text-placeholder); }
 
@@ -1498,10 +1498,10 @@ onBeforeUnmount(() => {
 .seg { display: inline-flex; border: 1px solid var(--color-border); border-radius: 8px; overflow: hidden; }
 .seg button { padding: 5px 12px; border: none; background: var(--color-bg-card); cursor: pointer; font-size: 12px; color: var(--color-text-regular); }
 .seg button + button { border-left: 1px solid var(--color-border); }
-.seg button.on { background: var(--color-primary); color: #fff; }
+.seg button.on { background: var(--color-primary); color: var(--color-white); }
 /* ★ 不可用的粒度 / 展示方式必须看得出「点不了」：置灰 + 禁用光标 + 不再高亮 */
 .seg button:disabled { color: var(--color-text-placeholder); background: var(--color-bg-page); cursor: not-allowed; }
-.seg button:disabled.on { background: var(--color-text-placeholder); color: #fff; opacity: .55; }
+.seg button:disabled.on { background: var(--color-text-placeholder); color: var(--color-white); opacity: .55; }
 
 .chart-panel :deep(.el-card__body) { padding: 12px; }
 .chart-wrap { position: relative; }

@@ -50,10 +50,21 @@ const BLOCKING_KEYS_BY_TYPE = {
   user: []
 }
 
-export function useConfigRiskConfirm({ request, messageBox, typeShortLabel, finalConfigMenuKeys, apiPath }) {
-  const dependencyPath = (type, id) => ['factory', 'line', 'workstation', 'camera'].includes(type)
-    ? '/' + apiPath(type) + '/' + id + '/dependencies'
-    : null
+/** 有依赖端点可查的资源类型（用户没有，删用户不需要依赖检查） */
+const TYPES_WITH_DEPENDENCIES = ['factory', 'line', 'workstation', 'camera']
+
+/**
+ * @param {object} options
+ * @param {(type: string, id: number) => Promise} options.getDependencies
+ *        依赖探测（api/config.js 的 getResourceDependencies）。
+ *        ★ 2026-12-12：原来注入的是原始 request + apiPath，等于让 composable
+ *        直接持有 HTTP 客户端，绕过了 api 层（规范 N3 §5）。
+ *        改为注入 api 层函数后，本模块不再知道 URL 长什么样。
+ * @param {object} options.messageBox Element Plus 的 ElMessageBox
+ * @param {(type: string) => string} options.typeShortLabel
+ * @param {string[]} options.finalConfigMenuKeys
+ */
+export function useConfigRiskConfirm({ getDependencies, messageBox, typeShortLabel, finalConfigMenuKeys }) {
 
   const dependencyText = (deps = {}) => {
     const parts = Object.entries(DEPENDENCY_LABELS)
@@ -73,9 +84,8 @@ export function useConfigRiskConfirm({ request, messageBox, typeShortLabel, fina
   }
 
   const fetchDependencies = async (type, id) => {
-    const path = dependencyPath(type, id)
-    if (!path) return {}
-    const res = await request.get(path)
+    if (!TYPES_WITH_DEPENDENCIES.includes(type)) return {}
+    const res = await getDependencies(type, id)
     return res.data?.data || {}
   }
 

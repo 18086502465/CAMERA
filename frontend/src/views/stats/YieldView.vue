@@ -253,7 +253,7 @@ watch(() => filterParams.value, async () => { await fetchAll(); await nextTick()
 <style scoped>
 .page { max-width: 1440px; margin: 0 auto; }
 .page-header { display: flex; align-items: baseline; gap: 16px; margin-bottom: 16px; }
-.page-header h2 { font-size: 22px; font-weight: 700; color: #1a1a2e; margin: 0; }
+.page-header h2 { font-size: 22px; font-weight: 700; color: var(--color-chart-ink); margin: 0; }
 .filter-hint { font-size: 13px; color: var(--color-primary-hover); background: var(--color-primary-bg); padding: 3px 12px; border-radius: 12px; }
 .kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 16px; }
 .kpi-card { background: var(--color-bg-card); border-radius: 12px; padding: 24px 20px; box-shadow: 0 1px 3px rgba(0,0,0,.06); display: flex; flex-direction: column; gap: 6px; text-align: center; }

@@ -260,14 +260,14 @@ const shiftClass = computed(() => {
 .sel-factory { width: 200px; flex: 0 1 auto; }
 .sel-line, .sel-station { width: 240px; flex: 0 1 auto; }
 .hs-label { font-size: 13px; color: #525252; font-weight: 600; white-space: nowrap; }
-.badge { display: inline-block; background: var(--color-primary-hover); color: #fff; font-size: 10px; padding: 1px 6px; border-radius: 8px; margin-left: 4px; }
+.badge { display: inline-block; background: var(--color-primary-hover); color: var(--color-white); font-size: 10px; padding: 1px 6px; border-radius: 8px; margin-left: 4px; }
 .hdr-right { display: flex; align-items: center; gap: 12px; flex: 0 0 auto; }
-.syscfg-btn { display: flex; align-items: center; gap: 6px; background: var(--color-primary-hover); color: #fff; padding: 7px 16px; border-radius: 6px; font-size: 13px; font-weight: 600; text-decoration: none; transition: background .2s; flex: 0 0 auto; white-space: nowrap; }
+.syscfg-btn { display: flex; align-items: center; gap: 6px; background: var(--color-primary-hover); color: var(--color-white); padding: 7px 16px; border-radius: 6px; font-size: 13px; font-weight: 600; text-decoration: none; transition: background .2s; flex: 0 0 auto; white-space: nowrap; }
 .syscfg-btn:hover { background: var(--color-primary-active); }
 .user-trigger { cursor: pointer; font-size: 13px; color: #525252; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .user-role { font-weight: 700; color: var(--color-primary-active); }
 .user-name { font-weight: 600; color: var(--color-text-regular); }
-.user-sep { color: #cbd5e1; }
+.user-sep { color: var(--color-border-light); }
 .tb { background: var(--color-bg-card); border-bottom: 1px solid #e5e5e5; display: flex; padding: 0 20px; overflow-x: auto; }
 .tb-item { display: flex; align-items: center; gap: 8px; padding: 14px 28px; font-size: 15px; color: #737373; text-decoration: none; border-bottom: 3px solid transparent; transition: all .2s; white-space: nowrap; }
 .tb-item:hover { color: var(--color-primary); background: var(--color-bg-page); }

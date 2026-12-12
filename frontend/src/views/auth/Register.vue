@@ -227,7 +227,7 @@ onMounted(() => loadFactories())
 .auth-logo h1 {
   font-size: 20px;
   font-weight: 700;
-  color: #1a1a2e;
+  color: var(--color-chart-ink);
   margin: 0;
 }
 

@@ -106,12 +106,12 @@ const handleLogin = async () => {
 </script>
 
 <style scoped>
-.login-page { min-height: 100vh; display: flex; align-items: center; justify-content: center; background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 50%, #172554 100%); position: relative; overflow: hidden; }
+.login-page { min-height: 100vh; display: flex; align-items: center; justify-content: center; background: linear-gradient(135deg, var(--color-text) 0%, #1e3a8a 50%, #172554 100%); position: relative; overflow: hidden; }
 .login-page::before { content:''; position:absolute; top:-50%; left:-50%; width:200%; height:200%; background: radial-gradient(circle at 30% 40%, rgba(59,130,246,.08) 0%, transparent 50%), radial-gradient(circle at 70% 60%, rgba(37,99,235,.06) 0%, transparent 50%); animation: bgFloat 20s ease-in-out infinite; }
 @keyframes bgFloat { 0%,100% { transform:translate(0,0) rotate(0deg) } 33% { transform:translate(2%,-1%) rotate(1deg) } 66% { transform:translate(-1%,2%) rotate(-1deg) } }
 .login-container { background: rgba(255,255,255,.98); border-radius: 20px; padding: 48px 40px; width: 420px; max-width: 90vw; box-shadow: 0 25px 60px rgba(0,0,0,.35); position: relative; z-index: 1; animation: slideUp .5s ease-out; }
 @keyframes slideUp { from { opacity:0; transform:translateY(30px) } to { opacity:1; transform:translateY(0) } }
-.logo-area { width: 80px; height: 80px; margin: 0 auto 20px; background: linear-gradient(135deg, #dbeafe, #bfdbfe); border-radius: 20px; display: flex; align-items: center; justify-content: center; font-size: 40px; box-shadow: 0 8px 24px rgba(37,99,235,.15); }
+.logo-area { width: 80px; height: 80px; margin: 0 auto 20px; background: linear-gradient(135deg, var(--color-primary-lighter), var(--color-primary-light)); border-radius: 20px; display: flex; align-items: center; justify-content: center; font-size: 40px; box-shadow: 0 8px 24px rgba(37,99,235,.15); }
 .title { text-align: center; font-size: 24px; font-weight: 700; color: #1e293b; margin-bottom: 6px; }
 .subtitle { text-align: center; font-size: 14px; color: var(--color-text-secondary); }
 .custom-item { margin-bottom: 4px; }
@@ -120,7 +120,7 @@ const handleLogin = async () => {
 .custom-item :deep(.el-form-item__error) { position: static; padding-top: 4px; }
 .error-msg { padding: 10px 14px; background: #fef2f2; color: var(--color-error); border: 1px solid #fecaca; border-radius: 8px; font-size: 13px; text-align: center; margin-bottom: 12px; animation: shake .3s ease-in-out; }
 /* 登录态失效提示（与"账号密码错误"区分：橙色警示而非红色报错） */
-.notice-msg { padding: 10px 14px; background: #fffbeb; color: #b45309; border: 1px solid #fde68a; border-radius: 8px; font-size: 13px; text-align: center; margin-bottom: 12px; }
+.notice-msg { padding: 10px 14px; background: var(--color-warning-bg-soft); color: var(--color-warning-text); border: 1px solid var(--color-warning-border); border-radius: 8px; font-size: 13px; text-align: center; margin-bottom: 12px; }
 @keyframes shake { 0%,100% { transform:translateX(0) } 25% { transform:translateX(-6px) } 75% { transform:translateX(6px) } }
 .login-btn { width: 100%; height: 44px; font-size: 16px; font-weight: 600; border-radius: 10px; }
 .version { text-align: center; margin-top: 20px; font-size: 11px; color: var(--color-text-placeholder); }

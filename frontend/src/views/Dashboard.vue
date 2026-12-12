@@ -132,7 +132,7 @@ import { ref, computed, inject, watch, onMounted, nextTick } from 'vue'
 import * as echarts from '@/utils/echarts-core'
 import { getDashboardOverview, getDefectStats } from '@/api/stats'
 import { getCameraOptions } from '@/api/camera'
-import request from '@/utils/request'
+import { getActiveAlerts } from '@/api/alerts'
 
 const pageSizeOptions = [10, 20, 50, 100]
 const linePageNo = ref(1)
@@ -297,7 +297,7 @@ const loadData = async () => {
     }
     defectOverview.value = defRes.data?.data || defRes.data || null
     try {
-      const alertRes = await request.get('/alerts/active')
+      const alertRes = await getActiveAlerts()
       const ad = alertRes.data?.data || alertRes.data || {}
       alerts.value = (ad.alerts || []).filter(a => !`${a.title || ''}${a.message || ''}`.includes('相机离线'))
     } catch (e) { alerts.value = [] }
@@ -381,7 +381,7 @@ watch(linePageSize, () => { linePageNo.value = 1 })
 .page-intro p { margin: 0; color: var(--color-text-secondary); font-size: 13px; }
 /* ★ S-06.1：部分指标失败提示（琥珀色警示，区别于正常卡） */
 .partial-fail-tip { display:flex; align-items:center; gap:10px; margin:0 0 14px; padding:9px 14px;
-  border-radius:10px; font-size:12px; line-height:1.5; border:1px solid #fde68a; background:#fffbeb; color:#b45309; }
+  border-radius:10px; font-size:12px; line-height:1.5; border:1px solid var(--color-warning-border); background:var(--color-warning-bg-soft); color:var(--color-warning-text); }
 .partial-fail-tip b { font-weight:700; white-space:nowrap; }
 .kpi-row { display: grid; grid-template-columns: repeat(6, 1fr); gap: 14px; margin-bottom: 20px; }
 .kpi-card { background: var(--color-bg-card); border-radius: 12px; padding: 20px 18px; box-shadow: 0 1px 3px rgba(0,0,0,.06); display: flex; flex-direction: column; gap: 8px; }
@@ -405,7 +405,7 @@ watch(linePageSize, () => { linePageNo.value = 1 })
 .alert-grid { display:grid;grid-template-columns:repeat(2,1fr);gap:10px }
 .alert-item { display: flex; gap: 10px; padding: 10px 14px; border-radius: 8px; font-size: 13px; }
 .alert-item.lv-critical { background: #fef2f2; border-left: 3px solid var(--color-error-light); }
-.alert-item.lv-warning { background: #fffbeb; border-left: 3px solid var(--color-warning); }
+.alert-item.lv-warning { background: var(--color-warning-bg-soft); border-left: 3px solid var(--color-warning); }
 .alert-icon { font-size: 18px; flex-shrink: 0; }
 .alert-body { display: flex; flex-direction: column; gap: 2px; }
 .alert-msg { font-size: 12px; color: #737373; }

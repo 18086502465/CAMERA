@@ -225,5 +225,5 @@ onMounted(async () => {
 /* ★ S-07：真实通道有图了，缩略图按 contain 显示（不裁切缺陷区域） */
 .grid-img img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
 .grid-info { padding: 8px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-.gi-type { font-size: 13px; font-weight: 600; color: #1a1a2e; flex: 1; }
+.gi-type { font-size: 13px; font-weight: 600; color: var(--color-chart-ink); flex: 1; }
 </style>

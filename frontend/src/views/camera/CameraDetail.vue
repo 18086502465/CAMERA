@@ -135,7 +135,7 @@ onMounted(async () => { await fetchCamera(); await nextTick(); initChart() })
 .status-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
 .status-item { text-align: center; }
 .s-label { display: block; font-size: 12px; color: #909399; margin-bottom: 4px; }
-.s-val { display: block; font-size: 22px; font-weight: 700; color: #1a1a2e; }
+.s-val { display: block; font-size: 22px; font-weight: 700; color: var(--color-chart-ink); }
 .recent-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .recent-item { cursor: pointer; text-align: center; }
 .recent-placeholder { width: 100%; aspect-ratio: 4/3; background: var(--color-divider); border-radius: 4px; display: flex; align-items: center; justify-content: center; font-size: 28px; }

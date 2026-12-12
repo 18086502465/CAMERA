@@ -110,7 +110,7 @@
           </div>
           <div v-if="activeMenu !== 'pageTabs'" class="header-actions">
             <el-button type="success" @click="openImportDialog">整体导入配置</el-button>
-            <el-button @click="downloadImportTemplate">下载模板</el-button>
+            <el-button @click="handleDownloadTemplate">下载模板</el-button>
           </div>
         </div>
 
@@ -292,7 +292,7 @@
       :file-list=importFileList
       :result=importResult
       :loading=importLoading
-      @download-template=downloadImportTemplate
+      @download-template=handleDownloadTemplate
       @file-change=handleImportFileChange
       @file-remove=handleImportFileRemove
       @file-exceed=handleImportFileExceed
@@ -304,8 +304,12 @@
 <script setup>
 import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import request from '@/utils/request'
 import { getCascadeAll } from '@/api/stats'
+import {
+  createResource, deleteResource, getResourceDependencies, getResourcePath,
+  listResource, listUsers, updateResource
+} from '@/api/config'
+import { downloadImportTemplate, importConfigFile } from '@/api/config-import'
 import { getCameraList, getCameraOptions } from '@/api/camera'
 import { ElMessage, ElMessageBox } from '@/utils/message'
 import OperationLog from './OperationLog.vue'
@@ -702,9 +706,10 @@ const openImportDialog = () => {
   importResult.value = null
 }
 
-const downloadImportTemplate = async () => {
+// 与 api/config-import.js 的 downloadImportTemplate 重名会遮蔽，故本地改名
+const handleDownloadTemplate = async () => {
   try {
-    const res = await request.get('/config-import/template', { responseType: 'blob' })
+    const res = await downloadImportTemplate()
     const blob = new Blob([res.data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
     const url = window.URL.createObjectURL(blob)
     const link = document.createElement('a')
@@ -744,12 +749,7 @@ const submitConfigImport = async () => {
   try {
     await confirmImportRisk(importMode.value)
     importLoading.value = true
-    const form = new FormData()
-    form.append('file', importFile.value)
-    const res = await request.post('/config-import/import', form, {
-      params: { mode: importMode.value },
-      headers: { 'Content-Type': 'multipart/form-data' }
-    })
+    const res = await importConfigFile(importFile.value, importMode.value)
     const payload = res.data || {}
     importResult.value = payload.data || payload
     if (payload.code && payload.code !== 200) {
@@ -805,7 +805,7 @@ const fetchAll = async () => {
 
   try {
     // ★ 2026-11-18 评审 M-02：不再按全量拉用户（现场仅 2 个用户，size:999 毫无必要）
-    const userRes = await request.get('/user', { params: { page: 1, size: 200 } })
+    const userRes = await listUsers()
     const users = userRes.data?.data?.records || userRes.data?.data || userRes.data || []
     userList.value = Array.isArray(users) ? users.map(u => ({ userId: u.userId || u.id, username: u.username, realName: u.realName || u.name || u.username, role: Number(u.role) === 1 || u.role === 'ADMIN' ? '管理员' : '普通用户', phone: u.phone || '', status: u.isDisabled ? '停用' : '启用', lastLogin: toTimeText(u.lastLoginAt) })) : []
   } catch (e) { userList.value = [] }
@@ -878,7 +878,7 @@ const loadCurrentPage = async () => {
     const params = appendContextParams({ page: currentPage.value, size: pageSize.value })
     let res
     if (activeMenu.value === 'camera') res = await getCameraList(params)
-    else res = await request.get('/' + apiPath(activeMenu.value), { params })
+    else res = await listResource(activeMenu.value, params)
     const pageData = unwrapPage(res)
     remoteRows.value = pageData.records.map(r => normalizeRowByType(activeMenu.value, r))
     remoteTotal.value = pageData.total
@@ -896,13 +896,13 @@ const handlePageSizeChange = () => {
   loadCurrentPage()
 }
 
-const apiPath = (type) => ({ factory: 'factories', line: 'lines', workstation: 'workstations', camera: 'cameras', user: 'user' }[type])
+// 2026-12-12：路径映射移到 api/config.js，本地只做别名，避免两处定义漂移
+const apiPath = getResourcePath
 const { confirmDeleteRisk, confirmUpdateRisk, confirmImportRisk } = useConfigRiskConfirm({
-  request,
+  getDependencies: getResourceDependencies,
   messageBox: ElMessageBox,
   typeShortLabel,
-  finalConfigMenuKeys: [],
-  apiPath
+  finalConfigMenuKeys: []
 })
 const openDialog = (type) => {
   dialogType.value = type
@@ -958,8 +958,8 @@ const handleSave = async () => {
   try {
     if (isEdit) await confirmUpdateRisk(dialogType.value, editingId.value)
     const res = isEdit
-      ? await request.put('/' + path + '/' + editingId.value, buildBody())
-      : await request.post('/' + path, buildBody())
+      ? await updateResource(dialogType.value, editingId.value, buildBody())
+      : await createResource(dialogType.value, buildBody())
     assertOk(res)
     dialogVisible.value = false
     await fetchAll()
@@ -983,7 +983,7 @@ const deleteRow = async (type, row) => {
   }[type] || '-'
   try {
     await confirmDeleteRisk(type, id, name)
-    const res = await request.delete('/' + apiPath(type) + '/' + id)
+    const res = await deleteResource(type, id)
     assertOk(res)
     await fetchAll()
     notifyCascadeRefresh()
@@ -1014,7 +1014,7 @@ onMounted(fetchAll)
 .merge-notice { margin-bottom: 12px; border-radius: 12px; }
 .config-layout { display: flex; min-height: calc(100vh - 200px); background: var(--color-bg-card); border-radius: 18px; box-shadow: 0 14px 34px rgba(15,23,42,.08); overflow: hidden; border: 1px solid rgba(226,232,240,.9); position: relative; }
 /* 宽度由 JS 拖拽写入 CSS 变量 --sidebar-width（默认值 288px） */
-.config-sidebar { width: var(--sidebar-width, 288px); background: linear-gradient(180deg,#f8fbff 0%,#f9fbff 48%,#ffffff 100%); border-right: 1px solid var(--color-border); padding: 18px 14px; flex-shrink: 0; position: relative; transition: width .12s ease; }
+.config-sidebar { width: var(--sidebar-width, 288px); background: linear-gradient(180deg,#f8fbff 0%,#f9fbff 48%,var(--color-white) 100%); border-right: 1px solid var(--color-border); padding: 18px 14px; flex-shrink: 0; position: relative; transition: width .12s ease; }
 /* 拖拽把手：贴在侧边栏右边缘。
    ⚠️ 必须用 `right: -4px` 而不是 `margin-left:-4px` ——
    后者会把元素推到侧栏盒子之外，被父级 overflow:hidden 裁掉，导致拖不动。 */
@@ -1024,24 +1024,24 @@ onMounted(fetchAll)
 /* 拖拽时禁用宽度过渡，宽度跟手无延迟 */
 /* 拖拽时禁用宽度过渡，宽度跟手无延迟（用 class 而非 :has()，兼容性更好） */
 .config-layout.resizing .config-sidebar { transition: none; }
-.sidebar-head { display: flex; align-items: center; gap: 12px; padding: 12px 12px 14px; margin-bottom: 12px; border-radius: 16px; background: linear-gradient(135deg,var(--color-primary) 0%,#38bdf8 100%); color: #fff; box-shadow: 0 10px 22px rgba(37,99,235,.22); }
+.sidebar-head { display: flex; align-items: center; gap: 12px; padding: 12px 12px 14px; margin-bottom: 12px; border-radius: 16px; background: linear-gradient(135deg,var(--color-primary) 0%,#38bdf8 100%); color: var(--color-white); box-shadow: 0 10px 22px rgba(37,99,235,.22); }
 .sidebar-mark { width: 38px; height: 38px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; color: var(--color-primary-active); background: rgba(255,255,255,.92); font-size: 16px; font-weight: 900; box-shadow: inset 0 0 0 1px rgba(255,255,255,.6); }
 .sidebar-title { font-size: 16px; font-weight: 900; line-height: 1.1; letter-spacing: .02em; }
 .sidebar-desc { margin-top: 5px; font-size: 12px; color: rgba(255,255,255,.9); line-height: 1.35; }
 .hierarchy-guide { margin: 0 2px 12px; padding: 12px; border-radius: 16px; background: var(--color-bg-card); border: 1px solid #e6eefb; box-shadow: 0 8px 18px rgba(15,23,42,.04); }
 .guide-title { font-size: 12px; font-weight: 800; color: var(--color-text-regular); margin-bottom: 9px; display: flex; align-items: center; justify-content: space-between; }
-.guide-title::after { content: '逐级绑定'; color: var(--color-primary); background: var(--color-primary-bg); border: 1px solid #dbeafe; border-radius: 999px; padding: 1px 8px; font-size: 11px; font-weight: 800; }
+.guide-title::after { content: '逐级绑定'; color: var(--color-primary); background: var(--color-primary-bg); border: 1px solid var(--color-primary-lighter); border-radius: 999px; padding: 1px 8px; font-size: 11px; font-weight: 800; }
 .guide-flow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .guide-flow span { display: inline-flex; align-items: center; justify-content: center; min-width: 42px; height: 24px; padding: 0 9px; border-radius: 999px; background: var(--color-bg-subtle); color: var(--color-text); font-size: 12px; font-weight: 800; border: 1px solid var(--color-border-strong); }
 .guide-flow i { font-style: normal; color: var(--color-text-placeholder); font-weight: 900; }
 .hierarchy-guide p { margin: 9px 0 0; color: var(--color-text-secondary); font-size: 12px; line-height: 1.55; }
 .sidebar-nav { padding: 4px 0; display: flex; flex-direction: column; gap: 2px; }
-.nav-item { border: none; background: transparent; display: flex; align-items: center; gap: 10px; padding: 12px 20px; cursor: pointer; font-size: 14px; color: #475569; transition: all .15s; border-left: 3px solid transparent; text-align: left; }
+.nav-item { border: none; background: transparent; display: flex; align-items: center; gap: 10px; padding: 12px 20px; cursor: pointer; font-size: 14px; color: var(--color-text-muted); transition: all .15s; border-left: 3px solid transparent; text-align: left; }
 .nav-item:hover { background: var(--color-primary-bg); color: var(--color-primary); }
 .nav-item.active { background: var(--color-primary-bg); color: var(--color-primary); border-left-color: var(--color-primary); font-weight: 700; }
 .nav-icon { font-size: 17px; width: 22px; text-align: center; }
 .config-content { flex: 1; padding: 24px; min-width: 0; }
-.content-header { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; padding-bottom: 16px; border-bottom: 1px solid #eef2f7; }
+.content-header { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; padding-bottom: 16px; border-bottom: 1px solid var(--color-bg-hover); }
 .header-copy { flex: 1; min-width: 0; }
 .header-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; white-space: nowrap; }
 .content-header h2 { margin: 0 0 4px; font-size: 20px; color: var(--color-text); }
@@ -1049,7 +1049,7 @@ onMounted(fetchAll)
 .back-btn { border: none !important; font-weight: 700; border-radius: 999px; }
 .panel-toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
 .plus { font-weight: 800; margin-right: 2px; }
-.toolbar-count { font-size: 13px; color: #475569; font-weight: 700; }
+.toolbar-count { font-size: 13px; color: var(--color-text-muted); font-weight: 700; }
 .toolbar-tip { font-size: 12px; color: var(--color-text-placeholder); }
 .cfg-table { font-size: 13px; border-radius: 12px; overflow: hidden; }
 .cfg-table :deep(td) { padding: 10px 12px; }
@@ -1057,9 +1057,9 @@ onMounted(fetchAll)
 .cfg-table code { background: var(--color-bg-subtle); padding: 2px 7px; border-radius: 5px; font-size: 12px; color: var(--color-primary); }
 .status-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 54px; height: 24px; padding: 0 10px; border-radius: 999px; font-size: 12px; font-weight: 800; }
 .status-badge.ok { background: var(--color-success-bg); color: #15803d; }
-.status-badge.warn { background: var(--color-warning-bg); color: #b45309; }
-.status-badge.danger { background: var(--color-error-bg); color: #b91c1c; }
-.status-badge.off { background: var(--color-bg-subtle); color: #475569; }
+.status-badge.warn { background: var(--color-warning-bg); color: var(--color-warning-text); }
+.status-badge.danger { background: var(--color-error-bg); color: var(--color-error-dark); }
+.status-badge.off { background: var(--color-bg-subtle); color: var(--color-text-muted); }
 .status-badge.neutral { background: #e0f2fe; color: #0369a1; }
 /* 操作列按钮组
    ★ 2026-11-02 修正「部分行只剩删除按钮、编辑按钮消失」：
@@ -1077,10 +1077,10 @@ onMounted(fetchAll)
 .cfg-table :deep(.el-table-fixed-column--right .cell) { white-space: nowrap; overflow: visible; }
 .action-btn.edit { color: var(--color-primary); background: var(--color-primary-bg); }
 .action-btn.del { color: var(--color-error); background: #fff1f2; }
-.action-btn.edit:hover { color: #fff; background: var(--color-primary); }
-.action-btn.del:hover { color: #fff; background: var(--color-error); }
+.action-btn.edit:hover { color: var(--color-white); background: var(--color-primary); }
+.action-btn.del:hover { color: var(--color-white); background: var(--color-error); }
 .pager-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-top: 14px; font-size: 12px; color: var(--color-text-secondary); }
-.import-intro { display: flex; justify-content: space-between; gap: 16px; padding: 14px 16px; border: 1px solid #e0f2fe; border-radius: 14px; background: linear-gradient(135deg,#f0f9ff 0%,#ffffff 100%); margin-bottom: 16px; }
+.import-intro { display: flex; justify-content: space-between; gap: 16px; padding: 14px 16px; border: 1px solid #e0f2fe; border-radius: 14px; background: linear-gradient(135deg,#f0f9ff 0%,var(--color-white) 100%); margin-bottom: 16px; }
 .import-intro h3 { margin: 0 0 6px; font-size: 16px; color: var(--color-text); }
 .import-intro p { margin: 0; color: var(--color-text-secondary); font-size: 13px; line-height: 1.6; }
 .import-alert { margin: 8px 0 14px; border-radius: 10px; }
@@ -1116,7 +1116,7 @@ onMounted(fetchAll)
   margin-bottom: 14px;
   border: 1px solid var(--color-border);
   border-radius: 16px;
-  background: linear-gradient(135deg, var(--color-bg-page) 0%, #ffffff 100%);
+  background: linear-gradient(135deg, var(--color-bg-page) 0%, var(--color-white) 100%);
   box-shadow: 0 1px 4px rgba(15, 23, 42, .04);
 }
 .summary-group { display: flex; flex-direction: column; gap: 8px; min-width: 0; flex: 0 0 auto; }
@@ -1153,7 +1153,7 @@ onMounted(fetchAll)
 .summary-card strong { color: var(--color-primary-active); font-size: 22px; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
 
 /* 告警语义：橙（缺配置）/ 红（绑定异常） */
-.summary-card.warn { border-color: #fde68a; background: #fffbeb; }
+.summary-card.warn { border-color: var(--color-warning-border); background: var(--color-warning-bg-soft); }
 .summary-card.warn strong { color: var(--color-warning-dark); }
 .summary-card.warn:hover { border-color: #fbbf24; }
 .summary-card.danger { border-color: #fecaca; background: #fff1f2; }
@@ -1166,15 +1166,15 @@ onMounted(fetchAll)
 .summary-card.is-clear:hover { border-color: #6ee7b7; }
 .result-title { font-size: 14px; font-weight: 800; color: var(--color-text); margin-bottom: 10px; }
 .result-grid { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 10px; margin-bottom: 12px; }
-.result-grid div { padding: 10px; border-radius: 12px; background: var(--color-bg-page); border: 1px solid #eef2f7; }
+.result-grid div { padding: 10px; border-radius: 12px; background: var(--color-bg-page); border: 1px solid var(--color-bg-hover); }
 .result-grid span { display: block; font-size: 12px; color: var(--color-text-secondary); margin-bottom: 4px; }
 .result-grid strong { color: var(--color-text); font-size: 18px; }
 .result-grid strong.ok { color: var(--color-success); }
 .result-grid strong.danger { color: var(--color-error); }
 .result-list { padding: 10px 12px; border-radius: 12px; margin-top: 10px; font-size: 12px; line-height: 1.6; }
 .result-list p { margin: 4px 0 0; }
-.result-list.warn { background: #fffbeb; color: #92400e; border: 1px solid #fde68a; }
-.result-list.error { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
+.result-list.warn { background: var(--color-warning-bg-soft); color: #92400e; border: 1px solid var(--color-warning-border); }
+.result-list.error { background: #fef2f2; color: var(--color-error-dark); border: 1px solid #fecaca; }
 @media (max-width: 900px) {
   .config-layout { flex-direction: column; }
   .config-sidebar { width: 100%; border-right: none; border-bottom: 1px solid var(--color-border); padding: 12px; }
@@ -1200,8 +1200,8 @@ onMounted(fetchAll)
 }
 
 .tree-tools { display: flex; gap: 8px; margin: 10px 2px 12px; }
-.tree-tools button { flex: 1; border: 1px solid #dbeafe; background: var(--color-primary-bg); color: var(--color-primary-active); border-radius: 999px; padding: 7px 10px; font-size: 12px; font-weight: 800; cursor: pointer; transition: all .15s ease; }
-.tree-tools button:hover { border-color: var(--color-primary); background: #dbeafe; transform: translateY(-1px); box-shadow: 0 6px 14px rgba(37,99,235,.12); }
+.tree-tools button { flex: 1; border: 1px solid var(--color-primary-lighter); background: var(--color-primary-bg); color: var(--color-primary-active); border-radius: 999px; padding: 7px 10px; font-size: 12px; font-weight: 800; cursor: pointer; transition: all .15s ease; }
+.tree-tools button:hover { border-color: var(--color-primary); background: var(--color-primary-lighter); transform: translateY(-1px); box-shadow: 0 6px 14px rgba(37,99,235,.12); }
 .config-tree { margin: 0 2px 14px; padding: 8px 6px; border: 1px solid #e8eef7; border-radius: 16px; background: var(--color-bg-card); max-height: calc(100vh - 360px); min-height: 260px; overflow: auto; box-shadow: inset 0 1px 0 rgba(255,255,255,.8); }
 .config-tree :deep(.el-tree-node__content) { height: auto; min-height: 36px; border-radius: 12px; margin: 2px 0; padding-right: 6px; transition: background .15s ease, box-shadow .15s ease; }
 .config-tree :deep(.el-tree-node__content:hover) { background: #f1f7ff; }
@@ -1209,10 +1209,10 @@ onMounted(fetchAll)
 .config-tree :deep(.el-tree-node__expand-icon) { color: var(--color-text-placeholder); font-size: 13px; }
 .config-tree :deep(.el-tree-node__expand-icon.expanded) { color: var(--color-primary); }
 .tree-node { width: 100%; min-width: 0; display: grid; grid-template-columns: 28px minmax(0,1fr) auto; align-items: center; gap: 8px; padding: 4px 4px 4px 0; }
-.tree-icon { width: 26px; height: 26px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 900; color: var(--color-primary); background: var(--color-primary-bg); border: 1px solid #dbeafe; flex-shrink: 0; }
+.tree-icon { width: 26px; height: 26px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 900; color: var(--color-primary); background: var(--color-primary-bg); border: 1px solid var(--color-primary-lighter); flex-shrink: 0; }
 .tree-node-factory .tree-icon { color: #047857; background: #ecfdf5; border-color: #bbf7d0; }
 .tree-node-line .tree-icon { color: #7c3aed; background: #f5f3ff; border-color: #ddd6fe; }
-.tree-node-workstation .tree-icon { color: var(--color-warning-dark); background: #fffbeb; border-color: #fde68a; }
+.tree-node-workstation .tree-icon { color: var(--color-warning-dark); background: var(--color-warning-bg-soft); border-color: var(--color-warning-border); }
 .tree-node-camera .tree-icon { color: #0891b2; background: #ecfeff; border-color: #bae6fd; }
 .tree-text { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 /* ★ 2026-11-04：改为「完整显示」而非省略号截断。
@@ -1220,10 +1220,10 @@ onMounted(fetchAll)
    现在允许换行完整展示；配合侧栏拖拽调宽，绝大多数情况一行即可放下。 */
 .tree-label { display: block; max-width: 100%; color: #1e293b; font-size: 13px; font-weight: 750; line-height: 1.3; white-space: normal; word-break: break-word; overflow-wrap: anywhere; }
 .tree-meta { color: var(--color-text-placeholder); font-size: 11px; line-height: 1.15; }
-.tree-count { min-width: 24px; height: 20px; padding: 0 7px; display: inline-flex; align-items: center; justify-content: center; gap: 1px; border-radius: 999px; background: var(--color-bg-page); border: 1px solid var(--color-border-strong); color: #475569; font-size: 11px; font-weight: 800; }
+.tree-count { min-width: 24px; height: 20px; padding: 0 7px; display: inline-flex; align-items: center; justify-content: center; gap: 1px; border-radius: 999px; background: var(--color-bg-page); border: 1px solid var(--color-border-strong); color: var(--color-text-muted); font-size: 11px; font-weight: 800; }
 /* ★ 2026-11-04：徽标单位（厂/线/位/机），消除「数字含义不明」导致的误读 */
 .tree-count-unit { font-style: normal; font-size: 10px; font-weight: 700; opacity: 0.75; }
-.config-tree :deep(.el-tree-node.is-current > .el-tree-node__content) .tree-count { background: var(--color-primary); border-color: var(--color-primary); color: #fff; }
+.config-tree :deep(.el-tree-node.is-current > .el-tree-node__content) .tree-count { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-white); }
 .sidebar-tools { margin-top: 12px; padding-top: 12px; border-top: 1px dashed #dbe3ef; }
 .sidebar-tools .nav-item { margin: 0 2px; border-left: none; border-radius: 12px; padding: 10px 12px; }
 .sidebar-tools .nav-item.active { border-left: none; background: var(--color-primary-bg); box-shadow: inset 3px 0 0 var(--color-primary); }

@@ -282,7 +282,7 @@ onMounted(() => {
   align-items: center;
   margin-bottom: 16px;
 }
-.page-header h2 { margin: 0; font-size: 18px; color: #1a1a2e; }
+.page-header h2 { margin: 0; font-size: 18px; color: var(--color-chart-ink); }
 .filter-card { margin-bottom: 16px; }
 .table-card { margin-bottom: 16px; }
 .pagination-wrap { margin-top: 14px; display: flex; justify-content: flex-end; }

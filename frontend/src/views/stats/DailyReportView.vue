@@ -885,7 +885,7 @@ onMounted(() => {
   font-size: 13px; cursor: pointer; transition: all .15s;
 }
 .scope-tab:hover { border-color: var(--color-border-hover); color: var(--color-primary); }
-.scope-tab.active { background: var(--color-primary); border-color: var(--color-primary); color: #fff; font-weight: 600; }
+.scope-tab.active { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-white); font-weight: 600; }
 .scope-actions { display: flex; gap: 8px; }
 /* 多选产线：右上角计数 + 下方口径说明（合并 ≠ 取某一条代表） */
 .scope-multi-tip {
@@ -936,20 +936,20 @@ onMounted(() => {
 .day-sub { font-size: 11px; color: var(--color-text-secondary); }
 .day-empty { font-size: 11px; color: var(--color-text-placeholder); margin-top: 6px; }
 .today-dot {
-  position: absolute; top: 4px; right: 6px; font-size: 10px; color: #fff;
+  position: absolute; top: 4px; right: 6px; font-size: 10px; color: var(--color-white);
   background: var(--color-primary); border-radius: 8px; padding: 0 4px; line-height: 14px;
 }
 /* 最佳/最差角标：仅历史日标记，今天不参与（后端已排除） */
 .day-badge {
   position: absolute; top: 4px; left: 6px; font-size: 10px; line-height: 14px;
-  border-radius: 3px; padding: 0 4px; color: #fff;
+  border-radius: 3px; padding: 0 4px; color: var(--color-white);
 }
-.day-badge.best { background: var(--color-success, #16a34a); }
+.day-badge.best { background: var(--color-success, var(--color-success)); }
 .day-badge.worst { background: var(--color-error); }
 /* 日环比：缺陷量上升用红、下降用绿（缺陷语义，非涨跌语义） */
 .day-dod { font-size: 11px; font-weight: 600; margin-top: 1px; }
 .day-dod.up { color: var(--color-error); }
-.day-dod.down { color: var(--color-success, #16a34a); }
+.day-dod.down { color: var(--color-success, var(--color-success)); }
 .day-dod.flat { color: var(--color-text-secondary); }
 /* 超标：叠加在分位色阶上的绝对目标判断，用下划线+角标区分于「相对分位异常」 */
 .day-cell.over { outline: 2px solid var(--color-error); outline-offset: -2px; }
@@ -993,9 +993,9 @@ onMounted(() => {
 .verdict.gray { background: var(--color-bg-subtle); border-color: var(--color-border); }
 .verdict.gray .verdict-dot { background: var(--color-text-placeholder); }
 .verdict.gray .verdict-label { color: var(--color-text-secondary); }
-.verdict.green { background: color-mix(in srgb, var(--color-success, #16a34a) 8%, var(--color-bg-card)); border-color: color-mix(in srgb, var(--color-success, #16a34a) 30%, var(--color-bg-card)); }
-.verdict.green .verdict-dot { background: var(--color-success, #16a34a); }
-.verdict.green .verdict-label { color: var(--color-success, #16a34a); }
+.verdict.green { background: color-mix(in srgb, var(--color-success, var(--color-success)) 8%, var(--color-bg-card)); border-color: color-mix(in srgb, var(--color-success, var(--color-success)) 30%, var(--color-bg-card)); }
+.verdict.green .verdict-dot { background: var(--color-success, var(--color-success)); }
+.verdict.green .verdict-label { color: var(--color-success, var(--color-success)); }
 .verdict.yellow { background: color-mix(in srgb, var(--color-warning) 10%, var(--color-bg-card)); border-color: color-mix(in srgb, var(--color-warning) 32%, var(--color-bg-card)); }
 .verdict.yellow .verdict-dot { background: var(--color-warning); }
 .verdict.yellow .verdict-label { color: var(--color-warning-dark); }

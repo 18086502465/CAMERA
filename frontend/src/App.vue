@@ -13,6 +13,6 @@ import LicenseNotice from './components/LicenseNotice.vue'
 body {
   font-family: 'Microsoft YaHei', 'PingFang SC', sans-serif;
   background: #f0f2f5;
-  color: #1a1a2e;
+  color: var(--color-chart-ink);
 }
 </style>

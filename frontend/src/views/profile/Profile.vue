@@ -80,7 +80,7 @@ onMounted(() => {
 .page-header {
   margin-bottom: 16px;
 }
-.page-header h2 { margin: 0; font-size: 18px; color: #1a1a2e; }
+.page-header h2 { margin: 0; font-size: 18px; color: var(--color-chart-ink); }
 .profile-card { margin-bottom: 16px; }
 .avatar-section {
   display: flex;
@@ -89,7 +89,7 @@ onMounted(() => {
   gap: 10px;
   padding: 16px 0 20px;
 }
-.avatar-section h3 { margin: 0; font-size: 18px; color: #1a1a2e; }
-.profile-avatar { background: #409eff; color: #fff; font-size: 36px; }
+.avatar-section h3 { margin: 0; font-size: 18px; color: var(--color-chart-ink); }
+.profile-avatar { background: #409eff; color: var(--color-white); font-size: 36px; }
 .user-factory { font-size: 13px; color: #909399; margin: 4px 0 0; }
 </style>

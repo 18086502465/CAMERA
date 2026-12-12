@@ -106,4 +106,38 @@
   --el-text-color-secondary: var(--color-text-secondary);
   --el-text-color-placeholder: var(--color-text-placeholder);
   --el-text-color-disabled: var(--color-text-disabled);
+
+  /* =========================================================
+     2026-12-12 补充：页面高频硬编码色的令牌化
+     =========================================================
+     来源：全站 528 处硬编码色值统计，取出现 ≥6 次的 Tailwind slate/blue
+     系颜色。**新增变量的值与原硬编码逐字相同** —— 替换后视觉零变化，
+     这是本次收敛的硬约束（`docs/规范-前端分层职责.md` §6）。
+
+     刻意**不**收录的：Element Plus 默认色（#409eff / #67c23a / #e6a23c /
+     #f56c6c / #909399）。它们属于 Element 生态的既定值，与 --color-* 的
+     Tailwind 值并不相等（如 #e6a23c vs #f59e0b），映射会改变视觉；
+     散落在组件样式里保持原样更安全。
+     ========================================================= */
+
+  /* 纯白（深色底上的白字、纯白卡片面） */
+  --color-white: #ffffff;
+
+  /* 蓝色阶（主色系深化：底 → 边） */
+  --color-primary-lighter: #dbeafe;
+  --color-primary-light: #bfdbfe;
+
+  /* 中性灰阶补充（slate-600 / slate-300 / 列表悬停底） */
+  --color-text-muted: #475569;
+  --color-border-light: #cbd5e1;
+  --color-bg-hover: #eef2f7;
+
+  /* 语义色阶深化（深色文字 + 浅底 + 浅边） */
+  --color-error-dark: #b91c1c;
+  --color-warning-text: #b45309;
+  --color-warning-bg-soft: #fffbeb;
+  --color-warning-border: #fde68a;
+
+  /* 图表专用深色（ECharts 轴标签/标题，非页面文本色） */
+  --color-chart-ink: #1a1a2e;
 }

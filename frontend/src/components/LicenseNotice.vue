@@ -124,7 +124,7 @@ onBeforeUnmount(() => {
 }
 .lic-card {
   pointer-events: auto;
-  background: #fff;
+  background: var(--color-white);
   border: 1px solid var(--el-color-danger-light-5, #f89898);
   border-left: 4px solid var(--el-color-danger, #f56c6c);
   border-radius: 8px;
