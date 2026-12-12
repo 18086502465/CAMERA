@@ -107,3 +107,8 @@ installer/templates/offline.env
 # *.ref/ = 现场材料的引用副本（分析用，结论写进 docs/archive/ 即可）
 .sheet-materials/
 *.ref/
+
+# ---- 架构改造期的视觉回归截图（按需重采，不进仓库）----
+# 用法见 docs/scripts/snapshot_pages.cjs；基线图约 1MB/页，实时生成即可
+shots-before/
+shots-after*/
