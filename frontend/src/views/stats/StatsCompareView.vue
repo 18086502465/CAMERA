@@ -71,7 +71,7 @@
               :title="o.name"
               @click="toggleObject(o.id)"
             >
-              <i class="dot" :style="{ background: state.objectIds.includes(o.id) ? '#fff' : palette(i) }"></i>
+              <i class="dot" :style="{ background: state.objectIds.includes(o.id) ? 'var(--color-white)' : palette(i) }"></i>
               {{ o.name }}
             </span>
           </div>

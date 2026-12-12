@@ -16,10 +16,10 @@
       style="margin-bottom: 16px"
     />
     <div class="kpi-row">
-      <div class="kpi-card"><span class="kpi-label">总缺陷数</span><span class="kpi-value" style="color:#ef4444">{{ kpiData.total }}</span></div>
-      <div class="kpi-card"><span class="kpi-label">高危</span><span class="kpi-value" style="color:#dc2626">{{ kpiData.severe }}</span></div>
-      <div class="kpi-card"><span class="kpi-label">中危</span><span class="kpi-value" style="color:#f59e0b">{{ kpiData.major }}</span></div>
-      <div class="kpi-card"><span class="kpi-label">低危</span><span class="kpi-value" style="color:#3b82f6">{{ kpiData.minor }}</span></div>
+      <div class="kpi-card"><span class="kpi-label">总缺陷数</span><span class="kpi-value" style="color:var(--color-error-light)">{{ kpiData.total }}</span></div>
+      <div class="kpi-card"><span class="kpi-label">高危</span><span class="kpi-value" style="color:var(--color-error)">{{ kpiData.severe }}</span></div>
+      <div class="kpi-card"><span class="kpi-label">中危</span><span class="kpi-value" style="color:var(--color-warning)">{{ kpiData.major }}</span></div>
+      <div class="kpi-card"><span class="kpi-label">低危</span><span class="kpi-value" style="color:var(--color-primary-hover)">{{ kpiData.minor }}</span></div>
     </div>
     <!-- Filter Bar -->
     <div class="filter-bar" style="margin-bottom:12px;display:flex;gap:10px;flex-wrap:wrap">

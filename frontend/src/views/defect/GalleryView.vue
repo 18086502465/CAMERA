@@ -30,7 +30,7 @@
         <div class="grid-info">
           <span class="gi-type">{{ img.type }}</span>
           <el-tag :type="img.severity==='严重'?'danger':img.severity==='重大'?'warning':'info'" size="small">{{ img.severity }}</el-tag>
-          <span style="font-size:11px;color:#909399">{{ img.time }}</span>
+          <span style="font-size:11px;color:var(--color-text-tertiary)">{{ img.time }}</span>
         </div>
       </div>
     </div>
@@ -50,7 +50,7 @@
     <!-- 图片预览 -->
     <el-dialog v-model="previewVisible" title="缺陷详情" width="720px" :close-on-click-modal="false">
       <div v-if="previewData" style="text-align:center">
-        <div style="width:100%;height:380px;background:#0f172a;display:flex;align-items:center;justify-content:center;border-radius:8px;margin-bottom:12px;overflow:hidden">
+        <div style="width:100%;height:380px;background:var(--color-viewer-bg);display:flex;align-items:center;justify-content:center;border-radius:8px;margin-bottom:12px;overflow:hidden">
           <img v-if="previewData.imageUrl" :src="previewData.imageUrl" :alt="previewData.type"
                style="max-width:100%;max-height:100%;object-fit:contain" @error="onImgError($event)" />
           <span v-else style="font-size:72px;opacity:0.5">📷</span>

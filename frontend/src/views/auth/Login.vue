@@ -106,7 +106,7 @@ const handleLogin = async () => {
 </script>
 
 <style scoped>
-.login-page { min-height: 100vh; display: flex; align-items: center; justify-content: center; background: linear-gradient(135deg, var(--color-text) 0%, #1e3a8a 50%, #172554 100%); position: relative; overflow: hidden; }
+.login-page { min-height: 100vh; display: flex; align-items: center; justify-content: center; background: linear-gradient(135deg, var(--color-text) 0%, var(--color-primary-darker) 50%, #172554 100%); position: relative; overflow: hidden; }
 .login-page::before { content:''; position:absolute; top:-50%; left:-50%; width:200%; height:200%; background: radial-gradient(circle at 30% 40%, rgba(59,130,246,.08) 0%, transparent 50%), radial-gradient(circle at 70% 60%, rgba(37,99,235,.06) 0%, transparent 50%); animation: bgFloat 20s ease-in-out infinite; }
 @keyframes bgFloat { 0%,100% { transform:translate(0,0) rotate(0deg) } 33% { transform:translate(2%,-1%) rotate(1deg) } 66% { transform:translate(-1%,2%) rotate(-1deg) } }
 .login-container { background: rgba(255,255,255,.98); border-radius: 20px; padding: 48px 40px; width: 420px; max-width: 90vw; box-shadow: 0 25px 60px rgba(0,0,0,.35); position: relative; z-index: 1; animation: slideUp .5s ease-out; }

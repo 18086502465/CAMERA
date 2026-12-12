@@ -70,7 +70,7 @@
       highlight-current-row
       empty-text="暂无操作日志"
       class="log-table"
-      :header-cell-style="{ background: '#f8fafc', color: '#475569', fontWeight: 700 }"
+      :header-cell-style="{ background: 'var(--color-bg-page)', color: 'var(--color-text-muted)', fontWeight: 700 }"
     >
       <el-table-column type="index" label="#" width="56" :index="tableIndex" />
       <el-table-column prop="operationTime" label="操作时间" width="170" />

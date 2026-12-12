@@ -126,7 +126,7 @@ onBeforeUnmount(() => {
   pointer-events: auto;
   background: var(--color-white);
   border: 1px solid var(--el-color-danger-light-5, #f89898);
-  border-left: 4px solid var(--el-color-danger, #f56c6c);
+  border-left: 4px solid var(--el-color-danger, var(--color-error-element));
   border-radius: 8px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
   padding: 14px 16px;
@@ -134,10 +134,10 @@ onBeforeUnmount(() => {
 .lic-card.is-missing { border-left-color: var(--el-color-warning, #e6a23c); }
 .lic-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .lic-icon { font-size: 20px; line-height: 1; }
-.lic-title { font-size: 15px; font-weight: 700; color: var(--el-color-danger, #f56c6c); }
+.lic-title { font-size: 15px; font-weight: 700; color: var(--el-color-danger, var(--color-error-element)); }
 .lic-card.is-missing .lic-title { color: var(--el-color-warning, #e6a23c); }
 .lic-msg { font-size: 13px; color: var(--el-text-color-regular, #606266); line-height: 1.6; }
-.lic-sub { font-size: 12px; color: var(--el-text-color-secondary, #909399); line-height: 1.7; margin: 6px 0 10px; }
+.lic-sub { font-size: 12px; color: var(--el-text-color-secondary, var(--color-text-tertiary)); line-height: 1.7; margin: 6px 0 10px; }
 .lic-actions { display: flex; gap: 8px; justify-content: flex-end; }
 
 .lic-fade-enter-active, .lic-fade-leave-active { transition: opacity 0.2s, transform 0.2s; }

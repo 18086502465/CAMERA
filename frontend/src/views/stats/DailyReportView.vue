@@ -383,7 +383,7 @@ onMounted(() => {
 /* 多选产线：右上角计数 + 下方口径说明（合并 ≠ 取某一条代表） */
 .scope-multi-tip {
   font-size: 12px; font-weight: 600; color: var(--color-primary);
-  background: var(--color-primary-light-9, #ecf5ff); border-radius: 12px; padding: 3px 10px;
+  background: var(--color-primary-light-9); border-radius: 12px; padding: 3px 10px;
 }
 .scope-note {
   margin-top: -6px; font-size: 12px; line-height: 1.6; color: var(--color-text-secondary);

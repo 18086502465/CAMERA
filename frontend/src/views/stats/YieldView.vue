@@ -16,10 +16,10 @@
       style="margin-bottom: 16px"
     />
     <div class="kpi-row">
-      <div class="kpi-card"><span class="kpi-label">综合良率</span><span class="kpi-value" style="color:#22c55e">{{ kpiData.overall }}%</span></div>
-      <div class="kpi-card"><span class="kpi-label">白班良率</span><span class="kpi-value" style="color:#3b82f6">{{ formatKpiPercent(kpiData.day) }}</span></div>
-      <div class="kpi-card"><span class="kpi-label">夜班良率</span><span class="kpi-value" style="color:#1e3a8a">{{ formatKpiPercent(kpiData.night) }}</span></div>
-      <div class="kpi-card"><span class="kpi-label">最佳工位</span><span class="kpi-value" style="color:#f59e0b">{{ kpiData.best || '-' }}</span></div>
+      <div class="kpi-card"><span class="kpi-label">综合良率</span><span class="kpi-value" style="color:var(--color-success-light)">{{ kpiData.overall }}%</span></div>
+      <div class="kpi-card"><span class="kpi-label">白班良率</span><span class="kpi-value" style="color:var(--color-primary-hover)">{{ formatKpiPercent(kpiData.day) }}</span></div>
+      <div class="kpi-card"><span class="kpi-label">夜班良率</span><span class="kpi-value" style="color:var(--color-primary-darker)">{{ formatKpiPercent(kpiData.night) }}</span></div>
+      <div class="kpi-card"><span class="kpi-label">最佳工位</span><span class="kpi-value" style="color:var(--color-warning)">{{ kpiData.best || '-' }}</span></div>
     </div>
     <!-- Filter Bar -->
     <div class="filter-bar" style="margin-bottom:16px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
@@ -47,7 +47,7 @@
         <el-table :data="detailTable" stripe size="default" max-height="340" class="data-table">
           <el-table-column prop="time" label="时间段" width="140" /><el-table-column prop="total" label="总数" width="70" />
           <el-table-column prop="ok" label="OK" width="60" /><el-table-column prop="ng" label="NG" width="60" />
-          <el-table-column label="良率" width="80"><template #default="{row}"><span :style="{ color: row.yield >= 97 ? '#22c55e' : row.yield >= 94 ? '#f59e0b' : '#ef4444', fontWeight: 600 }">{{ row.yield }}%</span></template></el-table-column>
+          <el-table-column label="良率" width="80"><template #default="{row}"><span :style="{ color: row.yield >= 97 ? 'var(--color-success-light)' : row.yield >= 94 ? 'var(--color-warning)' : 'var(--color-error-light)', fontWeight: 600 }">{{ row.yield }}%</span></template></el-table-column>
         </el-table>
       </div></div>
     </div>

@@ -61,7 +61,7 @@
             >
               处理
             </el-button>
-            <span v-else style="color: #67c23a; font-size: 12px;">已处理</span>
+            <span v-else style="color: var(--color-success-element); font-size: 12px;">已处理</span>
           </template>
         </el-table-column>
       </el-table>

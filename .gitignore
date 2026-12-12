@@ -112,3 +112,4 @@ installer/templates/offline.env
 # 用法见 docs/scripts/snapshot_pages.cjs；基线图约 1MB/页，实时生成即可
 shots-before/
 shots-after*/
+shots-head*/

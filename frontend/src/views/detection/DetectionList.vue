@@ -79,7 +79,7 @@
         <el-table-column label="OK" width="80" align="right">
           <template #default="{ row }">
             <!-- 该通道无良品样本，OK 数不可计算 → 显示「—」而非 0 -->
-            <span v-if="row.okCount == null" style="color: #94a3b8">—</span>
+            <span v-if="row.okCount == null" style="color: var(--color-text-placeholder)">—</span>
             <span v-else>{{ row.okCount }}</span>
           </template>
         </el-table-column>
@@ -92,11 +92,11 @@
               content="当前数据源只上报缺陷图片，没有良品样本，良率无法计算"
               placement="top"
             >
-              <span style="color: #94a3b8">—</span>
+              <span style="color: var(--color-text-placeholder)">—</span>
             </el-tooltip>
             <span
               v-else
-              :style="{ color: row.totalCount > 0 && (row.okCount / row.totalCount) >= 0.95 ? '#67c23a' : '#f56c6c' }"
+              :style="{ color: row.totalCount > 0 && (row.okCount / row.totalCount) >= 0.95 ? 'var(--color-success-element)' : 'var(--color-error-element)' }"
             >
               {{ row.totalCount > 0 ? ((row.okCount / row.totalCount) * 100).toFixed(1) : '0.0' }}%
             </span>
@@ -105,7 +105,7 @@
         <el-table-column prop="incrementalTotal" label="增量总数" width="100" align="right" />
         <el-table-column label="增量OK" width="100" align="right">
           <template #default="{ row }">
-            <span v-if="row.incrementalOk == null" style="color: #94a3b8">—</span>
+            <span v-if="row.incrementalOk == null" style="color: var(--color-text-placeholder)">—</span>
             <span v-else>{{ row.incrementalOk }}</span>
           </template>
         </el-table-column>

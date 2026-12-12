@@ -141,6 +141,35 @@
   /* 图表专用深色（ECharts 轴标签/标题，非页面文本色） */
   --color-chart-ink: #1a1a2e;
 
+  /* ===== 2026-12-12 第三批：模板内联样式的令牌化 =====
+     模板 `style="color:#xxx"` / `:style="{ color: '#xxx' }"` 里的色值，
+     ESLint 只解析 <script>，管不到模板，因此单独补齐。
+     取值与原内联值逐字相同，零视觉变更。 */
+  /* 次级说明文字（比 --color-text-secondary 更淡，Element info 灰） */
+  --color-text-tertiary: #909399;
+  /* 更深一档的蓝（夜班良率等强对比数值） */
+  --color-primary-darker: #1e3a8a;
+  /* 图片查看器深底（与 --color-text 同值但语义不同：
+     此处是"画布背景"，文字色调整时不应跟着变） */
+  --color-viewer-bg: #0f172a;
+  /* 空状态提示文字（比次级说明更淡，历史值 #999） */
+  --color-text-empty: #999;
+
+  /* ===== 2026-12-12 第三批附：Element 生态色的显式登记 =====
+     这三个值来自 Element Plus 的默认语义色，与 --color-* 的 Tailwind 值
+     **不相等**（#67c23a vs #16a34a、#f56c6c vs #dc2626、#c0c4cc vs #94a3b8）。
+     模板里原本直接写 hex，与 el-tag / el-message 的配色保持一致；
+     为了「值逐字不变」又能被守护规则覆盖，单列为 -element 后缀的令牌。
+     它们不参与品牌表达，新增代码请优先用 --color-success / --color-error。 */
+  --color-success-element: #67c23a;
+  --color-error-element: #f56c6c;
+  --color-text-placeholder-element: #c0c4cc;
+
+  /* 主色浅底（历史遗留引用，原写法是 var(--color-primary-light-9, #ecf5ff)
+     但该变量从未定义 → 一直取兜底值。此处按**实际渲染值**补定义，
+     行为不变，只把「事实上的颜色」变成「声明的颜色」。 */
+  --color-primary-light-9: #ecf5ff;
+
   /* ===== 2026-12-12 第二批：状态卡/树节点的浅底与深字 =====
      来源是 Tailwind green/red/amber/sky 色阶的成对用法
      （浅底 + 深字 + 浅边三件套）。同样逐字相等，零视觉变更。

@@ -91,5 +91,5 @@ onMounted(() => {
 }
 .avatar-section h3 { margin: 0; font-size: 18px; color: var(--color-chart-ink); }
 .profile-avatar { background: #409eff; color: var(--color-white); font-size: 36px; }
-.user-factory { font-size: 13px; color: #909399; margin: 4px 0 0; }
+.user-factory { font-size: 13px; color: var(--color-text-tertiary); margin: 4px 0 0; }
 </style>

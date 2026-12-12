@@ -32,7 +32,7 @@
       border
       v-loading="loading"
       class="tab-table"
-      :header-cell-style="{ background: '#f8fafc', color: '#475569', fontWeight: 700 }"
+      :header-cell-style="{ background: 'var(--color-bg-page)', color: 'var(--color-text-muted)', fontWeight: 700 }"
     >
       <el-table-column type="index" label="#" width="52" />
       <el-table-column label="页签" min-width="190">

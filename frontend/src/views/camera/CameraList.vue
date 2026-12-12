@@ -90,9 +90,9 @@
               @click="openGallery(row)"
             >
               <img :src="row.latestImagePath" style="width:100%;height:100%;object-fit:cover" />
-              <span style="position:absolute;bottom:2px;right:4px;background:rgba(0,0,0,0.6);color:#fff;font-size:10px;padding:0 4px;border-radius:2px">🖼</span>
+              <span style="position:absolute;bottom:2px;right:4px;background:rgba(0,0,0,0.6);color:var(--color-white);font-size:10px;padding:0 4px;border-radius:2px">🖼</span>
             </div>
-            <span v-else style="color:#c0c4cc;font-size:12px">暂无</span>
+            <span v-else style="color:var(--color-text-placeholder-element);font-size:12px">暂无</span>
           </template>
         </el-table-column>
         <el-table-column prop="recognizeCount" label="识别总数" width="100" align="right" sortable />
@@ -139,7 +139,7 @@
           preview-teleported
         />
       </div>
-      <div v-else style="text-align:center;padding:40px;color:#999">暂无图片</div>
+      <div v-else style="text-align:center;padding:40px;color:var(--color-text-empty)">暂无图片</div>
     </el-dialog>
   </div>
 </template>

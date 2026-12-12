@@ -243,7 +243,7 @@ onMounted(() => loadFactories())
   text-align: center;
   margin-top: 20px;
   font-size: 14px;
-  color: #909399;
+  color: var(--color-text-tertiary);
 }
 
 .auth-footer a {

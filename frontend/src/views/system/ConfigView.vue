@@ -157,7 +157,7 @@
             border
             class="cfg-table"
             v-loading="listLoading"
-            :header-cell-style="{ background: '#f8fafc', color: '#475569', fontWeight: 700 }"
+            :header-cell-style="{ background: 'var(--color-bg-page)', color: 'var(--color-text-muted)', fontWeight: 700 }"
           >
             <el-table-column type="index" label="#" width="56" :index="tableIndex" />
 

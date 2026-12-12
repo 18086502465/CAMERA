@@ -2,7 +2,7 @@
   <div class="page camera-detail">
     <el-button @click="$router.back()" :icon="'ArrowLeft'" style="margin-bottom:16px">返回</el-button>
     <h2>📷 {{ camera.name }}</h2>
-    <p style="color:#909399;margin-bottom:16px">{{ camera.station }} · {{ camera.line }}</p>
+    <p style="color:var(--color-text-tertiary);margin-bottom:16px">{{ camera.station }} · {{ camera.line }}</p>
 
     <!-- 状态 + 硬件参数 -->
     <el-row :gutter="16">
@@ -37,7 +37,7 @@
           <div class="recent-grid">
             <div v-for="(img, i) in camera.recentImages" :key="i" class="recent-item" @click="previewVisible = true">
               <div class="recent-placeholder">📷</div>
-              <span style="font-size:11px;color:#909399">{{ img.time }}</span>
+              <span style="font-size:11px;color:var(--color-text-tertiary)">{{ img.time }}</span>
             </div>
           </div>
         </el-card>
@@ -135,7 +135,7 @@ onMounted(async () => { await fetchCamera(); await nextTick(); initChart() })
 .camera-detail { max-width: 1200px; margin: 0 auto; padding: 20px 16px; }
 .status-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
 .status-item { text-align: center; }
-.s-label { display: block; font-size: 12px; color: #909399; margin-bottom: 4px; }
+.s-label { display: block; font-size: 12px; color: var(--color-text-tertiary); margin-bottom: 4px; }
 .s-val { display: block; font-size: 22px; font-weight: 700; color: var(--color-chart-ink); }
 .recent-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .recent-item { cursor: pointer; text-align: center; }

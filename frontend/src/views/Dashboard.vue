@@ -395,7 +395,7 @@ watch(linePageSize, () => { linePageNo.value = 1 })
 .panel { background: var(--color-bg-card); border-radius: 12px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
 .main-line-panel { margin-bottom: 20px; }
 .panel-head { padding: 16px 20px; font-size: 16px; font-weight: 700; color: var(--color-neutral-800); border-bottom: 1px solid var(--color-neutral-200); display: flex; align-items: center; gap: 8px; }
-.head-sub { font-weight: 400; font-size: 12px; color: #999; }
+.head-sub { font-weight: 400; font-size: 12px; color: var(--color-text-empty); }
 .panel-body { padding: 16px 20px; }
 .p0 { padding: 0; }
 .pager-wrap { padding: 12px; display: flex; justify-content: center; }

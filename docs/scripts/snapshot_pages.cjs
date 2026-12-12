@@ -32,6 +32,10 @@ const PAGES = [
   ['/exceptions', 'exception-center'],
   ['/stats/yield', 'yield'],
   ['/stats/defects', 'defects'],
+  // 2026-12-12 补：这三页有模板内联色值改动，原先不在基线里，覆盖不到
+  ['/detection', 'detection-list'],
+  ['/anomaly', 'anomaly-list'],
+  ['/defects/gallery', 'defect-gallery'],
   ['/cameras', 'camera-list'],
   ['/camera-status', 'camera-status'],
   ['/operation-logs', 'operation-log']
