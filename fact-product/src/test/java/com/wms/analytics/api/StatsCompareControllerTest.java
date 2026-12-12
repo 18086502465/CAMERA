@@ -33,12 +33,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class StatsCompareControllerTest {
 
-    /** query 的参数签名：8 个 String + Integer + 2 个 String。 */
+    /** query 的参数签名：9 个 String + Integer + 2 个 String + metrics（2026-12-11 多指标）。 */
     private static Method queryMethod() throws Exception {
         return StatsCompareController.class.getMethod("query",
                 String.class, String.class, String.class, String.class, String.class,
                 String.class, String.class, String.class, Integer.class,
-                String.class, String.class);
+                String.class, String.class, String.class);
     }
 
     /** 依赖传 null：参数校验分支都在访问 repository 之前抛错（顺序已被测试锁死）。 */
@@ -51,7 +51,15 @@ class StatsCompareControllerTest {
                                       String start, String end) throws Exception {
         Method m = queryMethod();
         return new ResultVOStub(m.invoke(newController(), metric, dimension, objectIds, defectTypes,
-                "TYPE", granularity, start, end, null, null, null));
+                "TYPE", granularity, start, end, null, null, null, null));
+    }
+
+    /** 直接调私有解析方法 —— 多指标校验分支全在这里，不必绕过 repository。 */
+    @SuppressWarnings("unchecked")
+    private static java.util.List<String> parseMetrics(String metricsCsv, String metric) throws Exception {
+        Method m = StatsCompareController.class.getDeclaredMethod("parseMetrics", String.class, String.class);
+        m.setAccessible(true);
+        return (java.util.List<String>) m.invoke(newController(), metricsCsv, metric);
     }
 
     /** 只需要知道「抛没抛」，不关心返回体。 */
@@ -99,13 +107,15 @@ class StatsCompareControllerTest {
     }
 
     @Test
-    @DisplayName("桶数超粒度上限必须硬拒绝 —— 返回一张挤成一团的图比报错更糟")
+    @DisplayName("桶数超粒度上限必须硬拒绝，且提示里要给出可执行的建议粒度")
     void rejectsTooManyBuckets() {
-        // 日粒度上限 31 桶，跨 60 天必超
+        // 日粒度上限 92 桶（2026-12-12 从 31 放宽到一季度），跨 150 天必超
         Exception ex = assertThrows(Exception.class, () ->
-                query("DETECT", "LINE", "1", null, "DAY", "2026-10-01", "2026-12-05"));
-        assertTrue(rootCause(ex).getMessage().contains("时间桶"),
-                "实际：" + rootCause(ex).getMessage());
+                query("DETECT", "LINE", "1", null, "DAY", "2026-07-01", "2026-12-05"));
+        String msg = rootCause(ex).getMessage();
+        assertTrue(msg.contains("时间桶"), "实际：" + msg);
+        // 光说「超了」没用，必须告诉用户改选哪个粒度
+        assertTrue(msg.contains("建议改用"), "实际：" + msg);
     }
 
     @Test
@@ -251,8 +261,85 @@ class StatsCompareControllerTest {
                 "不得同时标注 @PostMapping");
     }
 
-    private static Throwable rootCause(Throwable t) {
-        Throwable cur = t;
+    @Test
+    @DisplayName("工位 / 相机显示名必须带产线前缀 —— 现场不同产线存在同名工位，只给工位名无法区分")
+    void stationAndCameraNamesCarryLinePrefix() throws Exception {
+        String repo = new String(Files.readAllBytes(Paths.get(
+                "src/main/java/com/wms/analytics/infra/repository/StatsCompareRepository.java")),
+                StandardCharsets.UTF_8);
+        assertTrue(repo.contains("LEFT JOIN dim_production_line l ON l.line_id = w.line_id"),
+                "工位名称必须 JOIN 产线表取产线名");
+        assertTrue(repo.contains("LEFT JOIN dim_production_line l ON l.line_id = c.line_id"),
+                "相机名称必须 JOIN 产线表取产线名");
+        assertTrue(repo.contains("lineName + \" / \" + name"),
+                "工位显示名必须是「产线 / 工位」");
+        // 产线名在 Java 侧拼接：SQL 里出现 CONCAT 拼产线名容易被 Druid wall 判为可疑拼接
+        assertFalse(repo.contains("CONCAT(l.line_name"),
+                "产线前缀必须在 Java 侧拼接，不要在 SQL 里 CONCAT");
+    }
+
+    @Test
+    @DisplayName("统计维度多选：默认单指标兼容，最多 3 个，缺陷类型不可混选")
+    void metricsParameterSupportsMultiSelect() throws Exception {
+        // 旧参数 metric 单独给 → 单指标
+        assertEquals(java.util.Arrays.asList("DETECT"), parseMetrics(null, "DETECT"));
+        // 新参数优先，且自动去重
+        assertEquals(java.util.Arrays.asList("DETECT", "DEFECT"), parseMetrics("DETECT,DEFECT", "NG_RATE"));
+        assertEquals(java.util.Arrays.asList("DETECT", "DEFECT"),
+                parseMetrics(" detect , DEFECT , DETECT ", null));
+        // 空值必须报错，不能静默回落成某个默认指标
+        assertTrue(rootCause(assertThrows(Exception.class, () -> parseMetrics(null, null)))
+                .getMessage().contains("至少选择 1 个统计维度"));
+        // 超过 3 个硬拒绝
+        assertTrue(rootCause(assertThrows(Exception.class,
+                () -> parseMetrics("DETECT,DEFECT,OK,IMAGE", null)))
+                .getMessage().contains("最多同时选 3 个"));
+        // 缺陷类型是构成口径，不能与数量/比率混选
+        assertTrue(rootCause(assertThrows(Exception.class,
+                () -> parseMetrics("DEFECT_TYPE,DETECT", null)))
+                .getMessage().contains("不能与其他统计维度同时选择"));
+        // 未知指标照旧报错
+        assertTrue(rootCause(assertThrows(Exception.class,
+                () -> parseMetrics("YIELD", null)))
+                .getMessage().contains("未知指标"));
+    }
+
+    @Test
+    @DisplayName("新增指标取值：良品/缺陷图/缺陷率/缺陷密度 都由同一五元组算出，分母 0 留空")
+    void newMetricsComputeFromSameAggregate() throws Exception {
+        Method m = StatsCompareController.class.getDeclaredMethod("metricValue", String.class, long[].class);
+        m.setAccessible(true);
+        // [detect, ok, ng, defect, image]
+        long[] agg = {1000L, 850L, 150L, 400L, 120L};
+
+        assertEquals(850.0, (Double) m.invoke(null, "OK", agg));
+        assertEquals(400.0, (Double) m.invoke(null, "DEFECT", agg));
+        assertEquals(120.0, (Double) m.invoke(null, "IMAGE", agg));
+        assertEquals(15.0, (Double) m.invoke(null, "NG_RATE", agg));
+        assertEquals(40.0, (Double) m.invoke(null, "DEFECT_RATE", agg), "缺陷率 = 400/1000");
+        assertEquals(3.33, (Double) m.invoke(null, "DEFECT_DENSITY", agg), "密度 = 400/120");
+        // 分母为 0 的三种比率都必须留空，不能记 0
+        long[] zero = {0L, 0L, 0L, 5L, 0L};
+        assertNull(m.invoke(null, "NG_RATE", zero));
+        assertNull(m.invoke(null, "DEFECT_RATE", zero));
+        assertNull(m.invoke(null, "DEFECT_DENSITY", zero));
+    }
+
+    @Test
+    @DisplayName("多指标共用一个 SQL：buildSeries 不能按指标重复查库，只能按指标投影")
+    void multiMetricSharesOneQuery() throws Exception {
+        String src = new String(Files.readAllBytes(Paths.get(
+                "src/main/java/com/wms/analytics/api/StatsCompareController.java")),
+                StandardCharsets.UTF_8);
+        // 指标全部由 metricValue 从五元组投影，禁止在循环里再查一次库
+        assertTrue(src.contains("for (String metric : metricCodes)"), "多指标必须在同一份行集上循环投影");
+        assertTrue(src.contains("metricValue(metric"), "指标取值必须统一走 metricValue");
+        assertTrue(src.contains("new long[5]"), "五元组必须同时容纳 detect/ok/ng/defect/image");
+        // 多指标时图例要带指标前缀，否则两条不同量纲的线同名无法区分
+        assertTrue(src.contains("label + \" · \" + objName"), "多指标系列名必须带指标前缀");
+    }
+
+    private static Throwable rootCause(Throwable t) {        Throwable cur = t;
         while (cur.getCause() != null && cur.getCause() != cur) {
             cur = cur.getCause();
         }

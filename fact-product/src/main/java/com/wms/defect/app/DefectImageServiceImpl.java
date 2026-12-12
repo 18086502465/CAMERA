@@ -149,12 +149,14 @@ public class DefectImageServiceImpl implements IDefectImageService {
      * 冗余 GROUP BY 反而无改善），而索引对 {@code COALESCE} 表达式无效。
      *
      * <p>但相机状态页前端（CameraStatusView.vue）本就 <b>每 30 秒轮询一次</b>，
-     * 对实时性要求很低。故加 20 秒缓存：首次 4.4s，之后每次出轮询都命中缓存（毫秒级），
-     * 30 秒轮询周期内基本 1 次回源。缓存值只读（仅 Jackson 序列化），符合 TtlCache 约定。
+     * 对实时性要求很低。故加缓存：首次 4.4s，之后轮询命中（毫秒级）。
+     * ★ 2026-12-12 修正 TTL 20s → 60s：原先 TTL 比轮询周期还短（20s &lt; 30s），
+     * 加上入库即 clear()，缓存等于没开 —— 现场 digest 里这条聚合跑了 9,693 次、均 1.9s。
+     * 现在改为 60s + 页面「刷新」按钮传 refresh=1 强制回源，兼顾实时性与负载。
      * 键包含全部筛选参数，不同筛选组合互不串扰；容量 32 足够（现场筛选组合有限）。
      */
     private final TtlCache<String, List<Map<String, Object>>> cameraSummariesCache =
-            new TtlCache<>(20 * 1000L, 32);
+            new TtlCache<>(60 * 1000L, 32);
 
     /** 冷缓存单飞锁：过期瞬间并发请求只让一个回源，其余命中，避免多个 4s 查询叠加。 */
     private final Object cameraSummariesLoadLock = new Object();
@@ -408,21 +410,27 @@ public class DefectImageServiceImpl implements IDefectImageService {
     public List<Map<String, Object>> listCameraSummaries(Integer latestLimit, String cameraId, String cameraName,
                                                          Integer factoryId, Integer lineId, Integer stationId,
                                                          String keyword, String severity, String defectType,
-                                                         String resolution, LocalDateTime startTime, LocalDateTime endTime) {
+                                                         String resolution, LocalDateTime startTime, LocalDateTime endTime,
+                                                         Boolean refresh) {
         ensureSchema();
         // ★ 2026-12-10 性能：20s 短缓存 + 冷缓存单飞。键含全部筛选参数，命中直接返回（只读）。
         String cacheKey = "cam-sum|" + nz(latestLimit) + "|" + nz(cameraId) + "|" + nz(cameraName) + "|"
                 + nz(factoryId) + "|" + nz(lineId) + "|" + nz(stationId) + "|" + nz(keyword) + "|"
                 + nz(severity) + "|" + nz(defectType) + "|" + nz(resolution) + "|"
                 + nz(startTime) + "|" + nz(endTime);
-        List<Map<String, Object>> cachedSummaries = cameraSummariesCache.get(cacheKey);
-        if (cachedSummaries != null) {
-            return cachedSummaries;
-        }
-        synchronized (cameraSummariesLoadLock) {
-            cachedSummaries = cameraSummariesCache.get(cacheKey);
+        boolean bypass = Boolean.TRUE.equals(refresh);
+        if (!bypass) {
+            List<Map<String, Object>> cachedSummaries = cameraSummariesCache.get(cacheKey);
             if (cachedSummaries != null) {
                 return cachedSummaries;
+            }
+        }
+        synchronized (cameraSummariesLoadLock) {
+            if (!bypass) {
+                List<Map<String, Object>> cachedSummaries = cameraSummariesCache.get(cacheKey);
+                if (cachedSummaries != null) {
+                    return cachedSummaries;
+                }
             }
             List<Map<String, Object>> result = loadCameraSummaries(latestLimit, cameraId, cameraName,
                     factoryId, lineId, stationId, keyword, severity, defectType, resolution, startTime, endTime);
@@ -926,9 +934,11 @@ public class DefectImageServiceImpl implements IDefectImageService {
         // 2026-12-08 性能：提交后只按「是否出现新候选值」决定是否失效，
         // 避免每张图都击穿 5min 缓存（现场实测页面首调 1.34–1.63s）。
         invalidateFilterOptionsIfNeeded(saved.width, saved.height, imageMeta.getDefects());
-        // ★ 2026-12-10：新图入库必然改变相机汇总的 imageCount/最新图 → 清 camera-summaries 短缓存，
-        //   让相机状态页刷新后立刻看到新图（否则最多滞后 20s）。缓存容量小、清空代价可忽略。
-        cameraSummariesCache.clear();
+        // ★ 2026-12-12 性能修正：**不再**在这里清 camera-summaries 缓存。
+        //   原实现每入库一张图就 clear() 一次，现场约 8 张/分钟 → 20s TTL 形同虚设，
+        //   相机状态页每次 30s 轮询都在打那条 4~6s 的全量聚合（现场 digest 记录 9,693 次、
+        //   平均 1.9s，是全库最重的读）。缓存值最多滞后 20 秒，而页面本身 30 秒轮询一次，
+        //   这个滞后对「最近上传」没有实际影响；换来的是轮询命中缓存（毫秒级）。
         return imageId;
     }
 

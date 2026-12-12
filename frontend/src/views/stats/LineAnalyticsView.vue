@@ -2,14 +2,8 @@
   <div class="line-analytics">
     <section class="hero-card">
       <div>
-        <p class="eyebrow">LINE ANALYTICS</p>
-        <h2>产线统计 · 工厂质量看板</h2>
-        <!--
-          2026-11-17：首屏从「配置工具」改为「结论优先」。
-          默认渲染内置工厂质量看板（总览 → 趋势 → 谁最差 → 什么缺陷 → 什么时段），
-          用户模板与配置入口收进「看板设置」二级菜单，需要时再展开。
-        -->
-        <p>默认展示工厂质量看板；筛选默认只留时间范围，其余维度收进「高级筛选」。</p>
+        <h2>产线统计</h2>
+        <p>工厂质量看板：总览 → 趋势 → 谁最差 → 什么缺陷 → 什么时段。</p>
       </div>
       <div class="hero-actions">
         <el-select v-model="currentDashboardId" filterable placeholder="切换看板" style="width:220px" @change="loadDashboardById">
@@ -168,8 +162,8 @@
       <main class="canvas">
         <div class="canvas-head">
           <div><h3>{{ dashboard?.dashboardName || '动态报表画布' }}</h3>
-            <p v-if="isBuiltinBoard">内置看板：顺序与内容按「结论优先」固定，不可原地修改。要定制请在上方切换到自己模板，或用「看板设置 → 另存为」另起一份。</p>
-            <p v-else>配置保存后会刷新模板、报表数据并定位到刚保存的图表。</p>
+            <p v-if="isBuiltinBoard">内置模板固定顺序，不可原地修改；要定制请切换或另存为自己的模板。</p>
+            <p v-else>保存后刷新模板与报表数据。</p>
           </div>
           <div class="canvas-actions">
             <el-tag :type="isBuiltinBoard ? 'info' : 'success'">{{ isBuiltinBoard ? '内置看板' : 'P1 动态配置' }}</el-tag>
@@ -1439,11 +1433,11 @@ function triggerSourceText(s){ return {MANUAL:'手动执行',SCHEDULE:'夜间自
 
 <style scoped>
 .line-analytics{display:flex;flex-direction:column;gap:18px}
-.hero-card{display:flex;justify-content:space-between;gap:20px;padding:22px 24px;border-radius:18px;background:linear-gradient(135deg,var(--color-primary-bg) 0%,#fff 58%,var(--color-bg-page) 100%);border:1px solid #dbeafe;box-shadow:0 10px 30px rgba(37,99,235,.08)}
-.eyebrow{margin:0 0 6px;font-size:12px;letter-spacing:.12em;color:var(--color-primary);font-weight:900}
-.hero-card h2{margin:0 0 8px;font-size:24px;color:var(--color-text)}.hero-card p{margin:0;color:var(--color-text-secondary);line-height:1.7}
+.line-analytics{display:flex;flex-direction:column;gap:16px}
+.hero-card{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;padding:0;border:none;background:none;box-shadow:none}
+.hero-card h2{margin:0 0 4px;font-size:22px;font-weight:700;color:var(--color-text)}.hero-card p{margin:0;font-size:13px;color:var(--color-text-secondary)}
 .hero-actions,.filter-card,.ops-actions,.canvas-actions,.card-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.hero-actions{justify-content:flex-end}
-.filter-card,.ops-card{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:16px;border-radius:16px;background:var(--color-bg-card);border:1px solid var(--color-border);box-shadow:0 1px 4px rgba(15,23,42,.06)}.ops-card{justify-content:space-between}.ops-card h3{margin:0 0 4px;color:var(--color-text);font-size:16px}.ops-card p{margin:0;color:var(--color-text-secondary);font-size:13px}
+.filter-card,.ops-card{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:12px 14px;border-radius:14px;background:var(--color-bg-card);border:1px solid var(--color-border)}.ops-card{justify-content:space-between}.ops-card h3{margin:0 0 4px;color:var(--color-text);font-size:16px}.ops-card p{margin:0;color:var(--color-text-secondary);font-size:13px}
 /* ★ 2026-11-04：时间范围快捷按钮组 + 日期选择器响应式宽度 */
 .range-shortcuts{display:inline-flex;flex-shrink:0}
 .range-picker{width:380px;max-width:100%}
@@ -1460,18 +1454,18 @@ function triggerSourceText(s){ return {MANUAL:'手动执行',SCHEDULE:'夜间自
 /* ★ 2026-11-04：指标卡网格改为自适应列数。
    原来固定 repeat(6,1fr)，在「无良品样本」形态下只有 5 张卡 → 末尾留一格空白。
    改用 auto-fit + minmax，卡片数量变化时自动均分铺满，不留空位。 */
-.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:12px}.kpi-card{padding:16px;border-radius:16px;background:var(--color-bg-card);border:1px solid var(--color-border);box-shadow:0 1px 4px rgba(15,23,42,.06)}.kpi-card span{display:block;color:var(--color-text-secondary);font-size:13px;font-weight:700;margin-bottom:8px}.kpi-card strong{display:block;color:var(--color-text);font-size:26px;line-height:1}.kpi-card small{display:block;margin-top:9px;color:var(--color-text-placeholder)}.kpi-card.ok strong{color:var(--color-success)}.kpi-card.ng strong,.kpi-card.warn strong{color:var(--color-error)}.kpi-card.yield strong{color:var(--color-primary)}.kpi-card.high strong{color:#b91c1c}.kpi-card.top .kpi-text{font-size:19px;line-height:1.25;word-break:break-all}
+.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:12px}.kpi-card{padding:14px 16px;border-radius:14px;background:var(--color-bg-card);border:1px solid var(--color-border)}.kpi-card span{display:block;color:var(--color-text-secondary);font-size:12px;font-weight:600;margin-bottom:6px}.kpi-card strong{display:block;color:var(--color-text);font-size:28px;font-weight:700;line-height:1}.kpi-card small{display:block;margin-top:9px;color:var(--color-text-placeholder)}.kpi-card.ok strong{color:var(--color-success)}.kpi-card.ng strong,.kpi-card.warn strong{color:var(--color-error)}.kpi-card.yield strong{color:var(--color-primary)}.kpi-card.high strong{color:#b91c1c}.kpi-card.top .kpi-text{font-size:19px;line-height:1.25;word-break:break-all}
 /* ★ 2026-11-04：良品样本未接入的状态卡（灰色中性态，与其它彩色指标卡区分） */
 .kpi-card.pending{border-style:dashed;border-color:#cbd5e1;background:var(--color-bg-page)}
 .kpi-card.pending strong{color:var(--color-text-secondary);font-size:20px;line-height:1.3}
 .kpi-card.pending small{color:var(--color-text-placeholder);line-height:1.5}.source-hint{display:flex;align-items:center;gap:10px;margin:-4px 0 4px;padding:9px 14px;border-radius:10px;font-size:12px;line-height:1.5;border:1px solid #dbeafe;background:var(--color-primary-bg);color:var(--color-primary-active)}.source-hint b{font-weight:700;white-space:nowrap}.source-hint.src-defect_image{border-color:#fed7aa;background:#fff7ed;color:#c2410c}.source-hint em{font-style:normal;color:var(--color-text-secondary)}.source-hint.src-warning{border-color:#fde68a;background:#fffbeb;color:#b45309}.plant-overview-grid{grid-template-columns:repeat(7,minmax(0,1fr))}.plant-overview-grid b.high{color:var(--color-error)}.plant-overview-grid b.top{color:#c2410c;font-size:16px}.plant-overview-grid small{display:block;margin-top:4px;color:var(--color-text-placeholder);font-size:11px;font-weight:400}.presentation-quality-grid.plant-overview-grid{grid-template-columns:repeat(7,minmax(0,1fr))}.presentation-quality-grid b.high{color:var(--color-error)}.presentation-quality-grid b.top{color:#c2410c;font-size:22px}.presentation-quality-grid small{display:block;margin-top:6px;color:var(--color-text-placeholder);font-size:12px;font-weight:400}
-.builder-layout{display:grid;grid-template-columns:220px minmax(0,1fr) 260px;gap:16px;align-items:start}.widget-palette,.config-panel,.canvas{border-radius:18px;background:var(--color-bg-card);border:1px solid var(--color-border);box-shadow:0 1px 4px rgba(15,23,42,.06)}.widget-palette,.config-panel{padding:16px;position:sticky;top:140px}.canvas{padding:16px;min-width:0}.widget-palette h3,.config-panel h3{margin:0 0 12px;font-size:16px;color:var(--color-text)}.panel-tip{margin:-4px 0 12px;color:var(--color-text-secondary);font-size:12px;line-height:1.6}
+.builder-layout{display:grid;grid-template-columns:220px minmax(0,1fr) 260px;gap:16px;align-items:start}.widget-palette,.config-panel,.canvas{border-radius:14px;background:var(--color-bg-card);border:1px solid var(--color-border)}.widget-palette,.config-panel{padding:16px;position:sticky;top:140px}.canvas{padding:16px;min-width:0}.widget-palette h3,.config-panel h3{margin:0 0 12px;font-size:16px;color:var(--color-text)}.panel-tip{margin:-4px 0 12px;color:var(--color-text-secondary);font-size:12px;line-height:1.6}
 .widget-btn{width:100%;border:1px solid var(--color-border);background:var(--color-bg-page);border-radius:14px;padding:12px;text-align:left;margin-bottom:10px;cursor:pointer;transition:.15s}.widget-btn:hover{border-color:#93c5fd;background:var(--color-primary-bg);transform:translateY(-1px)}.widget-btn b{display:block;color:var(--color-text);margin-bottom:4px}.widget-btn span{color:var(--color-text-secondary);font-size:12px;line-height:1.5}
-.canvas-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:14px}.canvas-head h3{margin:0 0 4px;color:var(--color-text)}.canvas-head p{margin:0;color:var(--color-text-secondary);font-size:13px}.chart-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.canvas-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:14px}.canvas-head h3{margin:0 0 4px;font-size:15px;color:var(--color-text)}.canvas-head p{margin:0;color:var(--color-text-secondary);font-size:13px}.chart-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 /* ★ R-1/R-2：截断提示样式（暖色，提示"数据不完整"） */
 .widget-truncation-hint{margin:-4px 0 10px}
 .widget-truncation-hint :deep(.el-alert__content){font-size:12px;line-height:1.6}
-.chart-card{position:relative;border:1px solid var(--color-border);border-radius:16px;padding:14px;background:var(--color-bg-card);min-height:280px;transition:.15s;overflow:hidden;cursor:grab}.chart-card:hover{border-color:#bfdbfe;box-shadow:0 8px 20px rgba(37,99,235,.08)}.chart-card.selected{border-color:#60a5fa;box-shadow:0 0 0 3px rgba(96,165,250,.18)}.chart-card.wide{grid-column:span 2}.chart-card.tall{min-height:380px}
+.chart-card{position:relative;border:1px solid var(--color-border);border-radius:14px;padding:14px;background:var(--color-bg-card);min-height:280px;transition:.15s;overflow:hidden;cursor:grab}.chart-card:hover{border-color:#bfdbfe}.chart-card.selected{border-color:#60a5fa;box-shadow:0 0 0 3px rgba(96,165,250,.18)}.chart-card.wide{grid-column:span 2}.chart-card.tall{min-height:380px}
 .card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:12px}.card-head h4{margin:0;color:var(--color-text);font-size:15px}.card-head span{display:block;margin-top:4px;color:var(--color-text-placeholder);font-size:12px}.card-actions{justify-content:flex-end;gap:6px;flex-shrink:0;padding:4px;border-radius:12px;background:var(--color-bg-page);border:1px solid #eef2f7}.card-actions :deep(.el-button){margin-left:0}.echart-wrap,.table-wrap{min-height:220px}.echart-box{width:100%;height:var(--chart-height,260px)}
 .quality-mini-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.quality-mini-grid div{padding:14px 12px;border-radius:14px;background:var(--color-bg-page);border:1px solid #edf2f7}.quality-mini-grid span{display:block;color:var(--color-text-secondary);font-size:12px;margin-bottom:8px}.quality-mini-grid b{color:var(--color-text);font-size:22px}.quality-mini-grid b.ok{color:var(--color-success)}.quality-mini-grid b.ng{color:var(--color-error)}.quality-mini-grid b.yield{color:var(--color-primary)}
 .resize-handle{position:absolute;right:8px;bottom:8px;width:18px;height:18px;border-radius:6px;cursor:nwse-resize;background:linear-gradient(135deg,transparent 0 45%,#bfdbfe 46% 55%,transparent 56%),linear-gradient(135deg,transparent 0 62%,#60a5fa 63% 72%,transparent 73%);opacity:.8}.selected-widget-card{padding:14px;border-radius:16px;background:linear-gradient(135deg,var(--color-primary-bg),#fff);border:1px solid #bfdbfe;margin-bottom:12px}.selected-main strong{display:block;color:var(--color-text);font-size:15px;margin-bottom:5px}.selected-main span{display:block;color:var(--color-text-secondary);font-size:12px;line-height:1.5}.meta-list{display:flex;flex-direction:column;gap:8px;margin:12px 0}.meta-list p{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin:0;padding:8px 0;border-top:1px dashed #dbeafe}.meta-list label{color:var(--color-text-secondary);font-size:12px;white-space:nowrap}.meta-list b{color:var(--color-text);font-size:12px;text-align:right;font-weight:800;line-height:1.5}.quick-actions{display:grid;grid-template-columns:1fr;gap:8px}.quick-actions :deep(.el-button){width:100%;margin-left:0}.config-box{padding:12px;border-radius:14px;background:var(--color-bg-page);border:1px solid #eef2f7;margin-bottom:12px}.config-box label{display:block;color:var(--color-text-secondary);font-size:12px;margin-bottom:6px}.config-box p{margin:6px 0 10px;color:var(--color-text-secondary);font-size:12px;line-height:1.6}.dimension-box{background:var(--color-bg-card)}.dim-tag{margin:0 6px 6px 0}.form-row{display:grid;grid-template-columns:1fr 1fr;gap:12px}.row-item{margin-bottom:18px}.independent-box{padding:12px;border-radius:12px;border:1px dashed #bfdbfe;background:var(--color-primary-bg);margin-bottom:8px}

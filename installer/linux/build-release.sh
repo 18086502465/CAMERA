@@ -353,15 +353,17 @@ REQUIRED_SQL=(
   # 2026-12-11 统计对比页签：sys_page_tab 插入 stats-compare（sort=45，默认展示，幂等）。
   # ★ 必须排在 14 之后：表由 14 号建。
   18_stats_compare_tab.sql
+  # 2026-12-12 查询效率：相机汇总 / 图片明细窗口 / 心跳水位三组覆盖索引（幂等）。
+  19_perf_index_2.sql
 )
 log "⑥ 复制建库脚本"
 install -m 0644 "${BACKEND_DIR}/src/main/resources/sql/deploy/"*.sql "${STAGE_DIR}/sql/"
 for _sql in "${REQUIRED_SQL[@]}"; do
-  [[ -f "${STAGE_DIR}/sql/${_sql}" ]] || die "建库脚本缺少 ${_sql}（应为 ${#REQUIRED_SQL[@]} 份，01→05 建库 + 06→18 幂等补丁）"
+  [[ -f "${STAGE_DIR}/sql/${_sql}" ]] || die "建库脚本缺少 ${_sql}（应为 ${#REQUIRED_SQL[@]} 份，01→05 建库 + 06→19 幂等补丁）"
 done
 SQL_COUNT=$(find "${STAGE_DIR}/sql" -name "*.sql" | wc -l | tr -d ' ')
 [[ "$SQL_COUNT" -eq "${#REQUIRED_SQL[@]}" ]] || die "建库脚本应为 ${#REQUIRED_SQL[@]} 个，实际 ${SQL_COUNT} 个"
-ok "建库脚本 ${SQL_COUNT} 个（01→05 建库 + 06→18 补丁）"
+ok "建库脚本 ${SQL_COUNT} 个（01→05 建库 + 06→19 补丁）"
 
 log "⑦ 复制 Linux 部署脚本与 systemd unit"
 install -m 0755 "${LINUX_DIR}/scripts/"*.sh "${STAGE_DIR}/scripts/"

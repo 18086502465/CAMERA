@@ -3,7 +3,7 @@
     <div class="topbar-sticky">
       <header class="hdr">
       <div class="hdr-left">
-        <span class="hdr-logo">📷 产线缺陷在线AI检测系统</span>
+        <span class="hdr-logo">产线缺陷在线 AI 检测系统</span>
         <span class="shift-badge" :class="shiftClass">{{ shiftLabel }} {{ shiftTime }}</span>
       </div>
       <div class="hdr-center">
@@ -35,7 +35,7 @@
         </router-link>
         <el-dropdown @command="handleUserCmd">
           <span class="user-trigger">
-            👤 <span class="user-role">{{ userRoleLabel }}</span>
+            <span class="user-role">{{ userRoleLabel }}</span>
             <span class="user-sep">·</span>
             <span class="user-name">{{ loginUserName }}</span> ▾
           </span>
@@ -189,6 +189,23 @@ provide('filterParams', computed(() => ({
   lineIds: selectedLines.value,
   stationIds: selectedStations.value,
 })))
+
+/**
+ * 页面内改产线的写回口（2026-12-12）。
+ *
+ * <p>统计日报页的产线胶囊是可多选的「局部控件」，但用户期望它和顶部全局筛选
+ * 是同一个东西 —— 否则会出现「顶部显示 ZK65+ZK19、页面只看 ZK65」的错位。
+ * 这里提供唯一写入口：同步 selectedLines，并按既有规则收敛工位选择
+ * （工位必须属于所选产线，否则清掉，与 onLineChange 同口径）。
+ */
+provide('filterActions', {
+  setLines(ids) {
+    const next = (ids || []).map(Number).filter(n => Number.isFinite(n))
+    selectedLines.value = next
+    // 工位 id 与产线 id 都是数值，这里必须传数值（传字符串会让 onLineChange 的 includes 全部落空 → 工位被清空）
+    onLineChange(next)
+  },
+})
 
 provide('filterLabels', computed(() => ({
   factoryName: factories.value.find(f => f.value === selectedFactory.value)?.label || '',

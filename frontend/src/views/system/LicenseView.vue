@@ -2,8 +2,8 @@
   <div class="license-page">
     <div class="page-head">
       <div>
-        <h2>🔑 服务器授权</h2>
-        <p>下载机器码包 → 研发签发 → 导入授权包。授权由供应商离线签发，不需要联网。</p>
+        <h2>服务器授权</h2>
+        <p>机器码包 → 离线签发 → 导入授权包。</p>
       </div>
       <div class="head-actions">
         <el-button :loading="loading" @click="loadStatus">刷新</el-button>
@@ -452,16 +452,16 @@ onMounted(loadStatus)
 </script>
 
 <style scoped>
-.license-page { padding: 4px 0 24px; }
-.page-head { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 16px; }
-.page-head h2 { margin: 0 0 4px; font-size: 20px; }
-.page-head p { margin: 0; color: var(--el-text-color-secondary); font-size: 13px; }
-.head-actions { display: flex; gap: 8px; }
+.license-page { display: flex; flex-direction: column; gap: 16px; }
+.page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.page-head h2 { margin: 0 0 4px; font-size: 22px; font-weight: 700; color: var(--color-text); }
+.page-head p { margin: 0; color: var(--color-text-secondary); font-size: 13px; }
+.head-actions { display: flex; gap: 10px; flex-shrink: 0; }
 
 .status-banner {
   display: flex; justify-content: space-between; align-items: center;
-  padding: 16px 20px; border-radius: 8px; border: 1px solid var(--el-border-color-light);
-  background: var(--el-fill-color-blank); margin-bottom: 16px;
+  padding: 16px 20px; border-radius: 14px; border: 1px solid var(--el-border-color-light);
+  background: var(--color-bg-card);
 }
 .status-banner.is-success { border-color: var(--el-color-success-light-5); background: var(--el-color-success-light-9); }
 .status-banner.is-warning { border-color: var(--el-color-warning-light-5); background: var(--el-color-warning-light-9); }
@@ -476,8 +476,10 @@ onMounted(loadStatus)
 
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 @media (max-width: 1000px) { .grid { grid-template-columns: 1fr; } }
-.card-title { font-weight: 600; }
-.gap { margin-top: 16px; }
+.card, .preview-card { border-radius: 14px; border: 1px solid var(--color-border); }
+.card :deep(.el-card__header) { padding: 12px 16px; }
+.card-title { font-size: 14px; font-weight: 700; color: var(--color-text); }
+.gap { margin: 0; }
 .gap-small { margin-top: 10px; }
 
 .machine-code { padding: 4px 0; }

@@ -9,5 +9,6 @@ import CameraImageRecords from '@/components/CameraImageRecords.vue'
 </script>
 
 <style scoped>
-.images-page { max-width: 1440px; margin: 0 auto; }
+/* 宽度由 Layout 的 .cnt（max-width 1440）统一控制，这里不再叠加约束 */
+.images-page { max-width: none; margin: 0; }
 </style>

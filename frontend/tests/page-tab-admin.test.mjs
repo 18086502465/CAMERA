@@ -96,7 +96,7 @@ console.log('=== 管理员页签配置逻辑测试 ===\n')
 {
   const values = PAGE_TAB_ICON_OPTIONS.map((item) => item.value).join(',')
   assert('图标选项与后端白名单一致',
-    values === 'camera,image,chart,calendar,alert,server,license', values)
+    values === 'camera,image,chart,calendar,alert,server,license,compare', values)
 
   const options = iconOptionsFor('<script>')
   assert('脏 icon 作为临时选项出现在最前', options[0].value === '<script>')

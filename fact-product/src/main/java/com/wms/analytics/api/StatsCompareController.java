@@ -62,6 +62,36 @@ public class StatsCompareController {
     /** 表格 TOP-N 缺陷类型。 */
     private static final int TOP_N = 3;
 
+    /** 同时可选的统计维度上限：3 条以上曲线 + 双 Y 轴已经很难读，超了硬拒绝。 */
+    private static final int MAX_METRICS = 3;
+
+    /**
+     * 指标目录（2026-12-11 扩充）：code → {中文名, 单位, 类别}。
+     *
+     * <p>全部指标都能由同一条聚合 SQL 得到的五元组
+     * {@code [detect, ok, ng, defect, image]} 直接算出，<b>没有新增一次查库</b> ——
+     * 这是「同时看总数和缺陷数」不牺牲响应时间的前提。
+     *
+     * <p>类别三档：
+     * <ul>
+     *   <li>{@code count} 数量类（左轴，整数）；</li>
+     *   <li>{@code rate} 比率类（右轴，可能为 null）；</li>
+     *   <li>{@code type} 构成类（缺陷类型，按类型分组，只能单选）。</li>
+     * </ul>
+     */
+    private static final Map<String, String[]> METRIC_CATALOG = new LinkedHashMap<>();
+
+    static {
+        METRIC_CATALOG.put("DETECT", new String[]{"检测总数", "", "count"});
+        METRIC_CATALOG.put("OK", new String[]{"良品数", "", "count"});
+        METRIC_CATALOG.put("DEFECT", new String[]{"缺陷数", "", "count"});
+        METRIC_CATALOG.put("IMAGE", new String[]{"缺陷图片数", "", "count"});
+        METRIC_CATALOG.put("NG_RATE", new String[]{"NG率", "%", "rate"});
+        METRIC_CATALOG.put("DEFECT_RATE", new String[]{"缺陷率", "%", "rate"});
+        METRIC_CATALOG.put("DEFECT_DENSITY", new String[]{"缺陷密度", "框/图", "rate"});
+        METRIC_CATALOG.put("DEFECT_TYPE", new String[]{"缺陷类型", "", "type"});
+    }
+
     private static final DateTimeFormatter FMT_DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd");
     private static final DateTimeFormatter FMT_MONTH = DateTimeFormatter.ofPattern("yyyy-MM");
 
@@ -141,7 +171,20 @@ public class StatsCompareController {
         Map<String, Object> limits = new LinkedHashMap<>();
         limits.put("maxObjects", MAX_OBJECTS);
         limits.put("maxTypes", MAX_TYPES);
+        limits.put("maxMetrics", MAX_METRICS);
         data.put("limits", limits);
+
+        // 指标目录由后端下发：前端不再维护一份可能过期的硬编码清单
+        List<Map<String, Object>> metricList = new ArrayList<>();
+        for (Map.Entry<String, String[]> e : METRIC_CATALOG.entrySet()) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("code", e.getKey());
+            item.put("label", e.getValue()[0]);
+            item.put("unit", e.getValue()[1]);
+            item.put("kind", e.getValue()[2]);
+            metricList.add(item);
+        }
+        data.put("metrics", metricList);
 
         List<Map<String, Object>> dimensions = new ArrayList<>();
         for (Dimension d : Dimension.values()) {
@@ -163,7 +206,8 @@ public class StatsCompareController {
      * <p>表格的「行=对象」与「行=时间」两种视角在一次请求里同时返回 ——
      * 前端切换视角不必重新查库，两次请求之间数据也不会变。
      *
-     * @param metric      DETECT / DEFECT / DEFECT_TYPE / NG_RATE
+     * @param metric      DETECT / DEFECT / DEFECT_TYPE / NG_RATE（旧参数，保留兼容）
+     * @param metrics     多指标（逗号分隔，最多 3 个）；给了就忽略 metric
      * @param dimension   LINE / STATION / CAMERA
      * @param objectIds   对比对象 ID（逗号分隔，最多 8 个）
      * @param defectTypes 缺陷类型（逗号分隔，仅 DEFECT_TYPE 用，最多 8 个）
@@ -174,7 +218,7 @@ public class StatsCompareController {
      */
     @GetMapping("/query")
     public ResultVO<Map<String, Object>> query(
-            @RequestParam String metric,
+            @RequestParam(required = false) String metric,
             @RequestParam String dimension,
             @RequestParam String objectIds,
             @RequestParam(required = false) String defectTypes,
@@ -184,7 +228,8 @@ public class StatsCompareController {
             @RequestParam String end,
             @RequestParam(required = false) Integer factoryId,
             @RequestParam(required = false) String lineIds,
-            @RequestParam(required = false) String stationIds) {
+            @RequestParam(required = false) String stationIds,
+            @RequestParam(required = false) String metrics) {
 
         // ★ 参数校验必须排在「查表是否就绪」之前：参数本身写错时，报参数错比报「表没建」有用得多
         Granularity gran = Granularity.of(granularity);
@@ -195,11 +240,8 @@ public class StatsCompareController {
         if (dim == null) {
             throw new IllegalArgumentException("未知对比维度：" + dimension);
         }
-        String metricCode = metric == null ? "" : metric.trim().toUpperCase();
-        if (!metricCode.equals("DETECT") && !metricCode.equals("DEFECT")
-                && !metricCode.equals("DEFECT_TYPE") && !metricCode.equals("NG_RATE")) {
-            throw new IllegalArgumentException("未知指标：" + metric);
-        }
+        List<String> metricCodes = parseMetrics(metrics, metric);
+        String metricCode = metricCodes.get(0);
 
         List<Long> objects = parseLongList(objectIds, "对比对象");
         if (objects.isEmpty()) {
@@ -236,8 +278,19 @@ public class StatsCompareController {
             throw new IllegalArgumentException("该区间内没有时间桶");
         }
         if (buckets.size() > gran.maxBuckets()) {
-            throw new IllegalArgumentException("当前粒度最多 " + gran.maxBuckets() + " 个时间桶，"
-                    + "当前区间产生 " + buckets.size() + " 个，请缩小范围或换更粗的粒度");
+            // 提示必须可执行：只报「超了」用户还得自己猜该选哪个粒度
+            String advice = "";
+            for (Granularity g = gran.coarser(); g != null; g = g.coarser()) {
+                if (buildBuckets(g, startDate, endDate).size() <= g.maxBuckets()) {
+                    advice = "，建议改用「" + g.getLabel() + "」粒度";
+                    break;
+                }
+            }
+            if (advice.isEmpty()) {
+                advice = "，请缩小查询区间";
+            }
+            throw new IllegalArgumentException("「" + gran.getLabel() + "」粒度最多 " + gran.maxBuckets()
+                    + " 个时间桶，当前区间会产生 " + buckets.size() + " 个" + advice);
         }
 
         if (!repository.rollupTablesReady()) {
@@ -296,6 +349,7 @@ public class StatsCompareController {
         data.put("granularity", gran.name());
         data.put("dimension", dim.name());
         data.put("metric", metricCode);
+        data.put("metrics", metricMeta(metricCodes));
         data.put("dataSource", dataSource);
         data.put("watermark", fmt(watermark));
         data.put("notes", notes);
@@ -309,15 +363,49 @@ public class StatsCompareController {
         }
         data.put("buckets", bucketOut);
 
-        data.put("series", buildSeries(metricCode, seriesBy, buckets, objects, types,
+        data.put("series", buildSeries(metricCodes, seriesBy, buckets, objects, types,
                 names, qualityRows, defectRows));
-        data.put("table", buildTable(metricCode, seriesBy, buckets, objects, types,
+        data.put("table", buildTable(metricCodes, seriesBy, buckets, objects, types,
                 names, qualityRows, defectRows));
-        data.put("summary", buildSummary(metricCode, buckets, objects, types,
-                seriesBy, qualityRows, defectRows));
-        data.put("caliber", caliberOf(metricCode));
+
+        // 汇总：每个指标各算一份，扁平字段留给主指标（第一个），旧前端不受影响
+        Map<String, Object> byMetric = new LinkedHashMap<>();
+        for (String code : metricCodes) {
+            byMetric.put(code, buildSummary(code, buckets, objects, types, seriesBy,
+                    qualityRows, defectRows));
+        }
+        @SuppressWarnings("unchecked")
+        Map<String, Object> primary = new LinkedHashMap<>(
+                (Map<String, Object>) byMetric.get(metricCode));
+        primary.put("byMetric", byMetric);
+        data.put("summary", primary);
+
+        StringBuilder caliber = new StringBuilder();
+        for (String code : metricCodes) {
+            if (caliber.length() > 0) {
+                caliber.append(" ｜ ");
+            }
+            caliber.append(METRIC_CATALOG.get(code)[0]).append("：").append(caliberOf(code));
+        }
+        data.put("caliber", caliber.toString());
 
         return ResultVO.success(data);
+    }
+
+    /** 指标元数据（前端据此标注坐标轴单位与图例前缀）。 */
+    private List<Map<String, Object>> metricMeta(List<String> codes) {
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (String code : codes) {
+            String[] def = METRIC_CATALOG.get(code);
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("code", code);
+            item.put("label", def[0]);
+            item.put("unit", def[1]);
+            item.put("kind", def[2]);
+            item.put("axis", "rate".equals(def[2]) ? 1 : 0);
+            list.add(item);
+        }
+        return list;
     }
 
     // ==================== 时间桶 ====================
@@ -405,7 +493,7 @@ public class StatsCompareController {
 
     // ==================== 系列组装 ====================
 
-    private List<Map<String, Object>> buildSeries(String metric, String seriesBy,
+    private List<Map<String, Object>> buildSeries(List<String> metricCodes, String seriesBy,
                                                   List<Bucket> buckets, List<Long> objects,
                                                   List<String> types, Map<Long, String> names,
                                                   List<Map<String, Object>> qualityRows,
@@ -415,6 +503,9 @@ public class StatsCompareController {
         for (Bucket b : buckets) {
             bucketKeys.add(b.key);
         }
+
+        boolean multiMetric = metricCodes.size() > 1;
+        for (String metric : metricCodes) {
 
         if (metric.equals("DEFECT_TYPE")) {
             boolean byType = !"OBJECT".equalsIgnoreCase(seriesBy);
@@ -447,13 +538,16 @@ public class StatsCompareController {
                 Map<String, Object> item = new LinkedHashMap<>();
                 item.put("key", key);
                 item.put("name", byType ? key : names.getOrDefault(toLong(key), key));
+                item.put("metric", "DEFECT_TYPE");
+                item.put("objectKey", byType ? null : key);
+                item.put("axis", 0);
                 item.put("values", values);
                 series.add(item);
             }
-            return series;
+            continue;
         }
 
-        // 桶 → (对象 → 指标值)
+        // 桶 → (对象 → 指标五元组)
         Map<String, Map<Long, long[]>> matrix = new LinkedHashMap<>();
         for (Map<String, Object> row : qualityRows) {
             String bucket = str(row.get("bucket"));
@@ -465,44 +559,76 @@ public class StatsCompareController {
                 continue;
             }
             long[] agg = matrix.computeIfAbsent(bucket, k -> new LinkedHashMap<>())
-                    .computeIfAbsent(obj, k -> new long[3]);
+                    .computeIfAbsent(obj, k -> new long[5]);
             agg[0] += num(row.get("detect"));
-            agg[1] += num(row.get("ng"));
-            agg[2] += num(row.get("defect"));
+            agg[1] += num(row.get("ok"));
+            agg[2] += num(row.get("ng"));
+            agg[3] += num(row.get("defect"));
+            agg[4] += num(row.get("image"));
         }
 
+        String label = METRIC_CATALOG.get(metric)[0];
+        int axis = "rate".equals(METRIC_CATALOG.get(metric)[2]) ? 1 : 0;
         for (Long obj : objects) {
             List<Object> values = new ArrayList<>();
             for (Bucket b : buckets) {
                 Map<Long, long[]> byObj = matrix.get(b.key);
-                long[] agg = byObj == null ? null : byObj.get(obj);
-                if (metric.equals("DETECT")) {
-                    values.add(agg == null ? 0L : agg[0]);
-                } else if (metric.equals("DEFECT")) {
-                    values.add(agg == null ? 0L : agg[2]);
-                } else {
-                    // NG率：分母为 0 时留空，前端显示「—」，绝不记 0%
-                    values.add(agg == null || agg[0] == 0 ? null
-                            : round2(agg[1] * 100.0 / agg[0]));
-                }
+                values.add(metricValue(metric, byObj == null ? null : byObj.get(obj)));
             }
+            String objName = names.getOrDefault(obj, String.valueOf(obj));
             Map<String, Object> item = new LinkedHashMap<>();
-            item.put("key", String.valueOf(obj));
-            item.put("name", names.getOrDefault(obj, String.valueOf(obj)));
+            item.put("key", multiMetric ? metric + "|" + obj : String.valueOf(obj));
+            // 单指标时沿用对象名（旧前端与既有验收脚本按此匹配），多指标才加指标前缀
+            item.put("name", multiMetric ? label + " · " + objName : objName);
+            item.put("metric", metric);
+            item.put("metricLabel", label);
+            item.put("objectKey", String.valueOf(obj));
+            item.put("axis", axis);
             item.put("values", values);
             series.add(item);
+        }
+
         }
         return series;
     }
 
+    /**
+     * 单个指标取值：五元组 → 标量。
+     *
+     * <p>比率类分母为 0 时返回 {@code null}（前端显示「—」），绝不记 0 ——
+     * 记 0 会在图上画出一条「完美」的假谷底。
+     */
+    private static Double metricValue(String metric, long[] agg) {
+        if (agg == null) {
+            agg = new long[5];
+        }
+        switch (metric) {
+            case "OK":
+                return (double) agg[1];
+            case "DEFECT":
+                return (double) agg[3];
+            case "IMAGE":
+                return (double) agg[4];
+            case "NG_RATE":
+                return agg[0] == 0 ? null : round2(agg[2] * 100.0 / agg[0]);
+            case "DEFECT_RATE":
+                return agg[0] == 0 ? null : round2(agg[3] * 100.0 / agg[0]);
+            case "DEFECT_DENSITY":
+                return agg[4] == 0 ? null : round2(agg[3] * 1.0 / agg[4]);
+            case "DETECT":
+            default:
+                return (double) agg[0];
+        }
+    }
+
     // ==================== 表格 ====================
 
-    private Map<String, Object> buildTable(String metric, String seriesBy,
+    private Map<String, Object> buildTable(List<String> metricCodes, String seriesBy,
                                            List<Bucket> buckets, List<Long> objects,
                                            List<String> types, Map<Long, String> names,
                                            List<Map<String, Object>> qualityRows,
                                            List<Map<String, Object>> defectRows) {
-        // 质量矩阵：桶 → 对象 → [detect, ng, defect]
+        // 质量矩阵：桶 → 对象 → [detect, ok, ng, defect, image]
         Map<String, Map<Long, long[]>> quality = new LinkedHashMap<>();
         for (Map<String, Object> row : qualityRows) {
             String bucket = str(row.get("bucket"));
@@ -511,10 +637,12 @@ public class StatsCompareController {
                 continue;
             }
             long[] agg = quality.computeIfAbsent(bucket, k -> new LinkedHashMap<>())
-                    .computeIfAbsent(obj, k -> new long[3]);
+                    .computeIfAbsent(obj, k -> new long[5]);
             agg[0] += num(row.get("detect"));
-            agg[1] += num(row.get("ng"));
-            agg[2] += num(row.get("defect"));
+            agg[1] += num(row.get("ok"));
+            agg[2] += num(row.get("ng"));
+            agg[3] += num(row.get("defect"));
+            agg[4] += num(row.get("image"));
         }
         // 缺陷类型矩阵：桶 → 对象 → (类型 → 数量)
         Map<String, Map<Long, Map<String, Long>>> defect = new LinkedHashMap<>();
@@ -542,7 +670,7 @@ public class StatsCompareController {
                                                    Map<String, Map<Long, Map<String, Long>>> defect) {
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Long obj : objects) {
-            long[] sum = new long[3];
+            long[] sum = new long[5];
             Map<String, Long> typeSum = new LinkedHashMap<>();
             for (Bucket b : buckets) {
                 Map<Long, long[]> byObj = quality.get(b.key);
@@ -551,6 +679,8 @@ public class StatsCompareController {
                     sum[0] += agg[0];
                     sum[1] += agg[1];
                     sum[2] += agg[2];
+                    sum[3] += agg[3];
+                    sum[4] += agg[4];
                 }
                 Map<Long, Map<String, Long>> byObjType = defect.get(b.key);
                 Map<String, Long> typeMap = byObjType == null ? null : byObjType.get(obj);
@@ -569,7 +699,7 @@ public class StatsCompareController {
                                                    Map<String, Map<Long, Map<String, Long>>> defect) {
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Bucket b : buckets) {
-            long[] sum = new long[3];
+            long[] sum = new long[5];
             Map<String, Long> typeSum = new LinkedHashMap<>();
             Map<Long, long[]> byObj = quality.get(b.key);
             if (byObj != null) {
@@ -579,6 +709,8 @@ public class StatsCompareController {
                         sum[0] += agg[0];
                         sum[1] += agg[1];
                         sum[2] += agg[2];
+                        sum[3] += agg[3];
+                        sum[4] += agg[4];
                     }
                 }
             }
@@ -601,17 +733,22 @@ public class StatsCompareController {
         item.put("key", key);
         item.put("name", name);
         item.put("detect", sum[0]);
-        item.put("ng", sum[1]);
-        item.put("defect", sum[2]);
+        item.put("ok", sum[1]);
+        item.put("ng", sum[2]);
+        item.put("defect", sum[3]);
+        item.put("image", sum[4]);
         // NG率：分母 0 → null（前端显示「—」）
-        item.put("ngRate", sum[0] == 0 ? null : round2(sum[1] * 100.0 / sum[0]));
+        item.put("ngRate", sum[0] == 0 ? null : round2(sum[2] * 100.0 / sum[0]));
+        // 缺陷率（缺陷框 / 检测框）与缺陷密度（缺陷框 / 缺陷图）—— 2026-12-11 新增维度
+        item.put("defectRate", sum[0] == 0 ? null : round2(sum[3] * 100.0 / sum[0]));
+        item.put("density", sum[4] == 0 ? null : round2(sum[3] * 1.0 / sum[4]));
         item.put("top", top);
         return item;
     }
 
     private Map<String, Object> totals(List<Long> objects, List<Bucket> buckets,
                                        Map<String, Map<Long, long[]>> quality) {
-        long[] sum = new long[3];
+        long[] sum = new long[5];
         for (Bucket b : buckets) {
             Map<Long, long[]> byObj = quality.get(b.key);
             if (byObj == null) {
@@ -623,14 +760,18 @@ public class StatsCompareController {
                     sum[0] += agg[0];
                     sum[1] += agg[1];
                     sum[2] += agg[2];
+                    sum[3] += agg[3];
+                    sum[4] += agg[4];
                 }
             }
         }
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("detect", sum[0]);
-        item.put("ng", sum[1]);
-        item.put("defect", sum[2]);
-        item.put("ngRate", sum[0] == 0 ? null : round2(sum[1] * 100.0 / sum[0]));
+        item.put("ok", sum[1]);
+        item.put("ng", sum[2]);
+        item.put("defect", sum[3]);
+        item.put("image", sum[4]);
+        item.put("ngRate", sum[0] == 0 ? null : round2(sum[2] * 100.0 / sum[0]));
         return item;
     }
 
@@ -694,8 +835,42 @@ public class StatsCompareController {
             return summary;
         }
 
-        List<Map<String, Object>> series = buildSeries(metric, seriesBy, buckets, objects, types,
-                Collections.emptyMap(), qualityRows, defectRows);
+        // ★ 2026-12-11 新增两个比率指标：同样走加权（Σ分子 ÷ Σ分母），不取算术平均
+        if (metric.equals("DEFECT_RATE") || metric.equals("DEFECT_DENSITY")) {
+            int numIdx = 3;                                   // 缺陷框数
+            int denIdx = metric.equals("DEFECT_DENSITY") ? 4 : 0; // 缺陷图片数 / 检测总数
+            long numSum = 0;
+            long denSum = 0;
+            double peak = 0;
+            boolean any = false;
+            List<Double> lastTwo = new ArrayList<>();
+            for (int i = 0; i < buckets.size(); i++) {
+                long[] agg = bucketAgg(buckets.get(i).key, objects, qualityRows);
+                numSum += agg[numIdx];
+                denSum += agg[denIdx];
+                if (agg[denIdx] > 0) {
+                    double v = metric.equals("DEFECT_DENSITY")
+                            ? agg[numIdx] * 1.0 / agg[denIdx]
+                            : agg[numIdx] * 100.0 / agg[denIdx];
+                    peak = Math.max(peak, v);
+                    any = true;
+                    if (i >= buckets.size() - 2) {
+                        lastTwo.add(v);
+                    }
+                }
+            }
+            double weighted = denSum == 0 ? 0 : (metric.equals("DEFECT_DENSITY")
+                    ? numSum * 1.0 / denSum : numSum * 100.0 / denSum);
+            summary.put("total", denSum == 0 ? null : round2(weighted));
+            summary.put("peak", any ? round2(peak) : null);
+            summary.put("avg", denSum == 0 ? null : round2(weighted));
+            summary.put("mom", lastTwo.size() == 2 && lastTwo.get(0) != 0
+                    ? round2((lastTwo.get(1) - lastTwo.get(0)) / lastTwo.get(0) * 100) : null);
+            return summary;
+        }
+
+        List<Map<String, Object>> series = buildSeries(Collections.singletonList(metric), seriesBy,
+                buckets, objects, types, Collections.emptyMap(), qualityRows, defectRows);
         List<Double> all = new ArrayList<>();
         double last = 0;
         double prev = 0;
@@ -736,12 +911,41 @@ public class StatsCompareController {
         return summary;
     }
 
+    /** 某时间桶下所有对比对象的质量五元组合计（[detect, ok, ng, defect, image]）。 */
+    private long[] bucketAgg(String bucketKey, List<Long> objects,
+                             List<Map<String, Object>> qualityRows) {
+        long[] agg = new long[5];
+        for (Map<String, Object> row : qualityRows) {
+            if (!bucketKey.equals(str(row.get("bucket")))) {
+                continue;
+            }
+            Long obj = toLong(row.get("dimId"));
+            if (obj == null || (objects != null && !objects.contains(obj))) {
+                continue;
+            }
+            agg[0] += num(row.get("detect"));
+            agg[1] += num(row.get("ok"));
+            agg[2] += num(row.get("ng"));
+            agg[3] += num(row.get("defect"));
+            agg[4] += num(row.get("image"));
+        }
+        return agg;
+    }
+
     private String caliberOf(String metric) {
         switch (metric) {
             case "DETECT":
                 return "检测总数 = 心跳 recognize_count 累计计数相邻差分（与统计日报同口径）；计数器回绕导致差分为负时该条丢弃。";
+            case "OK":
+                return "良品数 = 心跳 correct_count 累计计数相邻差分（与检测总数同一差分口径）。";
             case "DEFECT":
-                return "缺陷数 = SUM(defect_image_file.defect_count)（缺陷框数）。";
+                return "缺陷数 = SUM(defect_image_file.defect_count)（缺陷框数，一张图可含多个缺陷框）。";
+            case "IMAGE":
+                return "缺陷图片数 = 有缺陷的图片张数（COUNT defect_image_file），与缺陷框数的区别在于一张图可能多个框。";
+            case "DEFECT_RATE":
+                return "缺陷率 = Σ缺陷框数 ÷ Σ检测总数 × 100%（加权）；与 NG率 的区别是分子为缺陷框数而非 NG 数。";
+            case "DEFECT_DENSITY":
+                return "缺陷密度 = Σ缺陷框数 ÷ Σ缺陷图片数（平均每张缺陷图几个框），反映单图缺陷聚集程度。";
             case "DEFECT_TYPE":
                 return "按现场实际上报的缺陷类型文本分组统计缺陷框数（现场为自由文本，与 dim_defect_type 标准码不映射）。";
             default:
@@ -751,6 +955,47 @@ public class StatsCompareController {
     }
 
     // ==================== 参数解析 ====================
+
+    /**
+     * 解析统计维度（指标）列表。
+     *
+     * <p>兼容两种入参：新参数 {@code metrics}（逗号分隔，可多选）优先；
+     * 只给了旧的 {@code metric} 时退化成单指标。三条硬约束：
+     * <ol>
+     *   <li>至少 1 个、最多 {@link #MAX_METRICS} 个 —— 再多图例与坐标轴都读不出来；</li>
+     *   <li>未知 code 直接报错，不静默回落（回落会让人以为选中的指标生效了）；</li>
+     *   <li>「缺陷类型」是构成口径（按类型分组），与数量/比率混选会得到两种形状的系列 —— 只能单选。</li>
+     * </ol>
+     */
+    private List<String> parseMetrics(String metricsCsv, String metric) {
+        String src = (metricsCsv == null || metricsCsv.trim().isEmpty()) ? metric : metricsCsv;
+        if (src == null || src.trim().isEmpty()) {
+            throw new IllegalArgumentException("至少选择 1 个统计维度");
+        }
+        List<String> codes = new ArrayList<>();
+        for (String part : src.split(",")) {
+            String code = part.trim().toUpperCase();
+            if (code.isEmpty()) {
+                continue;
+            }
+            if (!METRIC_CATALOG.containsKey(code)) {
+                throw new IllegalArgumentException("未知指标：" + part.trim());
+            }
+            if (!codes.contains(code)) {
+                codes.add(code);
+            }
+        }
+        if (codes.isEmpty()) {
+            throw new IllegalArgumentException("至少选择 1 个统计维度");
+        }
+        if (codes.size() > MAX_METRICS) {
+            throw new IllegalArgumentException("统计维度最多同时选 " + MAX_METRICS + " 个，当前 " + codes.size() + " 个");
+        }
+        if (codes.contains("DEFECT_TYPE") && codes.size() > 1) {
+            throw new IllegalArgumentException("「缺陷类型统计」是构成口径，不能与其他统计维度同时选择");
+        }
+        return codes;
+    }
 
     private Scope buildScope(Integer factoryId, String lineIds, String stationIds) {
         Scope scope = new Scope();

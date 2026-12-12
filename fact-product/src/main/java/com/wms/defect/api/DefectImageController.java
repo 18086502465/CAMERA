@@ -241,9 +241,10 @@ public class DefectImageController {
             @RequestParam(required = false) String defectType,
             @RequestParam(required = false) String resolution,
             @RequestParam(required = false) @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime startTime,
-            @RequestParam(required = false) @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime endTime) {
+            @RequestParam(required = false) @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime endTime,
+            @RequestParam(required = false) Boolean refresh) {
         return ResultVO.success(defectImageService.listCameraSummaries(latestLimit, cameraId, cameraName, factoryId, lineId, stationId,
-                keyword, severity, defectType, resolution, startTime, endTime));
+                keyword, severity, defectType, resolution, startTime, endTime, refresh));
     }
 
     /**

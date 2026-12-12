@@ -1,23 +1,35 @@
 <template>
   <div class="page" tabindex="0" @keydown="onKeydown">
     <div class="page-head">
-      <h2>产线统计日报</h2>
-      <span class="head-hint">① 选产线 → ② 点日期 → ③ 看当天各维度</span>
+      <div>
+        <h2>产线统计日报</h2>
+        <p>选产线 → 点日期 → 看当天各维度；月历按缺陷框量着色。</p>
+      </div>
     </div>
 
-    <!-- ========== 段① 产线切换（最上面，决定下面看谁） ========== -->
+    <!-- ========== 段① 产线切换（最上面，决定下面看谁；可多选，多选为合并汇总） ========== -->
     <div class="scope-bar">
       <span class="scope-label">产线</span>
       <div class="scope-tabs">
         <button v-for="l in lines" :key="l.lineId" type="button"
-          :class="['scope-tab', { active: l.lineId === lineId }]" @click="selectLine(l.lineId)">
+          :class="['scope-tab', { active: isActiveLine(l.lineId) }]"
+          :title="l.lineId === 0 ? '全厂（清空产线多选）' : '点一下加入 / 再点一下移出对比'"
+          @click="selectLine(l.lineId)">
           {{ l.lineName }}
         </button>
       </div>
+      <span v-if="lineIds.length > 1" class="scope-multi-tip" :title="`已选 ${lineIds.length} 条产线，月历与 KPI 为合计值`">
+        合计 {{ lineIds.length }} 条
+      </span>
       <div class="scope-actions">
         <el-button size="small" plain :loading="exporting" @click="handleExport">导出本月</el-button>
         <el-button size="small" type="primary" plain :loading="loading" @click="loadAll">刷新</el-button>
       </div>
+    </div>
+    <!-- 多选时把口径写在页面上：合计不等于「随便挑一个代表值」 -->
+    <div v-if="lineIds.length > 1" class="scope-note">
+      当前：<b>{{ scopeName }}</b> —— 检测数 / 缺陷数按所选产线<b>相加</b>，缺陷率按
+      <b>Σ缺陷 ÷ Σ检测</b> 加权，不是各产线缺陷率的平均值；TOP 缺陷类型与最差相机为单产线语义，合计时不给。
     </div>
 
     <!-- ========== 段② 月历（点日期 → 下面换成那天） ========== -->
@@ -125,11 +137,11 @@
             <b class="verdict-label">{{ verdict.label }}</b>
             <span class="verdict-text">{{ verdict.text }}</span>
           </div>
-          <!-- ★ G20：明细筛选激活时，明确标注 KPI 区口径边界，避免厂长误以为已筛选 -->
+          <!-- 明细筛选激活时标注 KPI 口径边界，避免误以为 KPI 已按筛选收敛 -->
           <div v-if="detailFilterActive" class="kpi-scope-note">
-            <b>口径提示</b>：下方 KPI 与月历为<b>所选产线整体</b>，未随上方明细筛选（
+            下方 KPI 与月历为<b>{{ scopeName }}</b>，未随上方筛选（
             <template v-if="breakdown.detailFilterNames">{{ breakdown.detailFilterNames.join('、') }}</template>
-            <template v-else>工位/相机/班次/缺陷类型</template>）变化；筛选结果见下方四宫格。
+            <template v-else>工位/相机/班次/缺陷类型</template>）变化；筛选结果见四宫格。
           </div>
           <div class="kpi-row">
             <div class="kpi-card">
@@ -281,11 +293,9 @@
           </div>
 
           <div class="caliber">
-            统计口径：{{ caliber.rateFormula }} ｜ 相机范围：{{ caliber.cameraType }}
-            ｜ 相机排名最低样本：{{ caliber.rankMinSample }} 张 ｜ 数据源：{{ breakdown.dataSource === 'REALTIME' ? '实时计算（当天）' : '日终快照' }}
-            <br />{{ caliber.counterNote }}
-            <br />{{ breakdown.idleNote }}
-            <br /><span class="caliber-plain"><b>白话解读（给厂长）：</b>{{ caliber.ratePlain }} {{ caliber.passPlain }} {{ caliber.counterPlain }}</span>
+            口径：{{ caliber.rateFormula }} ｜ 相机范围：{{ caliber.cameraType }}
+            ｜ 排名最低样本：{{ caliber.rankMinSample }} 张 ｜ 数据源：{{ breakdown.dataSource === 'REALTIME' ? '实时计算（当天）' : '日终快照' }}
+            <template v-if="breakdown.idleNote"> ｜ {{ breakdown.idleNote }}</template>
           </div>
         </template>
       </div>
@@ -306,13 +316,18 @@ const isAdmin = computed(() => userStore.isAdmin)
 
 // 布局级联筛选只在首次进入时作为默认产线参考（之后以页面内胶囊为准）
 const filterParams = inject('filterParams', ref({ factoryId: null, lineIds: [], stationIds: [] }))
+// ★ 2026-12-12 双向联动：页面内改产线时写回顶部全局筛选（顶部可见、切页沿用）
+const filterActions = inject('filterActions', null)
 
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日']
 const LINE_KEY = 'daily-report:lineId'
 const TARGET_KEY = 'daily-report:targetBoxes'
+/** 与后端 MAX_SCOPE_LINES 对齐：超过 6 条月历格子与图例都读不出来 */
+const MAX_SCOPE_LINES = 6
 
 const month = ref(currentMonth())
-const lineId = ref(initialLineId())
+// 产线 scope：空数组 = 全厂；1 条 = 单产线；多条 = 合并汇总（后端加权口径）
+const lineIds = ref(initialLineIds())
 const lines = ref([{ lineId: 0, lineName: '全厂' }])
 const calendarDays = ref([])
 const summary = ref({})
@@ -345,30 +360,51 @@ function todayStrOf(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${p
 function currentMonth() { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}` }
 const todayStr = todayStrOf(new Date())
 
-function initialLineId() {
-  try {
-    const saved = Number(localStorage.getItem(LINE_KEY))
-    if (Number.isFinite(saved) && saved > 0) return saved
-  } catch (e) { /* 隐私模式忽略 */ }
-  const injected = (filterParams.value?.lineIds || [])[0]
-  return injected ? Number(injected) : 0
+/**
+ * 初始 scope：本地记住的上次选择 → 顶部全局筛选 → 全厂。
+ *
+ * <p>存的是**逗号分隔**的产线 ID（老版本存单个数字，同样能解析），
+ * 因为多选是这一版才加的，不能让老会话的 localStorage 变成「只看一条」。
+ */
+function initialLineIds() {
+  let saved = ''
+  try { saved = String(localStorage.getItem(LINE_KEY) || '') } catch (e) { /* 隐私模式忽略 */ }
+  const fromSaved = saved.split(',').map(s => Number(String(s).trim())).filter(n => Number.isFinite(n) && n > 0)
+  if (fromSaved.length) return Array.from(new Set(fromSaved)).slice(0, MAX_SCOPE_LINES)
+  const injected = (filterParams.value?.lineIds || []).map(Number).filter(n => Number.isFinite(n) && n > 0)
+  return injected.slice(0, MAX_SCOPE_LINES)
 }
 
-/** 目标缺陷框数：按产线存 localStorage，空/0 表示未设目标（区分「异常」与「超标」用） */
+/** 请求参数：多选传 lineIds，单选传 lineId，全厂不传（与后端 parseScopeLines 对应）。 */
+function scopeParams() {
+  if (lineIds.value.length > 1) return { lineIds: lineIds.value.join(',') }
+  if (lineIds.value.length === 1) return { lineId: lineIds.value[0] }
+  return {}
+}
+
+function scopeKeyOf() {
+  return lineIds.value.length ? lineIds.value.join(',') : 'all'
+}
+
+/** 目标缺陷框数：按 scope 存 localStorage，空/0 表示未设目标（区分「异常」与「超标」用） */
 function loadTarget() {
   try {
-    const v = Number(localStorage.getItem(`${TARGET_KEY}:${lineId.value ?? 0}`))
+    const v = Number(localStorage.getItem(`${TARGET_KEY}:${scopeKeyOf()}`))
     return Number.isFinite(v) && v > 0 ? v : 0
   } catch (e) { return 0 }
 }
 function persistTarget() {
   const v = Math.max(0, Number(targetBoxes.value) || 0)
   targetBoxes.value = v
-  try { localStorage.setItem(`${TARGET_KEY}:${lineId.value}`, String(v)) } catch (e) { /* 忽略 */ }
+  try { localStorage.setItem(`${TARGET_KEY}:${scopeKeyOf()}`, String(v)) } catch (e) { /* 忽略 */ }
 }
 
 const monthLabel = computed(() => `${Number(month.value.slice(0, 4))} 年 ${Number(month.value.slice(5, 7))} 月`)
-const scopeName = computed(() => (lines.value.find(l => l.lineId === lineId.value)?.lineName) || '全厂')
+const scopeName = computed(() => {
+  if (!lineIds.value.length) return '全厂'
+  const names = lineIds.value.map(id => lines.value.find(l => l.lineId === id)?.lineName || `#${id}`)
+  return names.length === 1 ? names[0] : names.join(' + ') + ' 合计'
+})
 
 /** 当月 1 日是周几（周一起始）→ 前面补几个空格 */
 const leadingBlanks = computed(() => {
@@ -549,8 +585,7 @@ function cellTitle(c) {
 async function loadCalendar() {
   loading.value = true
   try {
-    const params = { month: month.value }
-    if (lineId.value > 0) params.lineId = lineId.value
+    const params = { month: month.value, ...scopeParams() }
     const res = await getDailyReportCalendar(params)
     const data = res.data?.data || {}
     calendarDays.value = data.days || []
@@ -579,7 +614,7 @@ async function loadBreakdown() {
   if (!selectedDate.value) return
   detailLoading.value = true
   try {
-    const params = lineId.value > 0 ? { lineId: lineId.value } : {}
+    const params = { ...scopeParams() }
     // ★ P1-3：把明细筛选真正传给后端（有值才传，避免空串被当成筛选）
     if (detailFilters.value.workstationId) params.workstationId = detailFilters.value.workstationId
     if (detailFilters.value.cameraId) params.cameraId = detailFilters.value.cameraId
@@ -603,13 +638,48 @@ function pickDate(c) {
   loadBreakdown()
 }
 
+/** 胶囊是否选中：全厂 = 没有任何产线被选；产线 = 在 scope 里 */
+function isActiveLine(id) {
+  return id === 0 ? lineIds.value.length === 0 : lineIds.value.includes(id)
+}
+
+/**
+ * 点胶囊：多选切换（2026-12-12）。
+ *
+ * <ul>
+ *   <li>点「全厂」→ 清空选择（scope = 全厂）；</li>
+ *   <li>点产线 → 加入 / 移出 scope；全部移出后自动回到「全厂」，不出现空 scope；</li>
+ *   <li>超过 {@link MAX_SCOPE_LINES} 条 → 提示并拒绝（后端同样硬拒绝，两边一致）。</li>
+ * </ul>
+ * 改完立刻写回顶部全局筛选，并重载月历 —— 月历与 KPI 会按「所选产线合计」重算。
+ */
 function selectLine(id) {
-  if (id === lineId.value) return
-  lineId.value = id
+  let next
+  if (id === 0) {
+    next = []
+  } else if (lineIds.value.includes(id)) {
+    next = lineIds.value.filter(x => x !== id)
+  } else {
+    if (lineIds.value.length >= MAX_SCOPE_LINES) {
+      ElMessage.warning(`最多同时对比 ${MAX_SCOPE_LINES} 条产线`)
+      return
+    }
+    next = [...lineIds.value, id]
+  }
+  const same = next.join(',') === lineIds.value.join(',')
+  if (same) return
+  applyScope(next)
+}
+
+/** 应用 scope：更新状态 / 本地记忆 / 顶部级联 / 重载数据（唯一入口，避免三处各写一遍） */
+function applyScope(next, reload = true) {
+  lineIds.value = next
+  try { localStorage.setItem(LINE_KEY, next.join(',')) } catch (e) { /* 忽略 */ }
+  // 双向联动：顶部全局筛选同步（切到别的 Tab 也沿用同一组产线）
+  try { filterActions?.setLines?.(next) } catch (e) { /* 提供方缺失时降级为仅本页生效 */ }
   targetBoxes.value = loadTarget()
-  try { localStorage.setItem(LINE_KEY, String(id)) } catch (e) { /* 忽略 */ }
   selectedDate.value = ''
-  loadCalendar()
+  if (reload) loadCalendar()
 }
 
 function shiftMonth(delta) {
@@ -734,8 +804,7 @@ async function handleExport() {
   try {
     const [y, m] = month.value.split('-').map(Number)
     const lastDay = new Date(y, m, 0).getDate()
-    const params = { startDate: `${month.value}-01`, endDate: `${month.value}-${pad(lastDay)}` }
-    if (lineId.value > 0) params.lineId = lineId.value
+    const params = { startDate: `${month.value}-01`, endDate: `${month.value}-${pad(lastDay)}`, ...scopeParams() }
     const res = await exportDailyReport(params)
     const blob = new Blob([res.data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
     const url = URL.createObjectURL(blob)
@@ -774,34 +843,39 @@ async function errorMessage(e) {
   return data?.message || e?.message || String(e)
 }
 
-// 顶部布局级联的产线是全局筛选，变化时跟随（页面内胶囊点击不回写级联，两者不打架）
-watch(() => (filterParams.value?.lineIds || []).join(','), (v, old) => {
-  if (v === old) return
-  const next = Number((filterParams.value?.lineIds || [])[0] || 0)
-  if (next === lineId.value) return
-  lineId.value = next
+// 顶部布局级联的产线是全局筛选，变化时跟随；页面内点胶囊会**回写**级联（双向一致），
+// 所以这里只在「外部真的改了筛选」时生效 —— 用 join 比较，避免自己写回去又被自己触发。
+watch(() => (filterParams.value?.lineIds || []).join(','), (v) => {
+  const next = String(v || '').split(',').map(s => Number(s)).filter(n => Number.isFinite(n) && n > 0)
+  if (next.join(',') === lineIds.value.join(',')) return
+  lineIds.value = next.slice(0, MAX_SCOPE_LINES)
   targetBoxes.value = loadTarget()
   selectedDate.value = ''
   loadCalendar()
 })
 
 onMounted(() => {
+  // 本地记住的 scope 先写回顶部筛选：否则首屏就出现「顶部空、页面看 2 条线」的错位
+  if (lineIds.value.length) {
+    try { filterActions?.setLines?.(lineIds.value) } catch (e) { /* 无提供方时忽略 */ }
+  }
   loadFilterOptions()
   loadAll()
 })
 </script>
 
 <style scoped>
-.page { padding: 16px 20px; outline: none; }
-.page-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 10px; }
-.page-head h2 { margin: 0; font-size: 18px; color: var(--color-text); }
-.head-hint { font-size: 12px; color: var(--color-text-secondary); }
+/* 与其余 Tab 页同款外壳：Layout 已有 24px 内边距，这里不再叠加 */
+.page { outline: none; display: flex; flex-direction: column; gap: 14px; }
+.page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.page-head h2 { margin: 0 0 4px; font-size: 22px; font-weight: 700; color: var(--color-text); }
+.page-head p { margin: 0; font-size: 13px; color: var(--color-text-secondary); }
 
 /* ---------- 段① 产线切换 ---------- */
 .scope-bar {
   display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
   background: var(--color-bg-card); border: 1px solid var(--color-border);
-  border-radius: 8px; padding: 10px 14px; margin-bottom: 14px;
+  border-radius: 14px; padding: 10px 14px;
 }
 .scope-label { font-size: 12px; color: var(--color-text-secondary); }
 .scope-tabs { display: flex; gap: 6px; flex-wrap: wrap; flex: 1; }
@@ -813,9 +887,20 @@ onMounted(() => {
 .scope-tab:hover { border-color: var(--color-border-hover); color: var(--color-primary); }
 .scope-tab.active { background: var(--color-primary); border-color: var(--color-primary); color: #fff; font-weight: 600; }
 .scope-actions { display: flex; gap: 8px; }
+/* 多选产线：右上角计数 + 下方口径说明（合并 ≠ 取某一条代表） */
+.scope-multi-tip {
+  font-size: 12px; font-weight: 600; color: var(--color-primary);
+  background: var(--color-primary-light-9, #ecf5ff); border-radius: 12px; padding: 3px 10px;
+}
+.scope-note {
+  margin-top: -6px; font-size: 12px; line-height: 1.6; color: var(--color-text-secondary);
+  background: var(--color-bg-card); border: 1px dashed var(--color-border);
+  border-radius: 10px; padding: 8px 12px;
+}
+.scope-note b { color: var(--color-text); }
 
 /* ---------- 段② 月历 ---------- */
-.panel { background: var(--color-bg-card); border: 1px solid var(--color-border); border-radius: 8px; margin-bottom: 14px; overflow: hidden; }
+.panel { background: var(--color-bg-card); border: 1px solid var(--color-border); border-radius: 14px; overflow: hidden; }
 .panel-head { padding: 10px 14px; display: flex; align-items: center; gap: 6px; border-bottom: 1px solid var(--color-divider); }
 .month-nav { font-size: 18px; padding: 0 4px; }
 .month-label { font-size: 15px; color: var(--color-text); }
@@ -888,7 +973,7 @@ onMounted(() => {
 
 /* ---------- 段③ 当日维度 ---------- */
 /* ★ P1-1：设备健康趋势 */
-.device-trend { margin-top: 12px; border: 1px solid var(--color-border); border-radius: 8px; padding: 10px 12px; background: var(--color-bg-card); }
+.device-trend { border: 1px solid var(--color-border); border-radius: 12px; padding: 10px 12px; background: var(--color-bg-card); }
 .trend-chart { margin-top: 6px; }
 .trend-svg { width: 100%; height: 90px; display: block; background: var(--color-bg-subtle); border-radius: 4px; }
 .trend-axis { display: flex; justify-content: space-between; font-size: 10px; color: var(--color-text-placeholder); margin-top: 2px; }
@@ -919,7 +1004,7 @@ onMounted(() => {
 .verdict.red .verdict-label { color: var(--color-error); }
 .kpi-row { display: flex; gap: 10px; flex-wrap: wrap; }
 .kpi-card {
-  flex: 1; min-width: 150px; background: var(--color-bg-subtle); border-radius: 8px;
+  flex: 1; min-width: 150px; background: var(--color-bg-subtle); border-radius: 12px;
   padding: 10px 14px; display: flex; flex-direction: column; gap: 2px;
 }
 .kpi-label { font-size: 12px; color: var(--color-text-secondary); }
@@ -941,7 +1026,7 @@ onMounted(() => {
 .caliber-plain b { color: var(--color-primary); }
 
 .grid4 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-top: 12px; }
-.mini-card { border: 1px solid var(--color-border); border-radius: 8px; padding: 10px 12px; background: var(--color-bg-card); }
+.mini-card { border: 1px solid var(--color-border); border-radius: 12px; padding: 10px 12px; background: var(--color-bg-card); }
 .mini-head { font-size: 13px; font-weight: 600; color: var(--color-text); display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
 .mini-hint { font-size: 11px; font-weight: 400; color: var(--color-text-placeholder); }
 /* ★ D-3：明细全量脚注 */

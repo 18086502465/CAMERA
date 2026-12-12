@@ -196,6 +196,18 @@ public class AnomalyAlertRepository {
     public List<Map<String, Object>> countCameraAlertsByDay(java.time.LocalDate start,
                                                              java.time.LocalDate endExclusive,
                                                              Integer lineId) {
+        return countCameraAlertsByDayByLines(start, endExclusive,
+                (lineId == null || lineId <= 0) ? null : java.util.Collections.singletonList(lineId));
+    }
+
+    /**
+     * 多产线版：{@code line_id IN (...)}（统计日报多选产线时的「告警近 7 日趋势」）。
+     *
+     * <p>lineIds 为 null / 空 → 全厂，与旧单个 lineId=0 的行为一致。
+     */
+    public List<Map<String, Object>> countCameraAlertsByDayByLines(java.time.LocalDate start,
+                                                                   java.time.LocalDate endExclusive,
+                                                                   java.util.List<Integer> lineIds) {
         String types = "('CAMERA_FAULT','COUNT_MISMATCH','CPU_HIGH','MEMORY_HIGH','TEMPERATURE_HIGH')";
         StringBuilder sql = new StringBuilder()
                 .append("SELECT alert_type AS alertType, DATE(detect_time) AS day, COUNT(1) AS cnt ")
@@ -205,9 +217,14 @@ public class AnomalyAlertRepository {
         List<Object> params = new java.util.ArrayList<>();
         params.add(java.sql.Timestamp.valueOf(start.atStartOfDay()));
         params.add(java.sql.Timestamp.valueOf(endExclusive.atStartOfDay()));
-        if (lineId != null && lineId > 0) {
-            sql.append("  AND line_id = ? ");
-            params.add(lineId);
+        if (lineIds != null && !lineIds.isEmpty()) {
+            StringBuilder in = new StringBuilder("  AND line_id IN (");
+            for (int i = 0; i < lineIds.size(); i++) {
+                in.append(i == 0 ? "?" : ",?");
+                params.add(lineIds.get(i));
+            }
+            in.append(") ");
+            sql.append(in);
         }
         sql.append("GROUP BY alert_type, DATE(detect_time) ORDER BY day ASC, cnt DESC");
         return jdbcTemplate.queryForList(sql.toString(), params.toArray());

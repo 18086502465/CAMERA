@@ -138,7 +138,8 @@ public class DailyReportController {
     @GetMapping
     public ResultVO<Map<String, Object>> list(@RequestParam(required = false) String startDate,
                                               @RequestParam(required = false) String endDate,
-                                              @RequestParam(required = false) Integer lineId) {
+                                              @RequestParam(required = false) Integer lineId,
+                                              @RequestParam(required = false) String lineIds) {
         LocalDate end = parseDate(endDate, LocalDate.now());
         LocalDate start = parseDate(startDate, end.minusDays(29));
         // ★ 2026-11-20 复测：原来返回 `ResultVO.fail(...)` → **HTTP 200 + body.code=500**
@@ -148,10 +149,12 @@ public class DailyReportController {
         if (start.isAfter(end)) {
             throw new IllegalArgumentException("开始日期不能晚于结束日期");
         }
+        // scope 为空 = 全厂（只回厂级行，保持 PRD D1「每天一行」口径）；多条 = 合并成一行
+        List<Integer> scope = parseScopeLines(lineIds, lineId);
         // ★ 2026-12-10 性能 P0-A：日报列表 30s 短缓存（与月历共用 dailyCache，键前缀区分）。
         //   现场实测近 30 天列表稳定 3.2–3.4s：每行 decorate 都要查前一天快照（N+1），
         //   今天还需 computeDay 跑 6 条 SQL。日报数据日终物化，30 秒延迟对厂长阅读无影响。
-        String listCacheKey = "list|" + start + "|" + end + "|" + (lineId == null ? "all" : lineId);
+        String listCacheKey = "list|" + start + "|" + end + "|" + scopeKey(scope);
         ResultVO<Map<String, Object>> cachedList = dailyCache.get(listCacheKey);
         if (cachedList != null) {
             return cachedList;
@@ -164,20 +167,27 @@ public class DailyReportController {
         if (!snapshotEnd.isBefore(start)) {
             // 快照行在这里统一 decorate（环比/样本标记/dataSource）；实时行在下面单独 decorate，
             // 不能最后统一 forEach —— 会把实时行的 REALTIME 覆盖成 SNAPSHOT
-            for (Map<String, Object> row : dailyReportRepository.listRange(start, snapshotEnd, lineId)) {
-                // ★ 2026-11-19 评审 P0-1：原来 lineId 为 null 时**快照部分返回全部行**
-                //   （厂级行 line_id=0 + 各产线行，共 6 行/天），
-                //   而下面的实时部分只取厂级行（lineId==0）→
-                //   **同一个响应里历史日 6 行、今天 1 行**，结构不一致；
-                //   更糟：下游只要对返回行 SUM，就会**把厂级与产线行相加 → 翻倍**
-                //   （PRD D1 定的口径是「每天一行（厂级汇总）」）。
-                //   现在统一：lineId 为 null → 只返回厂级行；传了 lineId → 只返回该产线行。
-                if (lineId == null ? Integer.valueOf(0).equals(row.get("lineId"))
-                        : lineId.equals(((Number) row.get("lineId")).intValue())) {
-                    decorate(row, toLocalDate(row.get("reportDate")), "SNAPSHOT");
+            // ★ 2026-11-19 评审 P0-1 仍然成立：**每天只回一行**（scope 内多产线合并成一行），
+            //   绝不把厂级行与产线行一起返回 —— 下游 SUM 会翻倍。
+            Map<LocalDate, List<Map<String, Object>>> grouped = new java.util.TreeMap<>();
+            for (Map<String, Object> row : listRows(start, snapshotEnd, scope, true)) {
+                LocalDate d = toLocalDate(row.get("reportDate"));
+                if (d == null) {
+                    // 现场事故（2026-11-17）：快照行缺 reportDate 时不能**丢行**，
+                    // 也不能当作今天 —— 只补 dataSource，让调用方看到「有行但日期缺失」。
+                    decorate(row, null, "SNAPSHOT", scope);
                     rows.add(row);
+                    continue;
                 }
+                grouped.computeIfAbsent(d, k -> new ArrayList<>()).add(row);
             }
+            grouped.forEach((d, rs) -> {
+                Map<String, Object> merged = mergeScopeRows(rowsInScope(rs, scope), scope);
+                if (merged != null) {
+                    decorate(merged, d, "SNAPSHOT", scope);
+                    rows.add(merged);
+                }
+            });
         }
         if (!end.isBefore(today)) {
             // 今天（或区间下界落在今天）实时算；只取需要的那天
@@ -190,12 +200,11 @@ public class DailyReportController {
             //   现在实时段**只到今天为止**（未来日不返回行），
             //   未来日改由 missingSnapshotDates 之外的信息表达（本就无数据）。
             for (LocalDate d = liveFrom; !d.isAfter(today); d = d.plusDays(1)) {
-                for (Map<String, Object> row : dailyReportRepository.computeDay(d, true)) {
-                    if (lineId == null ? Integer.valueOf(0).equals(row.get("lineId"))
-                            : lineId.equals(((Number) row.get("lineId")).intValue())) {
-                        decorate(row, d, "REALTIME");
-                        rows.add(row);
-                    }
+                Map<String, Object> merged = mergeScopeRows(
+                        rowsInScope(dailyReportRepository.computeDay(d, true), scope), scope);
+                if (merged != null) {
+                    decorate(merged, d, "REALTIME", scope);
+                    rows.add(merged);
                 }
             }
         }
@@ -309,6 +318,191 @@ public class DailyReportController {
         return ResultVO.success(data);
     }
 
+    // ==================== 多产线 scope（统计日报多选产线） ====================
+
+    /**
+     * 一次最多同时对比的产线数。
+     *
+     * <p>月历格子里要塞「合计 + 各产线」，超过 6 条就挤成一团；而且多选的目的是
+     * 「几条线一起看」，不是「全厂清单」，再多多半是误操作 —— 与其画出看不懂的图，
+     * 不如直接拒绝并给出可读原因（HTTP 400）。
+     */
+    private static final int MAX_SCOPE_LINES = 6;
+
+    /**
+     * 解析 scope：{@code lineIds=65,19}（新，多选）或 {@code lineId=65}（旧，单选）。
+     *
+     * <p>返回语义：**空列表 = 全厂**；非空 = 去重后的产线 ID 列表（0 与负数代表「全厂」，
+     * 直接从集合里剔除，避免出现「全厂 + 某条线」这种自相矛盾的 scope）。
+     */
+    private List<Integer> parseScopeLines(String lineIdsCsv, Integer lineId) {
+        java.util.LinkedHashSet<Integer> set = new java.util.LinkedHashSet<>();
+        if (lineIdsCsv != null && !lineIdsCsv.trim().isEmpty()) {
+            for (String part : lineIdsCsv.split(",")) {
+                String s = part.trim();
+                if (s.isEmpty()) continue;
+                try {
+                    set.add(Integer.parseInt(s));
+                } catch (NumberFormatException e) {
+                    throw new IllegalArgumentException("lineIds 应为逗号分隔的产线 ID，收到：" + s);
+                }
+            }
+        } else if (lineId != null) {
+            set.add(lineId);
+        }
+        set.removeIf(id -> id == null || id <= 0);
+        if (set.size() > MAX_SCOPE_LINES) {
+            throw new IllegalArgumentException("最多同时对比 " + MAX_SCOPE_LINES + " 条产线，当前 "
+                    + set.size() + " 条");
+        }
+        return new ArrayList<>(set);
+    }
+
+    /** 缓存键里的 scope 片段：空 = 全厂，否则逗号拼接（有序，避免 65,19 与 19,65 各占一份缓存）。 */
+    private String scopeKey(List<Integer> scope) {
+        return scope.isEmpty() ? "all" : String.join(",", scope.stream().map(String::valueOf).toArray(String[]::new));
+    }
+
+    /**
+     * 按 scope 取日报行 —— 单产线与全厂的**唯一入口**。
+     *
+     * <p>刻意保留「≤1 条走旧 {@link DailyReportRepository#listRange}」的分支：
+     * 全厂 / 单产线是现场 99% 的用法，让它们走改造前的同一条 SQL（连
+     * {@code lineId=null} 与 {@code lineId=0} 的差别都保持原样），
+     * 多选只是**新增**路径 —— 出问题时影响面被限制在多选功能本身。
+     *
+     * @param plantAsNull 全厂时传 null（返回厂级 + 各产线行，调用方再筛）还是传 0
+     *                    （只查厂级行）。两个历史调用点语义不同，不能统一成一种。
+     */
+    private List<Map<String, Object>> listRows(LocalDate start, LocalDate end,
+                                               List<Integer> scope, boolean plantAsNull) {
+        if (scope.size() > 1) {
+            return dailyReportRepository.listRangeByLines(start, end, scope);
+        }
+        if (scope.size() == 1) {
+            return dailyReportRepository.listRange(start, end, scope.get(0));
+        }
+        return dailyReportRepository.listRange(start, end, plantAsNull ? null : Integer.valueOf(0));
+    }
+
+    /** 只保留 scope 内的行：空 scope → 厂级行（line_id=0）；否则按 ID 命中。 */
+    private List<Map<String, Object>> rowsInScope(List<Map<String, Object>> rows, List<Integer> scope) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        if (rows == null) return out;
+        for (Map<String, Object> r : rows) {
+            Object v = r.get("lineId");
+            if (!(v instanceof Number)) continue;
+            int id = ((Number) v).intValue();
+            if (scope.isEmpty() ? id == 0 : scope.contains(id)) out.add(r);
+        }
+        return out;
+    }
+
+    /**
+     * 把多产线同一天的行合并成一行（统计日报多选产线的核心口径）。
+     *
+     * <p>三条硬规则：
+     * <ul>
+     *   <li><b>数量类直接相加</b>：检测数 / 缺陷数 / 缺陷图片数 / 相机台数 / 温度告警；</li>
+     *   <li><b>缺陷率必须加权重算</b>：{@code Σ缺陷 ÷ Σ检测 × 1000}，绝不能对 6 条线的
+     *       缺陷率取平均 —— 一条样本极小的产线会把平均值拉飞；</li>
+     *   <li><b>跨线无法比较的字段置空</b>：TOP 缺陷类型、最差相机 / 其缺陷率都是
+     *       单产线语义，合并后置 null 并在响应里说明，不伪造一个「合计最差相机」。</li>
+     * </ul>
+     * 计数累计量（insp/ok/ng）也相加 —— 同一时刻各产线计数器是独立的，加总后仍可做
+     * 「相邻两天差分」，这正是日历左列比率用的口径。
+     */
+    private Map<String, Object> mergeScopeRows(List<Map<String, Object>> rows, List<Integer> scope) {
+        if (rows == null || rows.isEmpty()) return null;
+        if (rows.size() == 1) return rows.get(0);
+
+        long detect = 0, defect = 0, images = 0, camTotal = 0, camOnline = 0, temp = 0;
+        long insp = 0, ok = 0, ng = 0;
+        long version = 0;
+        java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<>();
+        for (Map<String, Object> r : rows) {
+            detect += longOrZero(r.get("detectCount"));
+            defect += longOrZero(r.get("defectCount"));
+            images += longOrZero(r.get("defectImages"));
+            camTotal += longOrZero(r.get("cameraTotal"));
+            camOnline += longOrZero(r.get("cameraOnline"));
+            temp += longOrZero(r.get("tempAlarmCount"));
+            insp += longOrZero(r.get("inspTotalCum"));
+            ok += longOrZero(r.get("okTotalCum"));
+            ng += longOrZero(r.get("ngTotalCum"));
+            version = Math.max(version, longOrZero(r.get("snapshotVersion")));
+            Object nm = r.get("lineName");
+            if (nm != null && !String.valueOf(nm).trim().isEmpty()) names.add(String.valueOf(nm).trim());
+        }
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("lineId", 0);
+        m.put("lineName", names.isEmpty() ? (scope.size() + " 条产线合计")
+                : (String.join(" + ", names) + " 合计"));
+        m.put("merged", true);
+        m.put("mergedLineCount", rows.size());
+        m.put("detectCount", (int) detect);
+        m.put("defectCount", (int) defect);
+        m.put("defectImages", (int) images);
+        m.put("cameraTotal", (int) camTotal);
+        m.put("cameraOnline", (int) camOnline);
+        m.put("tempAlarmCount", (int) temp);
+        // 图片口径缺陷率：无检测 → null（「无数据 ≠ 0」口径，与仓储层一致）
+        m.put("defectRateKilo", detect > 0 ? Math.round(defect * 1000.0 / detect * 100.0) / 100.0 : null);
+        m.put("topDefectTypes", null);
+        m.put("worstCameraCode", null);
+        m.put("worstCameraName", null);
+        m.put("worstCameraRate", null);
+        m.put("worstCameraImages", null);
+        m.put("inspTotalCum", insp);
+        m.put("okTotalCum", ok);
+        m.put("ngTotalCum", ng);
+        m.put("snapshotVersion", version);
+        m.put("mergedNote", "多产线合计：数量类相加，缺陷率按 Σ缺陷 ÷ Σ检测 加权；"
+                + "TOP 缺陷类型 / 最差相机为单产线语义，合计行不提供");
+        return m;
+    }
+
+    /** 可读的 scope 名称：全厂 / 单产线原名 / 「A + B 合计」。找不到名字时退回 #ID，绝不显示空白。 */
+    private String labelOfScope(List<Integer> scope, List<Map<String, Object>> lines) {
+        if (scope.isEmpty()) return "全厂";
+        List<String> names = new ArrayList<>();
+        for (Integer id : scope) {
+            String nm = null;
+            for (Map<String, Object> l : lines) {
+                Object v = l.get("lineId");
+                if (v instanceof Number && ((Number) v).intValue() == id.intValue()) {
+                    Object n = l.get("lineName");
+                    nm = n == null ? null : String.valueOf(n).trim();
+                    break;
+                }
+            }
+            names.add(nm == null || nm.isEmpty() ? ("#" + id) : nm);
+        }
+        return names.size() == 1 ? names.get(0) : (String.join(" + ", names) + " 合计");
+    }
+
+    private static long longOrZero(Object v) {
+        return v instanceof Number ? ((Number) v).longValue() : 0L;
+    }
+
+    /**
+     * 取某天某 scope 的**单行**（多产线时为合并行），供环比 / 计数差分用。
+     *
+     * <p>必须按 scope 取，而不是按当前行的 lineId 取：合并行的 lineId 固定是 0（厂级标记），
+     * 若沿用旧逻辑会去查「全厂前一天」，多选 ZK65+ZK19 时环比就成了和全厂比 —— 静默错。
+     */
+    private Map<String, Object> loadScopeRow(LocalDate day, List<Integer> scope) {
+        List<Map<String, Object>> rows = listRows(day, day, scope, true);
+        // 再按 reportDate 兜一层：仓储层已按日期过滤，但多产线合并一旦把
+        // 相邻两天混进来，缺陷数会被相加 → 环比算成 -44%（比算不出更糟）。
+        List<Map<String, Object>> sameDay = new ArrayList<>();
+        for (Map<String, Object> r : rows) {
+            LocalDate d = toLocalDate(r.get("reportDate"));
+            if (d == null || d.equals(day)) sameDay.add(r);
+        }
+        return mergeScopeRows(rowsInScope(sameDay, scope), scope);
+    }
+
     // ==================== 月历（产线 → 当月每天一格） ====================
 
     /**
@@ -327,29 +521,36 @@ public class DailyReportController {
      */
     @GetMapping("/calendar")
     public ResultVO<Map<String, Object>> calendar(@RequestParam(required = false) String month,
-                                                 @RequestParam(required = false) Integer lineId) {
+                                                 @RequestParam(required = false) Integer lineId,
+                                                 @RequestParam(required = false) String lineIds) {
         LocalDate monthStart = parseMonth(month);
         LocalDate monthEnd = monthStart.withDayOfMonth(monthStart.lengthOfMonth());
         LocalDate today = LocalDate.now();
-        int scope = (lineId == null || lineId == 0) ? 0 : lineId;
+        // scope 为空 = 全厂；1 条 = 单产线（与改造前完全同路径）；多条 = 合并
+        List<Integer> scope = parseScopeLines(lineIds == null ? null : lineIds, lineId);
 
-        // ★ 2026-11-21 P0-3：月历 30s 短缓存。key = 月份 + 产线（结果只依赖这两个入参）
-        String cacheKey = "calendar|" + monthStart.toString() + "|" + scope;
+        // ★ 2026-11-21 P0-3：月历 30s 短缓存。key = 月份 + scope（结果只依赖这两个入参）
+        String cacheKey = "calendar|" + monthStart.toString() + "|" + scopeKey(scope);
         ResultVO<Map<String, Object>> cached = dailyCache.get(cacheKey);
         if (cached != null) {
             return cached;
         }
 
-        // ① 取快照：多取前一天当计数差分基线
+        // ① 取快照：多取前一天当计数差分基线；多产线时按天合并
         Map<LocalDate, Map<String, Object>> byDate = new java.util.TreeMap<>();
         LocalDate snapEnd = monthEnd.isBefore(today) ? monthEnd : today.minusDays(1);
         if (!snapEnd.isBefore(monthStart)) {
-            List<Map<String, Object>> snap = dailyReportRepository.listRange(
-                    monthStart.minusDays(1), snapEnd, scope);
+            List<Map<String, Object>> snap = listRows(
+                    monthStart.minusDays(1), snapEnd, scope, false);
+            Map<LocalDate, List<Map<String, Object>>> grouped = new java.util.TreeMap<>();
             for (Map<String, Object> row : snap) {
                 LocalDate d = toLocalDate(row.get("reportDate"));
-                if (d != null) byDate.put(d, row);
+                if (d != null) grouped.computeIfAbsent(d, k -> new ArrayList<>()).add(row);
             }
+            grouped.forEach((d, rs) -> {
+                Map<String, Object> merged = mergeScopeRows(rowsInScope(rs, scope), scope);
+                if (merged != null) byDate.put(d, merged);
+            });
         }
 
         // ② 计数口径：相邻（且恰好差 1 天）快照的累计值差分。缺日 → 差分不可信，留空
@@ -360,16 +561,13 @@ public class DailyReportController {
             if (insp != null && ng != null) cumByDate.put(d, new long[]{insp, ng});
         });
 
-        // ③ 今天实时补一行
+        // ③ 今天实时补一行（多产线时把各行合并成一行）
         Map<String, Object> todayRow = null;
         if (!today.isBefore(monthStart) && !today.isAfter(monthEnd)) {
-            for (Map<String, Object> row : dailyReportRepository.computeDay(today, true)) {
-                if (scope == ((Number) row.get("lineId")).intValue()) {
-                    row.put("reportDate", today.toString());
-                    todayRow = row;
-                    break;
-                }
-            }
+            List<Map<String, Object>> live = rowsInScope(
+                    dailyReportRepository.computeDay(today, true), scope);
+            todayRow = mergeScopeRows(live, scope);
+            if (todayRow != null) todayRow.put("reportDate", today.toString());
         }
 
         // ④ 组格：全月每一天都出一格（未来日 / 无数据日各有状态，前端不用猜）
@@ -472,7 +670,10 @@ public class DailyReportController {
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("month", monthStart.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM")));
-        data.put("lineId", scope);
+        // lineId 保留旧字段（单产线 / 0=全厂）：多选时为 0，真实口径看 lineIds + scopeLabel
+        data.put("lineId", scope.isEmpty() ? 0 : (scope.size() == 1 ? scope.get(0) : 0));
+        data.put("lineIds", scope);
+        data.put("scopeLabel", labelOfScope(scope, lines));
         data.put("lines", lines);
         data.put("days", days);
         data.put("summary", summary);
@@ -498,10 +699,10 @@ public class DailyReportController {
         long begin = System.currentTimeMillis();
         try {
             LocalDate monthStart = LocalDate.now().withDayOfMonth(1);
-            String cacheKey = "calendar|" + monthStart + "|0";
+            String cacheKey = "calendar|" + monthStart + "|all";
             // 必须先失效：否则 30s TTL 未过期时 calendar() 直接返回旧值，预热失去意义
             dailyCache.invalidate(cacheKey);
-            calendar(null, null);
+            calendar(null, null, null);
         } catch (Exception ex) {
             log.warn("当前月月历缓存预热失败（不影响线上服务）：{}", ex.getMessage());
         } finally {
@@ -526,9 +727,9 @@ public class DailyReportController {
         long begin = System.currentTimeMillis();
         try {
             LocalDate today = LocalDate.now();
-            String cacheKey = breakdownCacheKey(today, 0, null, null, null, null);
+            String cacheKey = breakdownCacheKey(today, java.util.Collections.emptyList(), null, null, null, null);
             synchronized (breakdownLock(cacheKey)) {
-                computeBreakdown(today, 0, null, null, null, null, cacheKey);
+                computeBreakdown(today, java.util.Collections.emptyList(), null, null, null, null, cacheKey);
             }
         } catch (Exception ex) {
             log.warn("当日 breakdown 缓存预热失败（不影响线上服务）：{}", ex.getMessage());
@@ -539,9 +740,10 @@ public class DailyReportController {
     }
 
     /** breakdown 缓存键：与接口筛选参数一一对应，预热与请求必须共用同一构造逻辑 */
-    private static String breakdownCacheKey(LocalDate day, int scope, Integer workstationId,
+    private static String breakdownCacheKey(LocalDate day, List<Integer> scope, Integer workstationId,
                                             Integer cameraId, String defectType, Long shiftId) {
-        return "breakdown|" + day + "|" + scope + "|"
+        return "breakdown|" + day + "|" + (scope == null || scope.isEmpty() ? "all"
+                : String.join(",", scope.stream().map(String::valueOf).toArray(String[]::new))) + "|"
                 + workstationId + "|" + cameraId + "|"
                 + (defectType == null ? "" : defectType.trim()) + "|" + shiftId;
     }
@@ -557,6 +759,8 @@ public class DailyReportController {
     @GetMapping("/{date}/breakdown")
     public ResultVO<Map<String, Object>> breakdown(@PathVariable String date,
                                                    @RequestParam(required = false) Integer lineId,
+                                                   // 多选产线（统计日报）：逗号分隔，最多 6 条；与 lineId 二选一，lineIds 优先
+                                                   @RequestParam(required = false) String lineIds,
                                                    // ★ 2026-11-19 评审 P2-4：这三个筛选参数此前**不存在**，
                                                    //   前端若传了会被 Spring **静默忽略** → 用户以为筛了、实际没筛。
                                                    //   现在显式接收并在响应里如实上报「不生效」，
@@ -574,7 +778,8 @@ public class DailyReportController {
         if (day.isAfter(LocalDate.now())) {
             throw new IllegalArgumentException("不能查询未来日期");
         }
-        int scope = (lineId == null || lineId == 0) ? 0 : lineId;
+        // scope 为空 = 全厂；单条 = 该产线；多条 = 合并汇总
+        List<Integer> scope = parseScopeLines(lineIds, lineId);
 
         // ★ 2026-11-21 P0-3：明细 30s 短缓存。key 含全部影响结果的筛选参数，
         //   避免不同工位/相机/类型/班次共用同一份响应。
@@ -598,35 +803,29 @@ public class DailyReportController {
      * 那会在 2–3s 的重算窗口里留下空缓存，用户请求跟着冷查，实测出现 3.3–3.4s 尖刺。
      * 这里改为算完直接覆盖：预热期间用户读到的仍是上一份未过期缓存，不会掉进空窗。
      */
-    private ResultVO<Map<String, Object>> computeBreakdown(LocalDate day, int scope,
+    private ResultVO<Map<String, Object>> computeBreakdown(LocalDate day, List<Integer> scope,
                                                             Integer workstationId, Integer cameraId,
                                                             String defectType, Long shiftId, String cacheKey) {
         boolean realtime = day.equals(LocalDate.now());
 
         // ① 汇总行：历史日优先用快照（图片可能已归档，重算会得到 0），今天实时算
+        //    多产线时把 scope 内各行合并成一行（数量相加、缺陷率加权重算）
         Map<String, Object> kpi = null;
         String dataSource;
         if (realtime) {
-            for (Map<String, Object> row : dailyReportRepository.computeDay(day, true)) {
-                if (scope == ((Number) row.get("lineId")).intValue()) {
-                    decorate(row, day, "REALTIME");
-                    kpi = row;
-                    break;
-                }
-            }
+            kpi = mergeScopeRows(rowsInScope(dailyReportRepository.computeDay(day, true), scope), scope);
+            if (kpi != null) decorate(kpi, day, "REALTIME", scope);
             dataSource = "REALTIME";
         } else {
-            List<Map<String, Object>> rows = dailyReportRepository.listRange(day, day, scope);
-            if (!rows.isEmpty()) {
-                decorate(rows.get(0), day, "SNAPSHOT");
-                kpi = rows.get(0);
-            }
+            List<Map<String, Object>> rows = rowsInScope(listRows(day, day, scope, false), scope);
+            kpi = mergeScopeRows(rows, scope);
+            if (kpi != null) decorate(kpi, day, "SNAPSHOT", scope);
             dataSource = "SNAPSHOT";
         }
 
         // ★ 2026-11-21 评审 P1-3：工位 / 相机 / 缺陷类型筛选真正落进明细 SQL。
         //   汇总 KPI 仍是 scope 级（不受这三个筛选影响），响应回 detailFilterMessage 说清楚。
-        Map<String, Object> details = dailyReportRepository.computeBreakdownDetails(
+        Map<String, Object> details = dailyReportRepository.computeBreakdownDetailsByLines(
                 day, scope, workstationId, cameraId == null ? null : cameraId.longValue(), defectType, shiftId);
 
         Map<String, Object> anomalies = new LinkedHashMap<>();
@@ -657,7 +856,8 @@ public class DailyReportController {
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("reportDate", day.toString());
-        data.put("lineId", scope);
+        data.put("lineId", scope.isEmpty() ? 0 : (scope.size() == 1 ? scope.get(0) : 0));
+        data.put("lineIds", scope);
         data.put("lineName", kpi == null ? null : kpi.get("lineName"));
         data.put("dataSource", dataSource);
         data.put("kpi", kpi);
@@ -732,7 +932,8 @@ public class DailyReportController {
     @GetMapping(value = "/export", produces = XLSX_MEDIA_TYPE)
     public ResponseEntity<byte[]> export(@RequestParam(required = false) String startDate,
                                          @RequestParam(required = false) String endDate,
-                                         @RequestParam(required = false) Integer lineId) throws Exception {
+                                         @RequestParam(required = false) Integer lineId,
+                                         @RequestParam(required = false) String lineIds) throws Exception {
         LocalDate end = parseDate(endDate, LocalDate.now());
         LocalDate start = parseDate(startDate, end.minusDays(29));
         // ★ 2026-11-20 复测：原来返回 `ResponseEntity.badRequest().build()` → **空 body**
@@ -749,6 +950,8 @@ public class DailyReportController {
             throw new IllegalArgumentException("开始日期不能晚于结束日期");
         }
         LocalDate today = LocalDate.now();
+        // 与 list() 端点共用同一 scope 解析（空 = 全厂，单条 = 该产线，多条 = 合并一行）
+        List<Integer> scope = parseScopeLines(lineIds, lineId);
         LocalDate snapshotEnd = end.isBefore(today) ? end : today.minusDays(1);
         List<Map<String, Object>> rows = new ArrayList<>();
         if (!snapshotEnd.isBefore(start)) {
@@ -759,27 +962,36 @@ public class DailyReportController {
             //   结果：同一个区间，**列表 10 行 / 导出 60 行**，
             //   且导出把厂级行与产线行混在一起 → 拿去做 SUM 又会**翻倍**。
             //   也与 PRD RPT-18「7 天区间 → 8 行」的验收口径不符（每天一行 + 表头）。
-            //   现在与 list() 端点**完全同口径**：lineId 为 null → 只导厂级行；
-            //   传了 lineId → 只导该产线行。导出行数 == 列表行数。
-            for (Map<String, Object> row : dailyReportRepository.listRange(start, snapshotEnd, lineId)) {
-                if (lineId == null ? Integer.valueOf(0).equals(row.get("lineId"))
-                        : lineId.equals(((Number) row.get("lineId")).intValue())) {
+            //   现在与 list() 端点**完全同口径**：每天一行 —— 全厂取厂级行，
+            //   单选取该产线行，多选取所选产线的**合并行**。导出行数 == 列表行数。
+            Map<LocalDate, List<Map<String, Object>>> grouped = new java.util.TreeMap<>();
+            for (Map<String, Object> row : listRows(start, snapshotEnd, scope, true)) {
+                LocalDate d = toLocalDate(row.get("reportDate"));
+                if (d == null) {
+                    // 现场事故（2026-11-17）：快照行缺 reportDate 时不能**丢行**，
+                    // 也不能当作今天 —— 只补 dataSource，让调用方看到「有行但日期缺失」。
+                    decorate(row, null, "SNAPSHOT", scope);
                     rows.add(row);
+                    continue;
                 }
+                grouped.computeIfAbsent(d, k -> new ArrayList<>()).add(row);
             }
+            grouped.forEach((d, rs) -> {
+                Map<String, Object> merged = mergeScopeRows(rowsInScope(rs, scope), scope);
+                if (merged != null) rows.add(merged);
+            });
         }
         if (!end.isBefore(today)) {
-            for (Map<String, Object> row : dailyReportRepository.computeDay(today, true)) {
-                if (lineId == null ? Integer.valueOf(0).equals(row.get("lineId"))
-                        : lineId.equals(((Number) row.get("lineId")).intValue())) {
-                    // ★ 2026-11-19 评审 P0-2：这里原先**漏了 decorate** —— 实时行没有
-                    //   reportDate 键 → 下面的 rows.sort(compareDateDesc) 取 a.get("reportDate")
-                    //   得到 null → db.compareTo(null) → **NPE → HTTP 500**。
-                    //   而「导出本月」这个区间**必然含今天** → **导出按钮 100% 失败**。
-                    //   修法：与 list() 端点一致 —— 实时行也走 decorate（补 reportDate / dataSource）。
-                    decorate(row, today, "REALTIME");
-                    rows.add(row);
-                }
+            Map<String, Object> merged = mergeScopeRows(
+                    rowsInScope(dailyReportRepository.computeDay(today, true), scope), scope);
+            if (merged != null) {
+                // ★ 2026-11-19 评审 P0-2：这里原先**漏了 decorate** —— 实时行没有
+                //   reportDate 键 → 下面的 rows.sort(compareDateDesc) 取 a.get("reportDate")
+                //   得到 null → db.compareTo(null) → **NPE → HTTP 500**。
+                //   而「导出本月」这个区间**必然含今天** → **导出按钮 100% 失败**。
+                //   修法：与 list() 端点一致 —— 实时行也走 decorate（补 reportDate / dataSource）。
+                decorate(merged, today, "REALTIME", scope);
+                rows.add(merged);
             }
         }
         rows.sort((a, b) -> compareDateDesc(a, b));
@@ -788,8 +1000,10 @@ public class DailyReportController {
                 "缺陷图片数(通道)", "缺陷框数较前日%", "在线相机", "相机总数", "温度告警", "TOP1缺陷类型", "数据源");
         List<List<Object>> table = new ArrayList<>();
         for (Map<String, Object> r : rows) {
+            // scope 必须显式传：多选产线的合并行 lineId 恒为 0，
+            // 走 3 参重载会把环比基线退化成「全厂前一天」（静默算错）
             decorate(r, toLocalDate(r.get("reportDate")),
-                    "REALTIME".equals(r.get("dataSource")) ? "REALTIME" : "SNAPSHOT");
+                    "REALTIME".equals(r.get("dataSource")) ? "REALTIME" : "SNAPSHOT", scope);
             table.add(Arrays.asList(
                     String.valueOf(r.get("reportDate")),
                     r.get("lineName") == null ? (Integer.valueOf(0).equals(((Number) r.get("lineId")).intValue()) ? "全厂" : "") : r.get("lineName"),
@@ -818,6 +1032,19 @@ public class DailyReportController {
 
     /** 给行补展示字段：环比（vs 前一天同 scope）、计数口径日增/真缺陷率、样本不足标记、dataSource */
     private void decorate(Map<String, Object> row, LocalDate day, String dataSource) {
+        Object v = row.get("lineId");
+        int lineId = v instanceof Number ? ((Number) v).intValue() : 0;
+        decorate(row, day, dataSource, lineId > 0
+                ? java.util.Collections.singletonList(lineId) : java.util.Collections.emptyList());
+    }
+
+    /**
+     * 带 scope 的环比装饰：前一天基线取**同一组产线的合并值**。
+     *
+     * <p>多选产线时不能按单行的 lineId 找基线（合并行 lineId 恒为 0，会退化成和全厂比），
+     * 所以调用方显式传 scope。
+     */
+    private void decorate(Map<String, Object> row, LocalDate day, String dataSource, List<Integer> scope) {
         if (day == null) {
             // 防御：reportDate 缺失时只补 dataSource，不做依赖日期的环比/计数差分
             row.put("dataSource", dataSource);
@@ -835,17 +1062,10 @@ public class DailyReportController {
         // 计数口径：真缺陷率 = 心跳累计计数日增差分（2026-11-17 实测图片口径恒 1000‰，
         // 无区分度；计数口径从第二次快照起可用）。差分为负 = 相机计数器被重置 → 视为不可信，置 null。
         try {
-            Integer lineId = ((Number) row.get("lineId")).intValue();
-            boolean plantRow = lineId == 0;
-            List<Map<String, Object>> prev = dailyReportRepository.listRange(
-                    day.minusDays(1), day.minusDays(1), plantRow ? null : lineId);
-            Map<String, Object> prevRow = null;
-            for (Map<String, Object> p : prev) {
-                if (Integer.valueOf(0).equals(((Number) p.get("lineId")).intValue()) == plantRow) {
-                    prevRow = p;
-                    break;
-                }
-            }
+            // ★ 2026-12-12 多产线：基线必须按 scope 取（同一组产线上一天合并值），
+            //   不能按当前行 lineId 取 —— 合并行 lineId 固定为 0，会退化成「和全厂比」。
+            boolean plantRow = scope.isEmpty();
+            Map<String, Object> prevRow = loadScopeRow(day.minusDays(1), scope);
             Object prevRate = prevRow == null ? null : prevRow.get("defectRateKilo");
             row.put("prevRateKilo", prevRate);
             // ★ 2026-11-19 评审 P1-4：原来用 **defectRateKilo**（图片口径缺陷率）算环比，
@@ -945,7 +1165,7 @@ public class DailyReportController {
      * （按 total 降序）。无数据时空数组填 0，前端可直接画趋势。
      * <p>只读查询失败时返回空 days/types + 说明，不影响日报主流程。
      */
-    private Map<String, Object> buildAlertTrend(LocalDate day, int scope) {
+    private Map<String, Object> buildAlertTrend(LocalDate day, List<Integer> scope) {
         Map<String, Object> result = new LinkedHashMap<>();
         List<String> days = new ArrayList<>();
         for (int i = 6; i >= 0; i--) days.add(day.minusDays(i).toString());
@@ -956,8 +1176,8 @@ public class DailyReportController {
         Map<String, Map<String, Integer>> byTypeDay = new java.util.HashMap<>();
         if (anomalyAlertRepository != null) {
             try {
-                for (Map<String, Object> row : anomalyAlertRepository.countCameraAlertsByDay(
-                        day.minusDays(6), day.plusDays(1), scope)) {
+                for (Map<String, Object> row : anomalyAlertRepository.countCameraAlertsByDayByLines(
+                        day.minusDays(6), day.plusDays(1), scope.isEmpty() ? null : scope)) {
                     String t = row.get("alertType") == null ? "" : String.valueOf(row.get("alertType"));
                     String d = row.get("day") == null ? "" : String.valueOf(row.get("day"));
                     int cnt = ((Number) row.getOrDefault("cnt", 0)).intValue();

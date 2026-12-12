@@ -36,6 +36,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
@@ -438,7 +439,7 @@ class DailyReportControllerTest {
                 .thenReturn(Collections.singletonList(row));
         when(dailyReportRepository.listRange(eq(today.minusDays(1)), eq(today.minusDays(1)), isNull()))
                 .thenReturn(Collections.emptyList());
-        when(dailyReportRepository.computeBreakdownDetails(eq(today), eq(0), isNull(), isNull(), isNull(), isNull()))
+        when(dailyReportRepository.computeBreakdownDetailsByLines(eq(today), eq(java.util.Collections.emptyList()), isNull(), isNull(), isNull(), isNull()))
                 .thenReturn(new LinkedHashMap<String, Object>());
 
         // ★ 必须用同一个 controller 实例：缓存是实例字段，新建一个就测不到预热效果
@@ -453,7 +454,7 @@ class DailyReportControllerTest {
 
         // 预热查了一次，HTTP 请求若未命中缓存就会变成两次
         verify(dailyReportRepository, times(1))
-                .computeBreakdownDetails(eq(today), eq(0), isNull(), isNull(), isNull(), isNull());
+                .computeBreakdownDetailsByLines(eq(today), eq(java.util.Collections.emptyList()), isNull(), isNull(), isNull(), isNull());
     }
 
     @Test
@@ -467,7 +468,7 @@ class DailyReportControllerTest {
                 .thenReturn(Collections.singletonList(row));
         when(dailyReportRepository.listRange(eq(today.minusDays(1)), eq(today.minusDays(1)), isNull()))
                 .thenReturn(Collections.emptyList());
-        when(dailyReportRepository.computeBreakdownDetails(eq(today), eq(0), isNull(), isNull(), isNull(), isNull()))
+        when(dailyReportRepository.computeBreakdownDetailsByLines(eq(today), eq(java.util.Collections.emptyList()), isNull(), isNull(), isNull(), isNull()))
                 .thenAnswer(inv -> {
                     Thread.sleep(100);
                     return new LinkedHashMap<String, Object>();
@@ -480,7 +481,7 @@ class DailyReportControllerTest {
         for (int i = 0; i < 10; i++) {
             futures.add(pool.submit(() -> {
                 start.await();
-                return controller.breakdown(today.toString(), null, null, null, null, null);
+                return controller.breakdown(today.toString(), null, null, null, null, null, null);
             }));
         }
         start.countDown();
@@ -488,7 +489,7 @@ class DailyReportControllerTest {
         pool.shutdownNow();
 
         verify(dailyReportRepository, times(1))
-                .computeBreakdownDetails(eq(today), eq(0), isNull(), isNull(), isNull(), isNull());
+                .computeBreakdownDetailsByLines(eq(today), eq(java.util.Collections.emptyList()), isNull(), isNull(), isNull(), isNull());
     }
 
     @Test
@@ -508,7 +509,7 @@ class DailyReportControllerTest {
                 .setControllerAdvice(new com.wms.shared.web.GlobalExceptionHandler())
                 .build();
         AtomicBoolean warming = new AtomicBoolean(false);
-        when(dailyReportRepository.computeBreakdownDetails(eq(today), eq(0), isNull(), isNull(), isNull(), isNull()))
+        when(dailyReportRepository.computeBreakdownDetailsByLines(eq(today), eq(java.util.Collections.emptyList()), isNull(), isNull(), isNull(), isNull()))
                 .thenAnswer(inv -> {
                     if (warming.compareAndSet(true, false)) {
                         // 预热重算进行中：此时用户请求必须命中上一份缓存，绝不跟着冷查
@@ -525,7 +526,7 @@ class DailyReportControllerTest {
 
         // 只有「首次装缓存」+「预热重算」两次查库；嵌套的用户请求没有第三次冷查
         verify(dailyReportRepository, times(2))
-                .computeBreakdownDetails(eq(today), eq(0), isNull(), isNull(), isNull(), isNull());
+                .computeBreakdownDetailsByLines(eq(today), eq(java.util.Collections.emptyList()), isNull(), isNull(), isNull(), isNull());
     }
 
     @Test
@@ -550,7 +551,7 @@ class DailyReportControllerTest {
         details.put("detailsAvailable", true);
         details.put("detailDetectCount", 620);
         // ★ P1-3/G20：生产走 6 参（工位/相机/缺陷类型/班次筛选），测试桩同步到新签名。
-        when(dailyReportRepository.computeBreakdownDetails(eq(day), eq(0), isNull(), isNull(), isNull(), isNull()))
+        when(dailyReportRepository.computeBreakdownDetailsByLines(eq(day), eq(java.util.Collections.emptyList()), isNull(), isNull(), isNull(), isNull()))
                 .thenReturn(details);
 
         controllerMvc().perform(get("/api/v1/analytics/daily-reports/2026-11-16/breakdown"))
@@ -581,7 +582,7 @@ class DailyReportControllerTest {
                 .thenReturn(Collections.singletonList(row));
         when(dailyReportRepository.listRange(eq(day.minusDays(1)), eq(day.minusDays(1)), isNull()))
                 .thenReturn(Collections.emptyList());
-        when(dailyReportRepository.computeBreakdownDetails(eq(day), eq(0), eq(3), eq(7L), eq("接头"), isNull()))
+        when(dailyReportRepository.computeBreakdownDetailsByLines(eq(day), eq(java.util.Collections.emptyList()), eq(3), eq(7L), eq("接头"), isNull()))
                 .thenReturn(new LinkedHashMap<>());
 
         controllerMvc().perform(get("/api/v1/analytics/daily-reports/2026-11-16/breakdown")
@@ -591,7 +592,7 @@ class DailyReportControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.ignoredFilters.length()").value(0))
                 .andExpect(jsonPath("$.data.detailFilterMessage").exists());
-        verify(dailyReportRepository).computeBreakdownDetails(eq(day), eq(0), eq(3), eq(7L), eq("接头"), isNull());
+        verify(dailyReportRepository).computeBreakdownDetailsByLines(eq(day), eq(java.util.Collections.emptyList()), eq(3), eq(7L), eq("接头"), isNull());
     }
 
     @Test
@@ -602,7 +603,7 @@ class DailyReportControllerTest {
                 .thenReturn(Collections.singletonList(plantRow(day, 1230, 38, 30.9)));
         when(dailyReportRepository.listRange(eq(day.minusDays(1)), eq(day.minusDays(1)), isNull()))
                 .thenReturn(Collections.emptyList());
-        when(dailyReportRepository.computeBreakdownDetails(eq(day), eq(0), isNull(), isNull(), isNull(), eq(2L)))
+        when(dailyReportRepository.computeBreakdownDetailsByLines(eq(day), eq(java.util.Collections.emptyList()), isNull(), isNull(), isNull(), eq(2L)))
                 .thenReturn(new LinkedHashMap<>());
 
         controllerMvc().perform(get("/api/v1/analytics/daily-reports/2026-11-16/breakdown")
@@ -616,7 +617,7 @@ class DailyReportControllerTest {
                 // G19：白话口径字段必须随 breakdown 返回
                 .andExpect(jsonPath("$.data.caliber.ratePlain").exists())
                 .andExpect(jsonPath("$.data.caliber.passPlain").exists());
-        verify(dailyReportRepository).computeBreakdownDetails(eq(day), eq(0), isNull(), isNull(), isNull(), eq(2L));
+        verify(dailyReportRepository).computeBreakdownDetailsByLines(eq(day), eq(java.util.Collections.emptyList()), isNull(), isNull(), isNull(), eq(2L));
     }
 
     @Test
@@ -635,7 +636,7 @@ class DailyReportControllerTest {
                 .thenReturn(Collections.singletonList(row));
         when(dailyReportRepository.listRange(eq(day.minusDays(1)), eq(day.minusDays(1)), isNull()))
                 .thenReturn(Collections.singletonList(prev));
-        when(dailyReportRepository.computeBreakdownDetails(eq(day), eq(0), isNull(), isNull(), isNull(), isNull()))
+        when(dailyReportRepository.computeBreakdownDetailsByLines(eq(day), eq(java.util.Collections.emptyList()), isNull(), isNull(), isNull(), isNull()))
                 .thenReturn(new LinkedHashMap<>());
 
         controllerMvc().perform(get("/api/v1/analytics/daily-reports/2026-11-16/breakdown"))
@@ -682,6 +683,88 @@ class DailyReportControllerTest {
         verify(dailyReportRepository, org.mockito.Mockito.times(1))
                 .listRange(any(LocalDate.class), any(LocalDate.class), any(Integer.class));
         verify(dailyReportRepository, org.mockito.Mockito.times(1)).listRealLines();
+    }
+
+    // ==================== 多产线（2026-12-12 统计日报多选） ====================
+
+    /**
+     * 多产线合并口径的冻结点（改坏必须停）：
+     * <ul>
+     *   <li>数量类相加：检测 1000 + 3000 = 4000；缺陷 10 + 30 = 40；</li>
+     *   <li>缺陷率**加权重算**：40 / 4000 × 1000 = 10.0‰ —— 绝不是
+     *       (25.0 + 10.0)/2 = 17.5‰ 这种「各产线缺陷率取平均」；</li>
+     *   <li>响应回 lineIds + scopeLabel，前端据此显示「A + B 合计」；</li>
+     *   <li>TOP 缺陷类型 / 最差相机为单产线语义 → 合并时置空，不伪造。</li>
+     * </ul>
+     */
+    @Test
+    @DisplayName("多产线月历：数量相加、缺陷率加权（不是各线缺陷率平均）")
+    void calendarMergesMultipleLines() throws Exception {
+        LocalDate day = LocalDate.of(2026, 11, 10);
+        Map<String, Object> l65 = plantRow(day, 1000, 10, 10.0);
+        l65.put("lineId", 65);
+        l65.put("lineName", "ZK65");
+        Map<String, Object> l19 = plantRow(day, 3000, 30, 10.0);
+        l19.put("lineId", 19);
+        l19.put("lineName", "ZK19");
+        // 故意让两线「单线缺陷率」都是 10‰，但权重不同 —— 加权后仍是 10‰；
+        // 若实现误用平均法，同样的输入会得到 10‰，看不出差异，所以这里再加大样本差异
+        l19.put("detectCount", 9000);
+        l19.put("defectCount", 450);   // 单线 50‰
+
+        when(dailyReportRepository.listRangeByLines(any(LocalDate.class), any(LocalDate.class), anyList()))
+                .thenReturn(Arrays.asList(l65, l19));
+        org.mockito.Mockito.lenient()
+                .when(dailyReportRepository.computeDay(any(), org.mockito.ArgumentMatchers.anyBoolean()))
+                .thenReturn(Collections.emptyList());
+        when(dailyReportRepository.listRealLines())
+                .thenReturn(Arrays.asList(lineOption(65, "ZK65"), lineOption(19, "ZK19")));
+
+        controllerMvc().perform(get("/api/v1/analytics/daily-reports/calendar?month=2026-11&lineIds=65,19"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.lineIds.length()").value(2))
+                .andExpect(jsonPath("$.data.scopeLabel").value("ZK65 + ZK19 合计"))
+                .andExpect(jsonPath("$.data.unitTestIgnore").doesNotExist())
+                .andExpect(jsonPath("$.data.days[9].date").value("2026-11-10"))
+                .andExpect(jsonPath("$.data.days[9].detectCount").value(10000))
+                .andExpect(jsonPath("$.data.days[9].defectCount").value(460))
+                // 加权：460 / 10000 × 1000 = 46.0‰（平均法会得到 30.0‰，差异一眼可见）
+                .andExpect(jsonPath("$.data.days[9].defectRateKilo").value(46.0));
+    }
+
+    @Test
+    @DisplayName("多产线上限：超过 6 条直接 400，不静默截断")
+    void multiLineScopeRejectsTooMany() throws Exception {
+        controllerMvc().perform(get("/api/v1/analytics/daily-reports/calendar?month=2026-11&lineIds=1,2,3,4,5,6,7"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("多产线当天明细：KPI 合计 + 明细按 IN 查询，lineName 标「合计」")
+    void breakdownMergesMultipleLines() throws Exception {
+        LocalDate today = LocalDate.now();
+        Map<String, Object> a = plantRow(today, 1000, 10, 10.0);
+        a.put("lineId", 65);
+        a.put("lineName", "ZK65");
+        Map<String, Object> b = plantRow(today, 3000, 30, 10.0);
+        b.put("lineId", 19);
+        b.put("lineName", "ZK19");
+        when(dailyReportRepository.computeDay(any(), org.mockito.ArgumentMatchers.anyBoolean()))
+                .thenReturn(Arrays.asList(a, b));
+        when(dailyReportRepository.computeBreakdownDetailsByLines(
+                any(LocalDate.class), anyList(), isNull(), isNull(), isNull(), isNull()))
+                .thenReturn(new LinkedHashMap<String, Object>());
+
+        controllerMvc().perform(get("/api/v1/analytics/daily-reports/" + today + "/breakdown?lineIds=65,19"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.lineIds.length()").value(2))
+                .andExpect(jsonPath("$.data.kpi.detectCount").value(4000))
+                .andExpect(jsonPath("$.data.kpi.defectCount").value(40))
+                .andExpect(jsonPath("$.data.kpi.lineName").value("ZK65 + ZK19 合计"));
+
+        verify(dailyReportRepository).computeBreakdownDetailsByLines(
+                eq(today), eq(Arrays.asList(65, 19)), isNull(), isNull(), isNull(), isNull());
     }
 
     private static Map<String, Object> lineOption(int lineId, String lineName) {

@@ -102,21 +102,55 @@ public class StatsCompareRepository {
             return realtimeCapable;
         }
 
-        /** 桶数上限：超出后横轴无法阅读，前端据此提示缩小范围。 */
+        /**
+         * 桶数上限。
+         *
+         * <p>2026-12-12 调整：原值（日 31 / 周 12 / 月 12）是按「一屏能读」拍的，
+         * 但**周、月是按自然周期对齐的**，起点会被前移到周一 / 月初，
+         * 于是「3 个月」这样正好 12 周的区间会对齐出 **13 个桶** → 直接顶破上限。
+         * 现场表现为：点「周」粒度必报「最多 12 个时间桶，当前区间产生 13 个」，
+         * 而且前端切粒度时自动带的默认区间恰好就是 83 天（也是 13 桶）。
+         *
+         * <p>现在按「业务真实需要 + 对齐后容差」重定：
+         * 日 → 四个月（124）、周 → 半年（27）、月 → 两年（24）、班 → 两个月（124 班）。
+         * 留出余量：默认区间若正好压在上限上，用户随便多拉一天就会撞墙。
+         * 预聚合表本来就是 GROUP BY 小表，多几十个点的查询成本可以忽略，
+         * 而「只能看 31 天」对产线复盘来说确实不够用。
+         */
         public int maxBuckets() {
             switch (this) {
                 case HOUR:
                     return 48;
                 case SHIFT:
-                    return 28;
+                    return 124;
                 case DAY:
-                    return 31;
+                    return 124;
                 case WEEK:
-                    return 12;
+                    return 27;
                 case MONTH:
+                    return 24;
+                case QUARTER:
                     return 12;
                 default:
-                    return 8;
+                    return 10;
+            }
+        }
+
+        /** 桶数超限时推荐的更粗粒度（找不到更粗的返回 null）。 */
+        public Granularity coarser() {
+            switch (this) {
+                case HOUR:
+                    return SHIFT;
+                case SHIFT:
+                    return DAY;
+                case DAY:
+                    return WEEK;
+                case WEEK:
+                    return MONTH;
+                case MONTH:
+                    return QUARTER;
+                default:
+                    return null;
             }
         }
 
@@ -245,26 +279,54 @@ public class StatsCompareRepository {
                         + " WHERE is_enabled = 1 ORDER BY shift_id");
     }
 
-    /** 维度名称映射：id → 显示名。前端拿来给 series 命名。 */
+    /**
+     * 维度名称映射：id → 显示名。前端拿来给 series / 表格行命名。
+     *
+     * <p>★ 2026-12-11：工位与相机一律带<b>产线前缀</b>（{@code 产线 / 工位}）。
+     * 现场不同产线下存在<b>同名工位</b>（如「产品正面胶污染检测」在多条产线都有），
+     * 只给工位名时图例与表格行完全无法区分是哪条产线的那一个。
+     * 产线名在 Java 侧拼接（SQL 只取列），避免拼接表达式触发 Druid wall。
+     */
     public Map<Long, String> nameMap(Dimension dimension) {
         String sql;
         switch (dimension) {
             case LINE:
-                sql = "SELECT line_id AS id, line_name AS name FROM dim_production_line WHERE is_deleted = 0";
+                sql = "SELECT line_id AS id, line_name AS name, NULL AS lineName"
+                        + " FROM dim_production_line WHERE is_deleted = 0";
                 break;
             case STATION:
-                sql = "SELECT workstation_id AS id, station_name AS name FROM dim_workstation WHERE is_deleted = 0";
+                sql = "SELECT w.workstation_id AS id, w.station_name AS name, l.line_name AS lineName"
+                        + " FROM dim_workstation w"
+                        + " LEFT JOIN dim_production_line l ON l.line_id = w.line_id"
+                        + " WHERE w.is_deleted = 0";
                 break;
             default:
-                sql = "SELECT camera_id AS id, camera_name AS name FROM dim_camera WHERE is_deleted = 0";
+                sql = "SELECT c.camera_id AS id, c.camera_name AS name, c.camera_code AS code,"
+                        + " l.line_name AS lineName"
+                        + " FROM dim_camera c"
+                        + " LEFT JOIN dim_production_line l ON l.line_id = c.line_id"
+                        + " WHERE c.is_deleted = 0";
                 break;
         }
         Map<Long, String> map = new LinkedHashMap<>();
         for (Map<String, Object> row : jdbcTemplate.queryForList(sql)) {
             Object id = row.get("id");
-            if (id != null) {
-                map.put(((Number) id).longValue(), String.valueOf(row.get("name")));
+            if (id == null) {
+                continue;
             }
+            String name = row.get("name") == null ? "" : String.valueOf(row.get("name"));
+            String lineName = row.get("lineName") == null ? "" : String.valueOf(row.get("lineName")).trim();
+            String display;
+            if (dimension == Dimension.LINE) {
+                display = name;
+            } else if (dimension == Dimension.STATION) {
+                display = lineName.isEmpty() ? name : lineName + " / " + name;
+            } else {
+                String code = row.get("code") == null ? "" : String.valueOf(row.get("code")).trim();
+                String base = code.isEmpty() ? name : name + "（" + code + "）";
+                display = lineName.isEmpty() ? base : lineName + " / " + base;
+            }
+            map.put(((Number) id).longValue(), display);
         }
         return map;
     }
@@ -519,6 +581,14 @@ public class StatsCompareRepository {
                 .append("          h.abnormal_count - LAG(h.abnormal_count) OVER (PARTITION BY h.camera_id ORDER BY h.report_time) AS d_ng")
                 .append("     FROM fact_camera_heartbeat h")
                 .append("    WHERE h.report_time >= ? AND h.report_time < ?")
+                // ★ 2026-12-12 性能：把「对比维度」下推到心跳扫描**之前**。
+                //   原实现先对窗口内全部心跳（单日 ≈ 3 天窗 ≈ 10 万行）跑 LAG 窗口函数，
+                //   再在外层用 dimId IN (...) 过滤 —— 选 3 个工位也只算全部相机。
+                //   现在先用 dim_camera 子查询把相机收窄（子查询走 idx_scope），
+                //   窗口函数只跑这些相机的行。语义等价：外层仍按 IFNULL(c.col,0) 过滤，
+                //   不在 dim_camera 里的相机本来就映射成 0、不会被选中。
+                .append("      AND h.camera_id IN (SELECT dc.camera_id FROM dim_camera dc WHERE dc.")
+                .append(dim.getColumn()).append(" IN (").append(placeholders(objectIds.size())).append("))")
                 .append(" ) d")
                 .append(" LEFT JOIN dim_camera c ON c.camera_id = d.camera_id")
                 .append(" WHERE d.d_detect IS NOT NULL AND d.d_detect >= 0")
@@ -528,6 +598,8 @@ public class StatsCompareRepository {
         List<Object> hbArgs = new ArrayList<>();
         hbArgs.add(Timestamp.valueOf(readFrom));
         hbArgs.add(Timestamp.valueOf(to));
+        // 内层相机子查询的占位符（顺序必须与 SQL 里的出现位置一致）
+        hbArgs.addAll(objectIds);
         hbArgs.add(Timestamp.valueOf(start.atStartOfDay()));
         hbArgs.add(Timestamp.valueOf(to));
         hbArgs.addAll(objectIds);

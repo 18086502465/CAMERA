@@ -2,8 +2,8 @@
   <div class="camera-status-page">
     <div class="page-head">
       <div>
-        <h2>📷 相机状态</h2>
-        <p>默认首页，按相机聚合运行状态、资源指标、上传状态和最近缺陷图。</p>
+        <h2>相机状态</h2>
+        <p>按相机汇总运行状态、资源指标、心跳与上传时效。</p>
       </div>
       <div class="head-actions">
         <router-link to="/stats/images" class="image-link">图像记录</router-link>
@@ -21,7 +21,7 @@
       <el-card shadow="never" class="kpi" title="该相机自首次上报以来的全部图片数（不受时间窗限制）"><span>累计图片</span><strong>{{ stats.imageCount }}</strong></el-card>
     </div>
 
-    <p class="kpi-note">「累计图片」统计该相机自首次上报以来的全部历史（含测试相机），不受「产线统计」时间范围限制，两处数字不能直接对比。</p>
+    <p class="kpi-note">「累计图片」为相机自首次上报以来的全部历史，不受「产线统计」时间范围限制。</p>
     <!-- ★ 2026-12-11：原「累计高危缺陷」卡片与随附的严重度说明已按需求删除。
          现场设备端上报的 severity 恒为 HIGH（实测近 7 天 100%），该指标等于缺陷总数、
          没有信息量；逐相机的严重度仍可在下方表格「严重度」列查看。 -->
@@ -30,7 +30,7 @@
       <template #header>
         <div class="card-title">
           <span>相机上传</span>
-          <small>展示实时状态、资源指标和最近上传图像，所属产线/工位来自系统配置。</small>
+          <small>实时状态 · 资源指标 · 最近上传</small>
         </div>
       </template>
 
@@ -98,7 +98,7 @@
       </el-table>
 
       <div class="table-pager">
-        <span class="pager-tip">每页 {{ tablePageSize }} 台，可选 10 / 20 / 50 / 100</span>
+        <span class="pager-tip">每页 {{ tablePageSize }} 台</span>
         <BasePagination v-model:current-page="tablePage" v-model:page-size="tablePageSize" :total="filteredRows.length" small />
       </div>
     </el-card>
@@ -371,13 +371,19 @@ const buildScopedParams = (base = {}) => {
   return params
 }
 
-const loadData = async () => {
+/**
+ * @param {boolean} force true = 跳过后端 60 秒短缓存（手动刷新 / 首次进入用）；
+ *                        false = 允许命中缓存（30 秒轮询用，避免每轮都跑全量汇总聚合）
+ */
+const loadData = async (force = false) => {
   loading.value = true
   loadError.value = ''
   try {
+    const summaryParams = buildScopedParams({ latestLimit: 1 })
+    if (force) summaryParams.refresh = 1
     const [camRes, imgRes] = await Promise.all([
       getCameraOptions(buildScopedParams({})),
-      getDefectImageCameraSummaries(buildScopedParams({ latestLimit: 1 }))
+      getDefectImageCameraSummaries(summaryParams)
     ])
     recentImages.value = unwrapList(imgRes).map(item => ({ ...item, latestImages: Array.isArray(item.latestImages) ? item.latestImages.map(normalizeImage) : [] }))
     rows.value = normalizeRows(unwrapPage(camRes))
@@ -390,7 +396,28 @@ const loadData = async () => {
     loading.value = false
   }
 }
-const refreshAll = async () => { await loadData() }
+const refreshAll = async () => { await loadData(true) }
+
+/**
+ * 轮询只在页面可见时进行（2026-12-12 性能）：
+ * 浏览器切到后台 / 用户切走页签后，30 秒一次的全量汇总查询纯粹是浪费
+ * （后端一次冷查要扫 33 万行图片表）。恢复可见时立刻补一次，保证回来看到的是新数据。
+ */
+const onVisibilityChange = () => {
+  if (document.hidden) {
+    if (timer) { window.clearInterval(timer); timer = null }
+    return
+  }
+  if (!timer) {
+    refreshAll()
+    startPolling()
+  }
+}
+/** 轮询一律走缓存（force=false）：后端 60 秒内同一筛选只回源一次 */
+const startPolling = () => {
+  if (timer) window.clearInterval(timer)
+  timer = window.setInterval(() => loadData(false), 30000)
+}
 
 const runStatusText = (code) => ({ 0: '停止', 1: '运行', 2: '故障', 3: '待机', 9: '离线' }[code] || '未知')
 const runStatusType = (code) => ({ 0: 'info', 1: 'success', 2: 'danger', 3: 'warning', 9: 'info' }[code] || 'info')
@@ -448,9 +475,10 @@ const goImageRecords = (row) => {
 
 onMounted(() => {
   refreshAll()
-  timer = window.setInterval(refreshAll, 30000)
+  startPolling()
+  document.addEventListener('visibilitychange', onVisibilityChange)
 })
-watch(filterParams, loadData, { deep: true })
+watch(filterParams, () => loadData(true), { deep: true })
 watch(filteredRows, () => {
   const maxPage = Math.max(1, Math.ceil(filteredRows.value.length / tablePageSize.value))
   if (tablePage.value > maxPage) tablePage.value = maxPage
@@ -458,28 +486,34 @@ watch(filteredRows, () => {
 })
 watch(tablePageSize, () => { tablePage.value = 1 })
 watch([searchKeyword, statusFilter, uploadFilter, abnormalFirst], () => { tablePage.value = 1 })
-onBeforeUnmount(() => { if (timer) window.clearInterval(timer) })
+onBeforeUnmount(() => {
+  if (timer) window.clearInterval(timer)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+})
 </script>
 
 <style scoped>
+/* ===== 页面外壳基准（2026-12-12 全站统一，各 Tab 页同款）=====
+   纵向 16px 间距；标题 22px；说明 13px 灰；卡片 14px 圆角 + 1px 边框 + 无阴影；
+   KPI 数值 28px；表格/工具栏 12px 辅助文字。改这里之前先看其它 Tab 页是否同款。 */
 .camera-status-page { display: flex; flex-direction: column; gap: 16px; }
 .page-head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }
-.page-head h2 { margin: 0 0 6px; font-size: 22px; color: #111827; }
-.page-head p { margin: 0; color: var(--color-text-secondary); font-size: 14px; }
+.page-head h2 { margin: 0 0 4px; font-size: 22px; font-weight: 700; color: var(--color-text); }
+.page-head p { margin: 0; color: var(--color-text-secondary); font-size: 13px; }
 .head-actions { display: flex; align-items: center; gap: 10px; }
 .image-link { text-decoration: none; color: var(--color-primary); font-size: 13px; font-weight: 700; padding: 8px 12px; border-radius: 8px; background: var(--color-primary-bg); }
 .kpi-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
 .kpi-note { margin: -4px 0 12px; color: var(--color-text-secondary); font-size: 12px; line-height: 1.6; }
 .kpi { border: 1px solid var(--color-border); border-radius: 14px; }
-.kpi span { display: block; color: var(--color-text-secondary); font-size: 13px; margin-bottom: 8px; }
-.kpi strong { display: block; color: var(--color-text); font-size: 28px; line-height: 1; }
+.kpi span { display: block; color: var(--color-text-secondary); font-size: 12px; margin-bottom: 6px; }
+.kpi strong { display: block; color: var(--color-text); font-size: 28px; font-weight: 700; line-height: 1; }
 .kpi.success strong, .ok-count { color: var(--color-success); }
 .kpi.warning strong { color: var(--color-warning-dark); }
 .kpi.danger strong, .defect-count, .fault-text { color: var(--color-error); }
 .table-card { border-radius: 14px; border: 1px solid var(--color-border); }
 .card-title { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-.card-title span { font-weight: 800; color: var(--color-text); }
-.card-title small { color: var(--color-text-placeholder); font-weight: 400; }
+.card-title span { font-size: 14px; font-weight: 700; color: var(--color-text); }
+.card-title small { color: var(--color-text-placeholder); font-size: 12px; font-weight: 400; }
 .table-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
 .toolbar-search { width: 360px; max-width: 100%; }
 .toolbar-select { width: 142px; }

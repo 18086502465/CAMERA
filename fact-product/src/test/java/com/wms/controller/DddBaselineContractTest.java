@@ -172,7 +172,7 @@ class DddBaselineContractTest {
     @DisplayName("camera-summaries: code=200 且 data 为数组（图像记录页数据源）")
     void cameraSummariesStructure() throws Exception {
         when(defectImageService.listCameraSummaries(any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), any(), any(), any()))
+                any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(Collections.emptyList());
 
         MockMvc mvc = MockMvcBuilders.standaloneSetup(defectImageController).build();

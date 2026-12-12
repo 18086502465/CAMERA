@@ -202,6 +202,43 @@ public class DailyReportRepository {
     }
 
     /**
+     * 区间内**多条产线**的日报行（统计日报多选产线时用）。
+     *
+     * <p>lineIds 为 null / 空 → 不加产线过滤（返回全部行：厂级 + 各产线）；
+     * 非空 → {@code line_id IN (...)}。是否只要厂级行由调用方自行筛（与既有
+     * {@link #listRange} 的「null 不过滤」语义保持一致，避免同一方法两套默认值）。
+     *
+     * <p>用 IN 而不是循环发 SQL：月历一次取整月 × N 条产线，循环会变成 N 次往返；
+     * 现场 6 条产线 × 31 天 ≈ 186 行，IN 查询毫秒级。
+     */
+    public List<Map<String, Object>> listRangeByLines(LocalDate start, LocalDate end, java.util.List<Integer> lineIds) {
+        StringBuilder sql = new StringBuilder(
+                "SELECT report_date AS reportDate, line_id AS lineId, line_name AS lineName, detect_count AS detectCount, " +
+                        "defect_count AS defectCount, defect_images AS defectImages, defect_rate_kilo AS defectRateKilo, " +
+                        "camera_total AS cameraTotal, camera_online AS cameraOnline, temp_alarm_count AS tempAlarmCount, " +
+                        "top_defect_types AS topDefectTypes, worst_camera_code AS worstCameraCode, " +
+                        "worst_camera_name AS worstCameraName, worst_camera_rate AS worstCameraRate, " +
+                        "worst_camera_images AS worstCameraImages, " +
+                        "insp_total_cum AS inspTotalCum, ok_total_cum AS okTotalCum, ng_total_cum AS ngTotalCum, " +
+                        "snapshot_version AS snapshotVersion " +
+                        "FROM fact_daily_line_report WHERE report_date BETWEEN ? AND ? ");
+        List<Object> params = new ArrayList<>();
+        params.add(java.sql.Date.valueOf(start));
+        params.add(java.sql.Date.valueOf(end));
+        if (lineIds != null && !lineIds.isEmpty()) {
+            StringBuilder in = new StringBuilder(" AND line_id IN (");
+            for (int i = 0; i < lineIds.size(); i++) {
+                in.append(i == 0 ? "?" : ",?");
+                params.add(lineIds.get(i));
+            }
+            in.append(") ");
+            sql.append(in);
+        }
+        sql.append(" ORDER BY report_date DESC, line_id ASC");
+        return jdbcTemplate.queryForList(sql.toString(), params.toArray());
+    }
+
+    /**
      * 有 REAL 相机在册的产线清单（月历页的产线胶囊 Tab 数据源）。
      *
      * <p>用 dim_camera 而不是 dim_production_line 全量：没挂 REAL 相机的产线
@@ -263,15 +300,36 @@ public class DailyReportRepository {
     public Map<String, Object> computeBreakdownDetails(LocalDate date, Integer lineId,
                                                         Integer workstationId, Long cameraId,
                                                         String defectType, Long shiftId) {
+        // 0 / null = 全厂（不加产线过滤），与改造前完全一致
+        return computeBreakdownDetailsByLines(date,
+                (lineId == null || lineId <= 0) ? null : java.util.Collections.singletonList(lineId),
+                workstationId, cameraId, defectType, shiftId);
+    }
+
+    /**
+     * 多产线版明细：{@code c.line_id IN (...)}。
+     *
+     * <p>lineIds 为 null / 空 → 全厂（不加过滤）。统计日报多选产线时，
+     * 四个明细块（类型 / 相机 / 小时 / 全量计数）都在**同一套 WHERE** 里按多产线收敛，
+     * 保证「排行榜筛了、脚注没筛」这类不一致不会重新出现。
+     */
+    public Map<String, Object> computeBreakdownDetailsByLines(LocalDate date, java.util.List<Integer> lineIds,
+                                                              Integer workstationId, Long cameraId,
+                                                              String defectType, Long shiftId) {
         Timestamp dayStart = Timestamp.valueOf(date.atStartOfDay());
         Timestamp dayEnd = Timestamp.valueOf(date.plusDays(1).atStartOfDay());
         List<Object> params = new ArrayList<>();
         params.add(dayStart);
         params.add(dayEnd);
         StringBuilder filterWhere = new StringBuilder();
-        if (lineId != null && lineId > 0) {
-            filterWhere.append(" AND c.line_id = ? ");
-            params.add(lineId);
+        if (lineIds != null && !lineIds.isEmpty()) {
+            StringBuilder in = new StringBuilder(" AND c.line_id IN (");
+            for (int i = 0; i < lineIds.size(); i++) {
+                in.append(i == 0 ? "?" : ",?");
+                params.add(lineIds.get(i));
+            }
+            in.append(") ");
+            filterWhere.append(in);
         }
         if (workstationId != null && workstationId > 0) {
             filterWhere.append(" AND c.workstation_id = ? ");

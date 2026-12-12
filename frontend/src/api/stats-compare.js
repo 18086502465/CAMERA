@@ -19,7 +19,8 @@ export function getStatsCompareMetadata(params) {
  * 主查询：一次返回图表系列 + 多指标表格（两种行视角）+ 汇总。
  *
  * @param {Object} params
- * @param {string} params.metric       DETECT / DEFECT / DEFECT_TYPE / NG_RATE
+ * @param {string} [params.metrics]    逗号分隔的统计维度（2026-12-11 多选，最多 3 个）
+ * @param {string} [params.metric]     旧的单指标参数（兼容保留，metrics 优先）
  * @param {string} params.dimension    LINE / STATION / CAMERA
  * @param {string} params.objectIds    逗号分隔的对比对象 ID（最多 8 个）
  * @param {string} [params.defectTypes] 逗号分隔的缺陷类型（仅 DEFECT_TYPE）

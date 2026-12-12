@@ -18,10 +18,17 @@ public interface IDefectImageService {
                                          String keyword, String severity, String defectType,
                                          String resolution, LocalDateTime startTime, LocalDateTime endTime);
 
+    /**
+     * 按相机聚合图片统计与最近图片。
+     *
+     * @param refresh {@code true} = 跳过短缓存强制回源（页面「刷新」按钮用）；
+     *                {@code false/null} = 允许命中 60 秒缓存（30 秒轮询用，避免每次轮询都跑全量聚合）
+     */
     List<Map<String, Object>> listCameraSummaries(Integer latestLimit, String cameraId, String cameraName,
                                                   Integer factoryId, Integer lineId, Integer stationId,
                                                   String keyword, String severity, String defectType,
-                                                  String resolution, LocalDateTime startTime, LocalDateTime endTime);
+                                                  String resolution, LocalDateTime startTime, LocalDateTime endTime,
+                                                  Boolean refresh);
 
     Map<String, Object> listHistoryPage(Integer page, Integer size, String cameraId, String cameraName,
                                         Integer factoryId, Integer lineId, Integer stationId,

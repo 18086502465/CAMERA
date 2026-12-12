@@ -119,7 +119,7 @@ async function waitText(page, text, timeoutMs = 15000) {
     // ★ 2026-11-21：P1-2 新增「直通率（心跳口径·待校准）」第 5 张卡，断言同步为 5。
     check('④ 当日 KPI 卡 = 5（含心跳口径直通率）', kpiCount === 5, `${kpiCount} 张`)
     check('④b 四宫格维度卡 = 4', miniCount === 4, `${miniCount} 张`)
-    check('④c 口径页脚存在', await waitText(page, '统计口径', 10000))
+    check('④c 口径页脚存在', await waitText(page, '口径：', 10000))
 
     // 对比用 KPI：取「在线相机」——前三个是计数差分，历史日恒为「待积累」，
     // 用它做对比永远相同，会把「lineId 没透传」和「计数没积累」混为一谈。
@@ -177,6 +177,67 @@ async function waitText(page, text, timeoutMs = 15000) {
       !!switched && changed,
       changed ? `变化字段=${diffKeys.join('/')}（全厂在线=${plantKpi} / ${activeName}=${lineKpi}）`
               : `全厂与 ${activeName} 的所有 KPI 完全相同 —— 该日期该产线本就等于全厂（数据实况，非透传问题）`)
+
+    // ==================== ⑦ 多选产线（2026-12-12） ====================
+    // 再点一条产线 → 两条同时 active；页面出现「合计 N 条」与加权口径说明；
+    // 顶部全局筛选同步显示同一组产线（双向联动，不能只页面内变）。
+    const multi = await page.evaluate(() => {
+      const tabs = [...document.querySelectorAll('.scope-tab')]
+      const target = tabs.find((t) => !(t.textContent || '').includes('全厂') && !t.classList.contains('active'))
+      if (!target) return null
+      const name = (target.textContent || '').trim()
+      target.click()
+      return name
+    })
+    let multiOk = false
+    for (let i = 0; i < 20; i++) {
+      await sleep(600)
+      multiOk = await page.evaluate(() => document.querySelectorAll('.scope-tab.active').length === 2)
+      if (multiOk) break
+    }
+    const multiState = await page.evaluate(() => ({
+      active: [...document.querySelectorAll('.scope-tab.active')].map((b) => (b.textContent || '').trim()),
+      tip: (document.querySelector('.scope-multi-tip')?.textContent || '').trim(),
+      note: (document.querySelector('.scope-note')?.textContent || '').trim(),
+      title: (document.querySelector('.page-head h2')?.textContent || '').trim(),
+      // 顶部「产线」多选旁的计数徽标（Layout.vue: .hdr-select > .hs-label > .badge）
+      topBadge: (document.querySelector('.sel-line')?.closest('.hdr-select')?.querySelector('.badge')?.textContent || '').trim()
+    }))
+    check('⑦ 产线可多选（同时 2 条 active）', !!multi && multiOk, `active=${multiState.active.join('/')}`)
+    check('⑦b 出现「合计 N 条」并写入加权口径说明',
+      /合计\s*2\s*条/.test(multiState.tip) && multiState.note.includes('Σ缺陷'),
+      `tip=${multiState.tip} / note=${multiState.note.slice(0, 40)}`)
+    // 顶部级联必须跟着变：只页面内变 = 用户切到别的 Tab 就自相矛盾
+    check('⑦c 顶部全局筛选与页面多选双向同步',
+      multiState.topBadge === '2', `顶部产线计数徽标=${multiState.topBadge || '读不到'}`)
+
+    // ⑦d 合计 KPI 应大于等于任一单产线：两线相加一定不小于「只选一条」
+    const sumKpi = await readKpiSnapshot()
+    const num = (v) => {
+      const s = String(v || '').replace(/[^\d.万]/g, '')
+      if (s.includes('万')) return parseFloat(s) * 10000
+      const f = parseFloat(s)
+      return Number.isFinite(f) ? f : 0
+    }
+    const detectKey = Object.keys(sumKpi).find((k) => k.includes('检测总数'))
+    check('⑦d 合计口径生效（多选后检测总数 ≥ 单产线）',
+      !detectKey || num(sumKpi[detectKey]) >= num(lineSnap[detectKey]),
+      `单线=${lineSnap[detectKey]} → 合计=${sumKpi[detectKey]}`)
+
+    // ⑦e 点「全厂」回到单 scope（清空多选）
+    await page.evaluate(() => {
+      const t = [...document.querySelectorAll('.scope-tab')].find((b) => (b.textContent || '').includes('全厂'))
+      if (t) t.click()
+    })
+    let backPlant = false
+    for (let i = 0; i < 20; i++) {
+      await sleep(500)
+      backPlant = await page.evaluate(() =>
+        document.querySelectorAll('.scope-tab.active').length === 1 &&
+        (document.querySelector('.scope-tab.active')?.textContent || '').includes('全厂'))
+      if (backPlant) break
+    }
+    check('⑦e 点「全厂」清空多选', backPlant)
 
     // ⑥ 错误
     check('⑥ 无 JS 运行时错误', jsErrors.length === 0, jsErrors[0] || '')

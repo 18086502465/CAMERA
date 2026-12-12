@@ -82,7 +82,7 @@ class P3Batch56ContractTest {
                 any(), any(), any(), any(), any(), any())).thenReturn(Collections.emptyMap());
 
         java.util.List<Map<String, Object>> result =
-                defectImageService.listCameraSummaries(5, null, null, null, null, null, null, null, null, null, null, null);
+                defectImageService.listCameraSummaries(5, null, null, null, null, null, null, null, null, null, null, null, null);
 
         org.junit.jupiter.api.Assertions.assertEquals(1, result.size());
         org.junit.jupiter.api.Assertions.assertEquals("DA9200622", result.get(0).get("cameraId"));

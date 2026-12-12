@@ -2,8 +2,8 @@
   <div class="server-monitor-page">
     <div class="page-head">
       <div>
-        <h2>🖥️ 服务器监控</h2>
-        <p>目标服务器（本机）CPU、内存、磁盘空间与磁盘 I/O 实时指标</p>
+        <h2>服务器监控</h2>
+        <p>本机 CPU、内存、磁盘容量与 I/O 实时指标。</p>
       </div>
       <div class="head-actions">
         <el-select v-model="interval" class="interval-select" @change="restartTimer">
@@ -284,18 +284,36 @@ function timeAxis() {
   }
 }
 
+/**
+ * 数值轴：必须由本函数合并，不要在调用处写 `{ ...axisBase }`。
+ *
+ * <p>★ 2026-12-11 现场截图复核：原来四处写的是
+ * `{ type:'value', axisLabel:{ formatter }, ...axisBase }` —— axisBase 里的
+ * axisLabel 展开在后面，把带单位的 formatter 整块覆盖掉了。结果 CPU / 内存左轴
+ * 丢了 `%`、磁盘读写速率直接显示 10,000,000 这种原始字节数（还撑爆左边距被截断）。
+ * 这里把 axisLabel 放在最后合并，顺序固定，避免再次被覆盖。
+ */
+function valueAxis(axisLabel = {}, extra = {}) {
+  return {
+    ...axisBase,
+    type: 'value',
+    ...extra,
+    axisLabel: { ...axisBase.axisLabel, ...axisLabel }
+  }
+}
+
 const cpuChartOption = computed(() => ({
   tooltip: { trigger: 'axis', valueFormatter: (v) => (v === null ? '--' : `${v}%`) },
   legend: { bottom: 0, textStyle: { fontSize: 11 } },
-  grid: { left: 46, right: 20, top: 20, bottom: 34 },
+  grid: { left: 46, right: 20, top: 20, bottom: 48 },
   xAxis: timeAxis(),
-  yAxis: { type: 'value', min: 0, max: 100, axisLabel: { formatter: '{value}%', fontSize: 11 }, ...axisBase },
+  yAxis: valueAxis({ formatter: '{value}%' }, { min: 0, max: 100 }),
   series: [
     {
       name: 'CPU 使用率',
       type: 'line',
       smooth: true,
-      showSymbol: false,
+      showSymbol: false, itemStyle: { color: '#409eff' }, // 图例图标取 itemStyle.color，不设会跟 lineStyle 撞色
       lineStyle: { width: 2, color: '#409eff' },
       areaStyle: { color: 'rgba(64,158,255,0.12)' },
       data: history.value.map((p) => p.cpuUsagePercent)
@@ -306,18 +324,18 @@ const cpuChartOption = computed(() => ({
 const memoryChartOption = computed(() => ({
   tooltip: { trigger: 'axis' },
   legend: { bottom: 0, textStyle: { fontSize: 11 } },
-  grid: { left: 46, right: 52, top: 20, bottom: 34 },
+  grid: { left: 46, right: 60, top: 20, bottom: 48 },
   xAxis: timeAxis(),
   yAxis: [
-    { type: 'value', min: 0, max: 100, axisLabel: { formatter: '{value}%', fontSize: 11 }, ...axisBase },
-    { type: 'value', axisLabel: { formatter: (v) => fmtBytes(v), fontSize: 11 }, splitLine: { show: false } }
+    valueAxis({ formatter: '{value}%' }, { min: 0, max: 100 }),
+    valueAxis({ formatter: (v) => fmtBytes(v) }, { splitLine: { show: false } })
   ],
   series: [
     {
       name: '内存使用率',
       type: 'line',
       smooth: true,
-      showSymbol: false,
+      showSymbol: false, itemStyle: { color: '#67c23a' }, // 图例图标取 itemStyle.color，不设会跟 lineStyle 撞色
       lineStyle: { width: 2, color: '#67c23a' },
       areaStyle: { color: 'rgba(103,194,58,0.12)' },
       data: history.value.map((p) => p.memoryUsagePercent)
@@ -327,7 +345,7 @@ const memoryChartOption = computed(() => ({
       type: 'line',
       yAxisIndex: 1,
       smooth: true,
-      showSymbol: false,
+      showSymbol: false, itemStyle: { color: '#e6a23c' }, // 图例图标取 itemStyle.color，不设会跟 lineStyle 撞色
       lineStyle: { width: 1.5, type: 'dashed', color: '#e6a23c' },
       data: history.value.map((p) => p.memoryUsedBytes)
     }
@@ -340,19 +358,15 @@ const ioRateChartOption = computed(() => ({
     valueFormatter: (v) => (v === null || v === undefined ? '--' : fmtBytes(v) + '/s')
   },
   legend: { bottom: 0, textStyle: { fontSize: 11 } },
-  grid: { left: 62, right: 20, top: 20, bottom: 34 },
+  grid: { left: 78, right: 20, top: 20, bottom: 48 },
   xAxis: timeAxis(),
-  yAxis: {
-    type: 'value',
-    axisLabel: { formatter: (v) => fmtBytes(v) + '/s', fontSize: 11 },
-    ...axisBase
-  },
+  yAxis: valueAxis({ formatter: (v) => fmtBytes(v) + '/s' }),
   series: [
     {
       name: '读速率',
       type: 'line',
       smooth: true,
-      showSymbol: false,
+      showSymbol: false, itemStyle: { color: '#909399' }, // 图例图标取 itemStyle.color，不设会跟 lineStyle 撞色
       lineStyle: { width: 2, color: '#909399' },
       areaStyle: { color: 'rgba(144,147,153,0.12)' },
       // null 值会让 ECharts 断线，正好表达"首次采样无数据"
@@ -362,7 +376,7 @@ const ioRateChartOption = computed(() => ({
       name: '写速率',
       type: 'line',
       smooth: true,
-      showSymbol: false,
+      showSymbol: false, itemStyle: { color: '#f56c6c' }, // 图例图标取 itemStyle.color，不设会跟 lineStyle 撞色
       lineStyle: { width: 2, color: '#f56c6c' },
       areaStyle: { color: 'rgba(245,108,108,0.12)' },
       data: history.value.map((p) => p.writeBytesPerSec)
@@ -376,15 +390,15 @@ const iopsChartOption = computed(() => ({
     valueFormatter: (v) => (v === null || v === undefined ? '--' : `${v} IOPS`)
   },
   legend: { bottom: 0, textStyle: { fontSize: 11 } },
-  grid: { left: 52, right: 20, top: 20, bottom: 34 },
+  grid: { left: 56, right: 20, top: 20, bottom: 48 },
   xAxis: timeAxis(),
-  yAxis: { type: 'value', axisLabel: { formatter: '{value}', fontSize: 11 }, ...axisBase },
+  yAxis: valueAxis(),
   series: [
     {
       name: '读 IOPS',
       type: 'line',
       smooth: true,
-      showSymbol: false,
+      showSymbol: false, itemStyle: { color: '#409eff' }, // 图例图标取 itemStyle.color，不设会跟 lineStyle 撞色
       lineStyle: { width: 2, color: '#409eff' },
       data: history.value.map((p) => p.readOpsPerSec)
     },
@@ -392,7 +406,7 @@ const iopsChartOption = computed(() => ({
       name: '写 IOPS',
       type: 'line',
       smooth: true,
-      showSymbol: false,
+      showSymbol: false, itemStyle: { color: '#e6a23c' }, // 图例图标取 itemStyle.color，不设会跟 lineStyle 撞色
       lineStyle: { width: 2, color: '#e6a23c' },
       data: history.value.map((p) => p.writeOpsPerSec)
     }
@@ -539,28 +553,26 @@ function progressColor(percent) {
 </script>
 
 <style scoped>
-.server-monitor-page {
-  padding: 4px 2px 24px;
-}
+.server-monitor-page { display: flex; flex-direction: column; gap: 16px; }
 
 .page-head {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
   gap: 16px;
-  margin-bottom: 16px;
 }
 
 .page-head h2 {
   margin: 0 0 4px;
-  font-size: 20px;
-  color: #1a1a2e;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--color-text);
 }
 
 .page-head p {
   margin: 0;
   font-size: 13px;
-  color: #909399;
+  color: var(--color-text-secondary);
 }
 
 .head-actions {
@@ -573,16 +585,13 @@ function progressColor(percent) {
   width: 96px;
 }
 
-.error-alert {
-  margin-bottom: 14px;
-}
+
 
 /* KPI 卡片 —— 与相机状态页保持一致的视觉语言 */
 .kpi-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 14px;
-  margin-bottom: 14px;
+  gap: 12px;
 }
 
 .kpi :deep(.el-card__body) {
@@ -591,28 +600,28 @@ function progressColor(percent) {
 
 .kpi span {
   display: block;
-  font-size: 13px;
-  color: #909399;
+  font-size: 12px;
+  color: var(--color-text-secondary);
   margin-bottom: 6px;
 }
 
 .kpi strong {
   display: block;
-  font-size: 26px;
-  font-weight: 600;
-  color: #1a1a2e;
-  line-height: 1.2;
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--color-text);
+  line-height: 1;
 }
 
 .kpi small {
   display: block;
   margin-top: 6px;
   font-size: 12px;
-  color: #a8abb2;
+  color: var(--color-text-placeholder);
 }
 
 .kpi.danger strong {
-  color: #f56c6c;
+  color: var(--color-error);
 }
 
 .kpi-bar {
@@ -623,8 +632,7 @@ function progressColor(percent) {
 .chart-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  gap: 14px;
-  margin-bottom: 14px;
+  gap: 12px;
 }
 
 .chart-card :deep(.el-card__body) {
@@ -639,21 +647,18 @@ function progressColor(percent) {
 }
 
 .card-title span {
-  font-size: 15px;
-  font-weight: 600;
-  color: #1a1a2e;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--color-text);
 }
 
 .card-title small {
   font-size: 12px;
-  color: #909399;
+  color: var(--color-text-placeholder);
 }
 
 /* 表格与信息卡 */
-.table-card,
-.info-card {
-  margin-bottom: 14px;
-}
+.kpi, .chart-card, .table-card, .info-card { border-radius: 14px; border: 1px solid var(--color-border); }
 
 .table-card :deep(.el-card__body),
 .info-card :deep(.el-card__body) {

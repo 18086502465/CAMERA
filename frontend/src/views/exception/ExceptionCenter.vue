@@ -44,8 +44,7 @@
       </el-card>
     </div>
     <p class="kpi-note">
-      口径：失败率 = 最近 60 分钟上传失败数 ÷ 上传尝试数；无样本显示「未接入」而非 0%，不代表采集正常。
-      上传流水保留 7 天，异常事件按去重键累计发生次数。
+      失败率 = 最近 60 分钟失败数 ÷ 尝试数；无样本显示「未接入」，不代表采集正常。
     </p>
 
     <!-- ========== 分域层：五 tab + 类型分布下钻 ========== -->
@@ -1275,7 +1274,8 @@ onBeforeUnmount(() => {
 
 .page-head h2 {
   margin: 0 0 4px;
-  font-size: 20px;
+  font-size: 22px;
+  font-weight: 700;
   color: var(--color-text);
 }
 
@@ -1302,9 +1302,12 @@ onBeforeUnmount(() => {
 .kpi-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 14px;
-  margin-bottom: 8px;
+  gap: 12px;
+  margin-bottom: 10px;
 }
+
+/* 卡片圆角与相机状态页一致 */
+.kpi, .tab-card, .rate-card, .table-card, .rules-card { border-radius: 14px; border: 1px solid var(--color-border); }
 
 .kpi :deep(.el-card__body) {
   padding: 16px;
@@ -1319,10 +1322,10 @@ onBeforeUnmount(() => {
 
 .kpi strong {
   display: block;
-  font-size: 26px;
-  font-weight: 600;
+  font-size: 28px;
+  font-weight: 700;
   color: var(--color-text);
-  line-height: 1.2;
+  line-height: 1;
 }
 
 .kpi small {
@@ -1363,8 +1366,8 @@ onBeforeUnmount(() => {
 }
 
 .card-title span {
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 14px;
+  font-weight: 700;
   color: var(--color-text);
 }
 
