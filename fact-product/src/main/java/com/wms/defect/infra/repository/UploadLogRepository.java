@@ -38,6 +38,12 @@ public class UploadLogRepository {
     /** 一次批量插入的上限（避免单条 SQL 参数过多） */
     private static final int BATCH_LIMIT = 500;
 
+    /** 按条数清理时单批删除行数：长事务会占住 undo 与行锁，影响正在上传的相机 */
+    private static final int TRIM_BATCH_SIZE = 5000;
+
+    /** 单轮清理总量上限：积压分几天删完，避免某天一次大删把业务顶住 */
+    private static final int MAX_TRIM_PER_RUN = 200000;
+
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
@@ -166,6 +172,88 @@ public class UploadLogRepository {
             log.warn("查询上传失败率趋势失败: hours={} bucket={}min err={}", hours, bucketMinutes, e.getMessage());
             return new ArrayList<>();
         }
+    }
+
+    /**
+     * 按条数裁剪流水：只保留最近 {@code keepRows} 条，其余删除（2026-12-12 决策）。
+     *
+     * <p><b>为什么不再按天数</b>：现场日均 7.4 万行，4 天就是 30 万行 ——
+     * 按天保留的库容跟着写入速率漂移，容量不可预期；按条数则与速率解耦，
+     * 库里的行数恒定（操作日志已用同一思路 {@code operation-log-keep-rows}）。
+     *
+     * <p>三步，与操作日志清理同款：
+     * <ol>
+     *   <li>按 {@code log_id} 倒序取第 {@code keepRows} 条作为水位线 —— 命中 PRIMARY，
+     *       走索引倒序扫描 {@code keepRows} 行，不做全表排序；</li>
+     *   <li>把 {@code log_id < 水位} 的行**分批**删除：一次删几十万行是长事务，
+     *       会长时间占着 undo 与行锁，正在上传的相机会被拖慢；</li>
+     *   <li>单轮删除量封顶 {@link #MAX_TRIM_PER_RUN}，剩下的留给下一轮（任务每天跑，
+     *       积压会在几天内自然收敛），避免某天突然大删把业务顶住。</li>
+     * </ol>
+     *
+     * <p>为什么不在 DELETE 里直接写子查询取水位：MySQL 不允许「删除的表同时出现在
+     * 子查询里」（ERROR 1093），必须先查再删。
+     *
+     * @param keepRows 保留行数；{@code <= 0} 视为关闭清理，直接返回 0
+     * @return 实际删除行数
+     */
+    public int trimToKeepRows(int keepRows) {
+        if (keepRows <= 0) {
+            return 0;
+        }
+        try {
+            List<Long> watermarkRows = jdbcTemplate.queryForList(
+                    "SELECT log_id FROM defect_image_upload_log ORDER BY log_id DESC LIMIT 1 OFFSET ?",
+                    Long.class, keepRows - 1);
+            if (watermarkRows.isEmpty() || watermarkRows.get(0) == null) {
+                // 表内不足 keepRows 条：无需清理
+                return 0;
+            }
+            long watermark = watermarkRows.get(0);
+
+            int total = 0;
+            while (total < MAX_TRIM_PER_RUN) {
+                int limit = Math.min(TRIM_BATCH_SIZE, MAX_TRIM_PER_RUN - total);
+                // ★ 先取 id 再按 id 删：MySQL 不允许「删除的表同时出现在子查询里」（ERROR 1093），
+                //   也避免依赖 DELETE ... LIMIT（H2 与部分 MySQL 版本行为不一致，测试跑不了）。
+                List<Long> ids = jdbcTemplate.queryForList(
+                        "SELECT log_id FROM defect_image_upload_log WHERE log_id < ? ORDER BY log_id LIMIT ?",
+                        Long.class, watermark, limit);
+                if (ids.isEmpty()) {
+                    break;
+                }
+                int deleted = jdbcTemplate.update(
+                        "DELETE FROM defect_image_upload_log WHERE log_id IN (" + placeholders(ids.size()) + ")",
+                        ids.toArray());
+                if (deleted <= 0) {
+                    // 同一批删不动还继续循环就是死循环：中止本轮，交给下一轮
+                    log.warn("[上传流水清理] 批次删除 0 行（{} 行候选），中止本轮", ids.size());
+                    break;
+                }
+                total += deleted;
+                if (ids.size() < limit) {
+                    // 已删到水位线以下没有记录了
+                    break;
+                }
+            }
+            log.info("[上传流水清理] 删除 {} 行，保留最近 {} 条（水位 log_id={}）", total, keepRows, watermark);
+            return total;
+        } catch (DataAccessException e) {
+            log.warn("按条数清理上传流水失败: keepRows={} err={}", keepRows, e.getMessage());
+            return 0;
+        }
+    }
+
+    /** 生成 {@code ?,?,?} 形式的占位符 */
+    private static String placeholders(int n) {
+        StringBuilder sb = new StringBuilder(n * 2);
+        for (int i = 0; i < n; i++) {
+            if (i > 0) {
+                sb.append(',');
+            }
+            sb.append('?');
+        }
+        return sb.toString();
     }
 
     /** 清理超过保留天数的流水，返回删除行数。 */
