@@ -158,8 +158,31 @@ public class DefectImageServiceImpl implements IDefectImageService {
     private final TtlCache<String, List<Map<String, Object>>> cameraSummariesCache =
             new TtlCache<>(60 * 1000L, 32);
 
-    /** 冷缓存单飞锁：过期瞬间并发请求只让一个回源，其余命中，避免多个 4s 查询叠加。 */
-    private final Object cameraSummariesLoadLock = new Object();
+    /**
+     * 冷缓存单飞锁：过期瞬间**同一筛选组合**的并发请求只让一个回源，
+     * 其余在锁内二次查缓存后返回。
+     *
+     * ★ 2026-12-12 修正：原先是一把**全局**锁（单例 Object）——
+     *   不同筛选组合（无筛选 / 按产线 / 带 severity / 图像记录页的 latestLimit=5）
+     *   互相排队。现场实测单次最慢 96 秒（digest MAX），一旦有慢查询在跑，
+     *   其它页面的汇总请求全部被挂住，「相机在线打开很慢」就是这么来的。
+     *   改为按 key 分 64 条带的锁：同 key 仍然单飞，不同 key 互不阻塞。
+     */
+    private static final int SUMMARY_LOCK_STRIPES = 64;
+    private static final Object[] cameraSummariesLoadLocks = createSummaryLocks();
+
+    private static Object[] createSummaryLocks() {
+        Object[] locks = new Object[SUMMARY_LOCK_STRIPES];
+        for (int i = 0; i < locks.length; i++) {
+            locks[i] = new Object();
+        }
+        return locks;
+    }
+
+    private static Object summaryLockFor(String cacheKey) {
+        int h = cacheKey == null ? 0 : cacheKey.hashCode();
+        return cameraSummariesLoadLocks[(h & 0x7fffffff) % SUMMARY_LOCK_STRIPES];
+    }
 
     /**
      * 2026-11-25 现场诊断 O-1：设备重传幂等跳过的日志降噪计数器（按相机）。
@@ -425,7 +448,7 @@ public class DefectImageServiceImpl implements IDefectImageService {
                 return cachedSummaries;
             }
         }
-        synchronized (cameraSummariesLoadLock) {
+        synchronized (summaryLockFor(cacheKey)) {
             if (!bypass) {
                 List<Map<String, Object>> cachedSummaries = cameraSummariesCache.get(cacheKey);
                 if (cachedSummaries != null) {
