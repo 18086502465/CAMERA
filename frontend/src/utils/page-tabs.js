@@ -28,20 +28,29 @@ export const PAGE_TAB_ICONS = {
   license: '<circle cx="8" cy="15" r="4"/><path d="M10.8 12.2L20 3M17 6l2 2M14 9l2 2"/>',
   // 统计对比（2026-12-11）：左右两根柱 + 中间对比箭头，与 chart（单组柱）区分
   compare: '<path d="M3 3v18h18"/><rect x="7" y="10" width="3" height="7" rx="1"/><rect x="14" y="6" width="3" height="11" rx="1"/><path d="M11 8h2M12 6.5v3"/>',
+  // 报表中心（2026-12-12）：文档 + 折线，与 chart（柱）区分
+  report: '<path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/><path d="M8 16l2.5-3 2 2L16 11"/>',
   // 兜底图标（库里出现未知 icon_key 时使用）
   unknown: '<circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/>'
 }
 
-/** 内置默认页签 —— 仅当后端返回「表未初始化」时使用，正常情况一律以数据库为准。 */
+/** 内置默认页签 —— 仅当后端返回「表未初始化」时使用，正常情况一律以数据库为准。
+ *  ★ 2026-12-12：与 14_page_tab.sql 对齐 —— 名称统一为现场友好叫法，
+ *    并补上原孤儿页（/dashboard、/cameras），顺序按「总览→设备→图片→分析→报表→对比→告警→系统」。
+ *  ★ 2026-12-12 报表中心上线：新增 /report-center，移除 line-analytics / daily-report /
+ *    stats-compare 三个旧页签（口径已废止）。旧路由仍然存在，只是不再出现在导航里 ——
+ *    直链可达，便于回滚与排查。 */
 export const DEFAULT_PAGE_TABS = [
-  { tabKey: 'camera-status', tabName: '相机状态', routePath: '/camera-status', iconKey: 'camera', sortOrder: 10 },
-  { tabKey: 'stats-images', tabName: '图像记录', routePath: '/stats/images', iconKey: 'image', sortOrder: 20 },
-  { tabKey: 'line-analytics', tabName: '产线统计', routePath: '/line-analytics', iconKey: 'chart', sortOrder: 30 },
-  { tabKey: 'daily-report', tabName: '统计日报', routePath: '/daily-report', iconKey: 'calendar', sortOrder: 40 },
-  { tabKey: 'stats-compare', tabName: '统计对比', routePath: '/stats/compare', iconKey: 'compare', sortOrder: 45 },
-  { tabKey: 'exceptions', tabName: '异常中心', routePath: '/exceptions', iconKey: 'alert', sortOrder: 50 },
-  { tabKey: 'server-monitor', tabName: '服务器监控', routePath: '/server-monitor', iconKey: 'server', sortOrder: 60 },
-  { tabKey: 'system-license', tabName: '服务器授权', routePath: '/system/license', iconKey: 'license', sortOrder: 70 }
+  { tabKey: 'dashboard', tabName: '产线总览', routePath: '/dashboard', iconKey: 'chart', sortOrder: 5 },
+  { tabKey: 'camera-status', tabName: '相机在线', routePath: '/camera-status', iconKey: 'camera', sortOrder: 10 },
+  // ★ 2026-12-12 合并：原「相机清单」(/cameras) 已整表并入「相机在线」，
+  //   两页读同一份 options + summaries、字段几乎完全重复，分两处维护必然口径漂移。
+  //   /cameras 路由保留为重定向，仅不再作为页签出现。
+  { tabKey: 'stats-images', tabName: '图片记录', routePath: '/stats/images', iconKey: 'image', sortOrder: 20 },
+  { tabKey: 'report-center', tabName: '报表中心', routePath: '/report-center', iconKey: 'report', sortOrder: 30 },
+  { tabKey: 'exceptions', tabName: '异常告警', routePath: '/exceptions', iconKey: 'alert', sortOrder: 50 },
+  { tabKey: 'server-monitor', tabName: '系统运行', routePath: '/server-monitor', iconKey: 'server', sortOrder: 60 },
+  { tabKey: 'system-license', tabName: '授权管理', routePath: '/system/license', iconKey: 'license', sortOrder: 70 }
 ]
 
 /** 取白名单内的 SVG 内容，未知 key 降级为兜底图标（绝不做 HTML 透传）。 */

@@ -1,7 +1,7 @@
 ﻿<template>
   <div class="page-container">
-    <div class="page-header">
-      <h2>⚠️ 异常告警</h2>
+    <div class="page-header page-head">
+      <h2>异常告警</h2>
       <div class="header-actions">
         <el-select v-model="filterSeverity" placeholder="严重程度" clearable @change="loadData" style="width: 130px">
           <el-option label="严重" value="HIGH" />

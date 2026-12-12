@@ -167,6 +167,27 @@ export const severityKey = (severity) => {
 export const severityText = (severity) => ({ high: '高', medium: '中', low: '低' }[severityKey(severity)] || '低')
 export const severityTag = (severity) => ({ high: 'danger', medium: 'warning', low: 'info' }[severityKey(severity)] || 'info')
 
+/**
+ * 资源指标（CPU / 内存 / 温度）的出处说明。
+ *
+ * 为什么必须给 tooltip（2026-12-12）：这三个值来自设备**最后一次心跳**自报，
+ * 不是服务器实时探活 —— 一台停报 10 天的相机，库里仍留着它掉线前的 64℃。
+ * 只显示一个 64℃ 的绿药丸会让人以为"现在 64 度"，其实那是 12-02 的数字。
+ * 所以：数值照旧显示（那是设备真实上报的），但必须标清"取自哪次心跳、距今多久"，
+ * 心跳已离线的相机再降饱和度，一眼区分"实时"与"快照"。
+ */
+export const resourceTip = (row = {}, label = '') => {
+  const head = label ? `${label} ` : ''
+  const when = row.reportTime || ''
+  if (!when) return `${head}设备未上报资源指标`
+  const ago = ageText(when)
+  const stale = String(row.heartbeatState || '') === 'offline'
+  return `${head}取自最后心跳 ${when}${ago ? `（${ago}）` : ''}${stale ? '；该相机当前离线，数值为离线前快照' : ''}`
+}
+
+/** 心跳已离线时资源值是过期快照 → 单元格降饱和度（不隐藏，隐藏会让人以为设备没报过） */
+export const isResourceStale = (row = {}) => String(row.heartbeatState || '') === 'offline'
+
 export const formatPercent = (value) => value == null ? '-' : `${Number(value).toFixed(1)}%`
 export const formatTemperature = (value) => value == null ? '-' : `${Number(value).toFixed(1)}℃`
 

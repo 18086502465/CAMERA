@@ -257,8 +257,10 @@ public class CameraDashboardController {
      *
      * <p><b>返回字段</b>：id / cameraCode / cameraName / lineId / lineName / lineCode /
      * workstationId / stationName / stationCode / stationLabel / factoryId / factoryName /
-     * status / cameraType / productName / totalCount / okCount /
-     * ngCount / lastHeartbeatAt / lastUploadAt / reportTime。
+     * status / onlineState / heartbeatAgeSeconds / cameraType / productName / totalCount / okCount /
+     * ngCount / lastHeartbeatAt / lastUploadAt / reportTime /
+     * expectedUploadP90Seconds / expectedUploadP99Seconds /
+     * cpuUsage / memoryUsage / temperature / errorMessage（2026-12-12 补齐后 4 个资源/故障字段）。
      *
      * <p>★ 2026-11-20：补齐了**产线名 / 工位名 / 工厂名**三类维度字段 ——
      *   本端点原先只返回数字 ID，且**没有做维度填充**（瞬态字段全 null），
@@ -318,6 +320,15 @@ public class CameraDashboardController {
             //   这正是本文档已记录过 3 次的「某端点忘了填」缺陷类型（本次是第 4 次预防）。
             row.put("expectedUploadP90Seconds", c.getExpectedUploadP90Seconds());
             row.put("expectedUploadP99Seconds", c.getExpectedUploadP99Seconds());
+            // ★ 2026-12-12 资源指标与故障信息（第 5 次同类缺陷）：详情端点 /cameras/{id} 一直有
+            //   cpuUsage / memoryUsage / temperature / errorMessage，但本端点**漏了** ——
+            //   而「相机在线」列表读的是 options，于是资源列永远是「-」、故障信息永远空白，
+            //   只有点进详情才看得到值。字段全部是 camera_status 同表列，不增加任何查询成本，
+            //   在这里补齐让列表与详情同源同值。
+            row.put("cpuUsage", c.getCpuUsage());
+            row.put("memoryUsage", c.getMemoryUsage());
+            row.put("temperature", c.getTemperature());
+            row.put("errorMessage", c.getErrorMessage());
             rows.add(row);
         }
         return ResultVO.success(rows);

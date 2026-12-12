@@ -45,19 +45,22 @@ const routes = [
         path: 'camera-status',
         name: 'CameraStatus',
         component: () => import('../views/camera/CameraStatusView.vue'),
-        meta: { title: '相机状态' }
+        meta: { title: '相机在线' }
       },
       {
         path: 'dashboard',
         name: 'Dashboard',
         component: () => import('../views/Dashboard.vue'),
-        meta: { title: '实时监控看板' }
+        meta: { title: '产线总览' }
       },
       {
+        // ★ 2026-12-12 合并：原「相机清单」整表并入「相机在线」（两页同源同字段，
+        //   保留两个页签只会让同一台相机在两处显示不同口径）。
+        //   路由保留为**重定向**，现场收藏的旧直链 / 代码里的老链接不会 404。
         path: 'cameras',
         name: 'CameraList',
-        component: () => import('../views/camera/CameraList.vue'),
-        meta: { title: '相机监控' }
+        redirect: (to) => ({ path: '/camera-status', query: to.query }),
+        meta: { title: '相机在线' }
       },
       {
         path: 'detection',
@@ -77,7 +80,7 @@ const routes = [
         path: 'exceptions',
         name: 'ExceptionCenter',
         component: () => import('../views/exception/ExceptionCenter.vue'),
-        meta: { title: '异常告警中心' }
+        meta: { title: '异常告警' }
       },
       // 统计报表
       {
@@ -171,26 +174,41 @@ const routes = [
         path: 'stats/images',
         name: 'StatsImages',
         component: () => import('../views/stats/ImagesView.vue'),
-        meta: { title: '图像记录' }
+        meta: { title: '图片记录' }
       },
       {
         // 统计对比（2026-12-11）：读 agg_stats_* 预聚合表，越过水位回退明细
         path: 'stats/compare',
         name: 'StatsCompare',
         component: () => import('../views/stats/StatsCompareView.vue'),
-        meta: { title: '统计对比' }
+        meta: { title: '数据对比' }
       },
       {
         path: 'line-analytics',
         name: 'LineAnalytics',
         component: () => import('../views/stats/LineAnalyticsView.vue'),
-        meta: { title: '产线统计' }
+        meta: { title: '产线分析' }
+      },
+      {
+        // 报表中心（2026-12-12 新增）
+        //
+        // 与旧的「产线分析 / 生产日报 / 数据对比」三页的关系：
+        //   新页把三页 + 月报 + 工位横比 + 缺陷分析 + 口径说明合成 8 个 Tab，
+        //   口径统一为计数口径。旧三页的路由**保留但页签隐藏**
+        //   （sys_page_tab.is_visible=0），因为：
+        //     ① 现场有人收藏了 /daily-report 这类直链，删路由会让他们看到 404；
+        //     ② 旧页面口径是图片口径，已经算错，留着只是"能打开但别用"；
+        //     ③ 万一新页出问题，运维还能临时改 is_visible 回滚到旧页。
+        path: 'report-center',
+        name: 'ReportCenter',
+        component: () => import('../views/report/ReportCenterView.vue'),
+        meta: { title: '报表中心' }
       },
       {
         path: 'daily-report',
         name: 'DailyReport',
         component: () => import('../views/stats/DailyReportView.vue'),
-        meta: { title: '产线统计日报' }
+        meta: { title: '生产日报' }
       },
       {
         path: 'cameras/:id',
@@ -225,7 +243,7 @@ const routes = [
         path: 'server-monitor',
         name: 'ServerMonitor',
         component: () => import('../views/system/ServerMonitorView.vue'),
-        meta: { title: '服务器监控' }
+        meta: { title: '系统运行' }
       },
       {
         // 服务器授权（2026-11-12 新增）
@@ -235,7 +253,7 @@ const routes = [
         path: 'system/license',
         name: 'SystemLicense',
         component: () => import('../views/system/LicenseView.vue'),
-        meta: { title: '服务器授权' }
+        meta: { title: '授权管理' }
       }
     ]
   }

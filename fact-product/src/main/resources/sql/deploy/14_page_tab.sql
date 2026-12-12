@@ -1,9 +1,9 @@
 -- ============================================================
 -- 页面页签展示配置（2026-12-11 新增）
 --
--- 目的：顶部导航页签（相机状态 / 图像记录 / 产线统计 / 统计日报 /
---       异常中心 / 服务器监控 / 服务器授权）不再写死在前端 Layout.vue，
---       而是由本表驱动。现场运维可直接改库控制「哪些页签展示、哪些隐藏」，
+-- 目的：顶部导航页签（产线总览 / 相机在线 / 相机清单 / 图片记录 / 产线分析 /
+--       生产日报 / 数据对比 / 异常告警 / 系统运行 / 授权管理）不再写死在前端
+--       Layout.vue，而是由本表驱动。现场运维可直接改库控制「哪些页签展示、哪些隐藏」，
 --       或调整名称/顺序/图标/最低角色，**重新登录后生效**。
 --
 -- 语义约定（务必遵守）：
@@ -37,30 +37,54 @@ CREATE TABLE IF NOT EXISTS sys_page_tab (
   KEY idx_visible_sort (is_visible, sort_order)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='页面页签展示配置';
 
+-- ★ 2026-12-12 调整：页签名称统一为现场友好叫法，并放出两个孤儿页
+--   （/dashboard 产线总览、/cameras 相机清单 —— 此前顶部无入口，只能手输 URL）。
+--   顺序按「总览 → 设备 → 图片 → 分析 → 报表 → 对比 → 告警 → 系统」排：
+--     产线总览 / 相机在线 / 相机清单 / 图片记录 / 产线分析 /
+--     生产日报 / 数据对比 / 异常告警 / 系统运行 / 授权管理
+--   ⚠️ 已有环境不靠本文件改名（下面全是 NOT EXISTS 插入，不会覆盖既有行）：
+--      线上已用 UPDATE 一次性改过；现场自行改过名称的环境保持原样，不被覆盖。
+
 INSERT INTO sys_page_tab(tab_key,tab_name,route_path,icon_key,sort_order,is_visible,min_role,remark)
-SELECT 'camera-status','相机状态','/camera-status','camera',10,1,0,'相机实时状态，现场最常用，建议永远保留'
+SELECT 'dashboard','产线总览','/dashboard','chart',5,1,0,'产线经营总览（2026-12-12 放出，原孤儿页 /dashboard）'
+WHERE NOT EXISTS (SELECT 1 FROM sys_page_tab WHERE tab_key='dashboard');
+
+INSERT INTO sys_page_tab(tab_key,tab_name,route_path,icon_key,sort_order,is_visible,min_role,remark)
+SELECT 'camera-status','相机在线','/camera-status','camera',10,1,0,'按心跳判定在线/离线，现场最常用，建议永远保留'
 WHERE NOT EXISTS (SELECT 1 FROM sys_page_tab WHERE tab_key='camera-status');
 
 INSERT INTO sys_page_tab(tab_key,tab_name,route_path,icon_key,sort_order,is_visible,min_role,remark)
-SELECT 'stats-images','图像记录','/stats/images','image',20,1,0,'缺陷图片记录与筛选'
+SELECT 'cameras','相机清单','/cameras','camera',15,0,0,'2026-12-12 已并入「相机在线」，路由保留为重定向；本页签默认隐藏，可手动恢复'
+WHERE NOT EXISTS (SELECT 1 FROM sys_page_tab WHERE tab_key='cameras');
+
+-- ★ 2026-12-12 合并：已有环境把「相机清单」页签隐藏（行保留，随时可恢复显示）。
+--   /cameras 仍然可访问（前端路由 redirect 到 /camera-status），只是不再占一个页签位置。
+UPDATE sys_page_tab SET is_visible = 0 WHERE tab_key = 'cameras';
+
+INSERT INTO sys_page_tab(tab_key,tab_name,route_path,icon_key,sort_order,is_visible,min_role,remark)
+SELECT 'stats-images','图片记录','/stats/images','image',20,1,0,'按相机聚合缺陷图片，可展开分页查看'
 WHERE NOT EXISTS (SELECT 1 FROM sys_page_tab WHERE tab_key='stats-images');
 
 INSERT INTO sys_page_tab(tab_key,tab_name,route_path,icon_key,sort_order,is_visible,min_role,remark)
-SELECT 'line-analytics','产线统计','/line-analytics','chart',30,1,0,'产线维度统计分析'
+SELECT 'line-analytics','产线分析','/line-analytics','chart',30,1,0,'产线维度多维统计分析'
 WHERE NOT EXISTS (SELECT 1 FROM sys_page_tab WHERE tab_key='line-analytics');
 
 INSERT INTO sys_page_tab(tab_key,tab_name,route_path,icon_key,sort_order,is_visible,min_role,remark)
-SELECT 'daily-report','统计日报','/daily-report','calendar',40,1,0,'按天快照的生产日报'
+SELECT 'daily-report','生产日报','/daily-report','calendar',40,1,0,'按天快照的生产日报（月历 + 当日维度）'
 WHERE NOT EXISTS (SELECT 1 FROM sys_page_tab WHERE tab_key='daily-report');
 
 INSERT INTO sys_page_tab(tab_key,tab_name,route_path,icon_key,sort_order,is_visible,min_role,remark)
-SELECT 'exceptions','异常中心','/exceptions','alert',50,1,0,'服务器/相机/图片/业务/安全五域异常统一入口'
+SELECT 'stats-compare','数据对比','/stats/compare','compare',45,1,0,'多产线/工位同时间轴横向对比'
+WHERE NOT EXISTS (SELECT 1 FROM sys_page_tab WHERE tab_key='stats-compare');
+
+INSERT INTO sys_page_tab(tab_key,tab_name,route_path,icon_key,sort_order,is_visible,min_role,remark)
+SELECT 'exceptions','异常告警','/exceptions','alert',50,1,0,'服务器/相机/图片/业务/安全五域异常统一入口'
 WHERE NOT EXISTS (SELECT 1 FROM sys_page_tab WHERE tab_key='exceptions');
 
 INSERT INTO sys_page_tab(tab_key,tab_name,route_path,icon_key,sort_order,is_visible,min_role,remark)
-SELECT 'server-monitor','服务器监控','/server-monitor','server',60,1,0,'服务器负载与运行指标'
+SELECT 'server-monitor','系统运行','/server-monitor','server',60,1,0,'服务器 CPU/内存/磁盘/IO 实时指标'
 WHERE NOT EXISTS (SELECT 1 FROM sys_page_tab WHERE tab_key='server-monitor');
 
 INSERT INTO sys_page_tab(tab_key,tab_name,route_path,icon_key,sort_order,is_visible,min_role,remark)
-SELECT 'system-license','服务器授权','/system/license','license',70,1,0,'授权状态、剩余天数、机器码'
+SELECT 'system-license','授权管理','/system/license','license',70,1,0,'授权状态、剩余天数、机器码与导入'
 WHERE NOT EXISTS (SELECT 1 FROM sys_page_tab WHERE tab_key='system-license');

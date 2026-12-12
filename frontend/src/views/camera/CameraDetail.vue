@@ -268,7 +268,7 @@ const openViewer = (idx) => {
 
 const goBack = () => {
   if (window.history.length > 1) router.back()
-  else router.push('/cameras')
+  else router.push('/camera-status')
 }
 
 onMounted(() => loadAll(true))

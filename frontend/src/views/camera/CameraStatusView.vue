@@ -3,13 +3,23 @@
     <div class="page-head">
       <div>
         <h2>{{ pageTitle }}</h2>
-        <p>按相机汇总运行状态、资源指标、心跳与上传时效。</p>
+        <p>相机台账与运行状态一张表：在线判定、心跳/上传时效、检测与缺陷统计、资源指标、采集图片，行内直接进详情。</p>
       </div>
       <div class="head-actions">
         <span v-if="lastUpdatedText" class="last-updated">更新于 {{ lastUpdatedText }}</span>
         <router-link to="/stats/images" class="image-link">图片记录</router-link>
         <el-button type="primary" :loading="loading" @click="refreshAll">刷新</el-button>
       </div>
+    </div>
+
+    <!-- 范围回显：顶栏筛选是本系统唯一的范围真源，这里只回显 + 汇总，页面内不再放第二套下拉 -->
+    <div class="scope-chips">
+      <span>当前范围</span>
+      <span class="scope-chip" :class="{ 'is-muted': !scope.factoryName }">{{ scope.factoryName || '全部工厂' }}</span>
+      <span v-for="name in scope.lineNames" :key="name" class="scope-chip">{{ name }}</span>
+      <span v-if="!scope.lineNames.length" class="scope-chip is-muted">全部产线</span>
+      <span v-for="name in scope.stationNames" :key="name" class="scope-chip is-muted">{{ name }}</span>
+      <span class="scope-chip is-muted">共 {{ rows.length }} 台 · 在线 {{ stats.online }} · 离线 {{ stats.offline }} · 累计图片 {{ stats.imageCount }}</span>
     </div>
 
     <!-- KPI：全站同款 .kpi-grid / .kpi-card（styles/page-shell.css）
@@ -32,7 +42,12 @@
         <span class="kpi-label">上传延迟 / 离线</span>
         <strong class="kpi-value">{{ stats.uploadDelay + stats.uploadOffline }}</strong>
       </div>
-      <div class="kpi-card" title="该相机自首次上报以来的全部图片数（不受时间窗限制）">
+      <div class="kpi-card">
+        <span class="kpi-label">整体准确率</span>
+        <strong class="kpi-value">{{ overallAccuracy }}<span class="kpi-unit">%</span></strong>
+        <span class="kpi-unit">检测 {{ stats.recognizeCount }} 次</span>
+      </div>
+      <div class="kpi-card" title="该范围下所有相机自首次上报以来的图片总数（不受时间窗限制）">
         <span class="kpi-label">累计图片</span>
         <strong class="kpi-value">{{ stats.imageCount }}</strong>
       </div>
@@ -40,8 +55,8 @@
 
     <div class="data-card">
       <div class="data-card-head">
-        <span class="title">相机上传</span>
-        <small class="hint">实时状态 · 资源指标 · 最近上传（每 30 秒自动更新，切到后台时暂停）</small>
+        <span class="title">相机运行与台账</span>
+        <small class="hint">实时状态 · 资源指标 · 台账字段 · 采集图片（每 30 秒静默刷新，切到后台暂停）</small>
       </div>
 
       <div class="data-toolbar">
@@ -71,7 +86,7 @@
           v-model="abnormalFirst"
           inline-prompt
           active-text="异常优先"
-          inactive-text="默认排序"
+          inactive-text="台账顺序"
           @change="tablePage = 1"
         />
         <span class="toolbar-spacer" />
@@ -80,28 +95,34 @@
 
       <EmptyState v-if="loadError && !loading" type="error" title="相机状态加载失败" :text="loadError" />
       <el-table v-else :data="pagedRows" v-loading="loading" stripe border style="width: 100%">
-        <!-- 产线列置于第一字段。数据来自 /cameras/options 的 lineName
-             （后端 enrichCameraDimensions 已按 dim_production_line 填充），未配置时显示「未配置产线」。 -->
-        <el-table-column label="产线" min-width="110" fixed show-overflow-tooltip>
+        <!-- 列顺序按「现场先看什么」排：范围 → 是谁 → 现况（状态/心跳/上传/资源/故障）→ 产量 → 图片。
+             2026-12-12 合并后共有 13 列、固定宽合计 ~1400px，1600 视口下**不需要横向滚动**
+             （上一版 18 列溢出到 2000px，资源列被推到可视区外，等于没合并）。 -->
+        <el-table-column label="产线" width="90" fixed show-overflow-tooltip>
           <template #default="{ row }"><span :class="{ muted: !row.lineName }">{{ row.lineName || '未配置产线' }}</span></template>
         </el-table-column>
-        <!-- 相机名称可点进详情（/cameras/:id）。row.id 来自 /cameras/options，即 dim_camera.id。 -->
-        <el-table-column prop="cameraName" label="相机名称" min-width="120" fixed show-overflow-tooltip>
+        <!-- 相机名称+设备编号合并一列：台账里这两个字段永远一起看，分两列白占 100px -->
+        <el-table-column label="相机 / 编号" width="130" fixed show-overflow-tooltip>
           <template #default="{ row }">
-            <el-button v-if="detailIdOf(row)" link type="primary" class="camera-name-link" @click="goDetail(row)">{{ row.cameraName }}</el-button>
-            <span v-else>{{ row.cameraName }}</span>
+            <span class="stack">
+              <el-button v-if="detailIdOf(row)" link type="primary" class="camera-name-link" @click="goDetail(row)">{{ row.cameraName }}</el-button>
+              <span v-else>{{ row.cameraName }}</span>
+              <span class="muted">{{ row.cameraCode }}</span>
+            </span>
           </template>
         </el-table-column>
-        <el-table-column prop="stationName" label="工位名称" min-width="130" show-overflow-tooltip />
-        <el-table-column prop="cameraCode" label="相机编号" width="120" />
-        <el-table-column prop="productName" label="当前检测产品" min-width="112" show-overflow-tooltip />
-        <el-table-column prop="recognizeCount" label="检测总数" width="92" align="right" />
-        <el-table-column label="OK数" width="82" align="right"><template #default="{ row }"><span class="ok-count">{{ row.correctCount }}</span></template></el-table-column>
-        <el-table-column label="缺陷数" width="82" align="right"><template #default="{ row }"><span class="defect-count">{{ row.abnormalCount }}</span></template></el-table-column>
-        <el-table-column label="运行状态" width="88" align="center"><template #default="{ row }"><el-tag :type="runStatusType(row.statusCode)" size="small">{{ runStatusText(row.statusCode) }}</el-tag></template></el-table-column>
-        <!-- 心跳 / 上传合并一列（2026-12-12 密度）：两个 el-tag 并排 96px，
-             原两列各 82px 合计 164px，省下 68px 给后面的资源/最近图像 -->
-        <el-table-column label="心跳 / 上传" width="136" align="center">
+        <el-table-column label="工位 / 产品" width="116" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span class="stack">
+              <span>{{ row.stationName }}</span>
+              <span class="muted">{{ row.productName }}</span>
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column label="运行状态" width="74" align="center">
+          <template #default="{ row }"><el-tag :type="runStatusType(row.statusCode)" size="small">{{ runStatusText(row.statusCode) }}</el-tag></template>
+        </el-table-column>
+        <el-table-column label="心跳 / 上传" width="114" align="center">
           <template #default="{ row }">
             <span class="tag-pair">
               <el-tag :type="timelinessType(row.heartbeatState)" size="small" :title="row.heartbeatAgeText ? '最后心跳 ' + row.heartbeatAgeText : ''">心 {{ timelinessText(row.heartbeatState) }}</el-tag>
@@ -109,32 +130,65 @@
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="最近心跳 / 上传" width="148">
+        <!-- 绝对时间只到分钟（秒对现场没用、却要多占 60px），完整值在原生 tooltip 里 -->
+        <el-table-column label="最近心跳 / 上传" width="98">
           <template #default="{ row }">
-            <span class="time-stack">
-              <span>{{ row.reportTime || '-' }}</span>
-              <span class="muted">{{ row.lastUploadTime || '-' }}</span>
+            <span class="stack">
+              <span :title="row.reportTime || '-'">{{ shortTime(row.reportTime) }}</span>
+              <span class="muted" :title="row.lastUploadTime || '-'">{{ shortTime(row.lastUploadTime) }}</span>
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="图像/缺陷" width="96" align="center"><template #default="{ row }"><span class="count-stack"><span>图 {{ row.imageCount }}</span><span>缺 {{ row.defectCount }}</span></span></template></el-table-column>
-        <el-table-column label="严重度" width="150" align="center"><template #default="{ row }"><span class="severity-stack"><em class="high">高 {{ row.highCount }}</em><em class="medium">中 {{ row.mediumCount }}</em><em class="low">低 {{ row.lowCount }}</em></span></template></el-table-column>
-        <el-table-column label="资源 CPU/内存/温度" width="196" align="center">
+        <!-- 资源：来自设备**最后一次心跳**自报（不是服务器探活），离线时降饱和度 + tooltip 说明快照时间 -->
+        <el-table-column label="资源 CPU/内存/温度" width="156" align="center">
           <template #default="{ row }">
-            <span class="resource-stack">
-              <em class="metric-pill" :class="metricClass(row.cpuUsage, 'usage')" title="CPU">{{ formatPercent(row.cpuUsage) }}</em>
-              <em class="metric-pill" :class="metricClass(row.memoryUsage, 'usage')" title="内存">{{ formatPercent(row.memoryUsage) }}</em>
-              <em class="metric-pill" :class="metricClass(row.temperature, 'temperature')" title="温度">{{ formatTemperature(row.temperature) }}</em>
+            <span class="resource-stack" :class="{ 'is-stale': isResourceStale(row) }">
+              <em class="metric-pill" :class="metricClass(row.cpuUsage, 'usage')" :title="resourceTip(row, 'CPU')">{{ formatPercent(row.cpuUsage) }}</em>
+              <em class="metric-pill" :class="metricClass(row.memoryUsage, 'usage')" :title="resourceTip(row, '内存')">{{ formatPercent(row.memoryUsage) }}</em>
+              <em class="metric-pill" :class="metricClass(row.temperature, 'temperature')" :title="resourceTip(row, '温度')">{{ formatTemperature(row.temperature) }}</em>
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="故障信息" min-width="170" show-overflow-tooltip><template #default="{ row }"><span v-if="row.errorMessage && row.errorMessage !== '-'" class="fault-text">{{ row.errorMessage }}</span><span v-else class="muted">-</span></template></el-table-column>
-        <el-table-column label="最近图像" width="108" align="center" fixed="right">
+        <el-table-column label="故障信息" min-width="120" show-overflow-tooltip>
+          <template #default="{ row }"><span v-if="row.errorMessage && row.errorMessage !== '-'" class="fault-text">{{ row.errorMessage }}</span><span v-else class="muted">-</span></template>
+        </el-table-column>
+        <!-- 采集图片：缩略图**本身**就是入口（原「查看图片」按钮已按需求删除） -->
+        <el-table-column label="采集图片" width="70" align="center">
           <template #default="{ row }">
-            <div class="image-actions">
-              <el-button v-if="row.latestImage" link type="primary" @click="openPreview(row)">查看</el-button>
-              <el-button link type="success" @click="goImageRecords(row)">记录</el-button>
-            </div>
+            <button v-if="row.latestImage && row.latestImage.imageUrl" type="button" class="thumb-btn" title="点击查看采集图片" @click="openPreview(row)">
+              <el-image :src="row.latestImage.imageUrl" fit="cover" class="thumb" lazy>
+                <template #error><span class="thumb-missing">缺图</span></template>
+              </el-image>
+            </button>
+            <span v-else class="muted">暂无</span>
+          </template>
+        </el-table-column>
+        <!-- 检测总数 / OK / 缺陷 合成一列：三个数永远一起读，分三列要占 200px -->
+        <el-table-column label="检测 总/OK/缺" width="120" align="center" sortable :sort-method="(a, b) => a.recognizeCount - b.recognizeCount">
+          <template #default="{ row }">
+            <span class="stack">
+              <strong class="count-strong">{{ row.recognizeCount }}</strong>
+              <span class="sub-count"><em class="ok-count">OK {{ row.correctCount }}</em><em class="defect-count">缺 {{ row.abnormalCount }}</em></span>
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column label="准确率" width="70" align="right" sortable :sort-method="(a, b) => accuracyOf(a) - accuracyOf(b)">
+          <template #default="{ row }"><span :style="{ color: accuracyColor(row) }">{{ accuracyText(row) }}</span></template>
+        </el-table-column>
+        <el-table-column label="图像 / 严重度" width="140" align="center">
+          <template #default="{ row }">
+            <span class="stack">
+              <span class="sub-count"><em>图 {{ row.imageCount }}</em><em>缺 {{ row.defectCount }}</em></span>
+              <span class="severity-stack"><em class="high">高 {{ row.highCount }}</em><em class="medium">中 {{ row.mediumCount }}</em><em class="low">低 {{ row.lowCount }}</em></span>
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="82" align="center" fixed="right">
+          <template #default="{ row }">
+            <span class="row-actions">
+              <el-button link type="primary" size="small" @click="goDetail(row)">详情</el-button>
+              <el-button link type="info" size="small" @click="goImageRecords(row)">记录</el-button>
+            </span>
           </template>
         </el-table-column>
         <template #empty>
@@ -143,8 +197,8 @@
       </el-table>
 
       <div class="table-pager">
-        <span class="pager-tip">每页 {{ tablePageSize }} 台</span>
-        <BasePagination v-model:current-page="tablePage" v-model:page-size="tablePageSize" :total="filteredRows.length" small />
+        <span class="pager-tip">每页 {{ tablePageSize }} 台 · 共 {{ filteredRows.length }} 台</span>
+        <BasePagination v-model:current-page="tablePage" v-model:page-size="tablePageSize" :total="filteredRows.length" :page-sizes="[10, 20, 50]" small />
       </div>
     </div>
 
@@ -170,6 +224,13 @@
           <div><span>拍摄时间</span><strong>{{ previewImageData.captureTimeText || '-' }}</strong></div>
           <div><span>上传时间</span><strong>{{ previewImageData.uploadTimeText || '-' }}</strong></div>
           <div><span>缺陷数</span><strong>{{ previewImageData.defectCount || 0 }}</strong></div>
+        </div>
+        <div class="preview-actions">
+          <span class="muted">该相机近 10 条采集图片可在详情页查看</span>
+          <span class="preview-buttons">
+            <el-button size="small" @click="goImageRecords(previewImageData)">查看图片记录</el-button>
+            <el-button type="primary" size="small" @click="goDetailFromDialog">查看近 10 条</el-button>
+          </span>
         </div>
         <el-table :data="previewImageData.defects || []" size="small" border>
           <el-table-column prop="type" label="缺陷类型" min-width="120" />
@@ -204,11 +265,14 @@ import ImageViewer from '@/components/common/ImageViewer.vue'
 import { useCameraStatusTable } from './useCameraStatusTable'
 import { usePageTitle } from '@/composables/usePageTitle'
 import { fetchCameraSummaries } from '@/utils/summary-memo'
+import { ELEMENT } from '@/styles/chart-palette'
 import {
   formatPercent,
   formatTemperature,
+  isResourceStale,
   metricClass,
   normalizeCameraRows,
+  resourceTip,
   runStatusText,
   runStatusType,
   severityTag,
@@ -228,6 +292,7 @@ const rows = ref([])
 const lastUpdated = ref(null)
 const previewVisible = ref(false)
 const previewImageData = ref(null)
+const previewRow = ref(null)
 const zoomVisible = ref(false)
 const tablePage = ref(1)
 const tablePageSize = ref(10)
@@ -236,7 +301,15 @@ const statusFilter = ref('all')
 const uploadFilter = ref('all')
 const abnormalFirst = ref(false)
 const filterParams = inject('filterParams', ref({ factoryId: null, lineIds: [], stationIds: [] }))
+const filterLabels = inject('filterLabels', ref({ factoryName: '', lineNames: [], stationNames: [] }))
 let timer = null
+
+/** 顶栏已选范围（只回显，不在本页再放一套下拉 —— 两套必然错位） */
+const scope = computed(() => ({
+  factoryName: filterLabels.value?.factoryName || '',
+  lineNames: filterLabels.value?.lineNames || [],
+  stationNames: filterLabels.value?.stationNames || []
+}))
 
 const sameId = (a, b) => String(a ?? '') === String(b ?? '')
 const { filteredRows, pagedRows, stats } = useCameraStatusTable({ rows, tablePage, tablePageSize, searchKeyword, statusFilter, uploadFilter, abnormalFirst, filterParams, sameId })
@@ -244,6 +317,37 @@ const { filteredRows, pagedRows, stats } = useCameraStatusTable({ rows, tablePag
 const lastUpdatedText = computed(() => lastUpdated.value
   ? `${String(lastUpdated.value.getHours()).padStart(2, '0')}:${String(lastUpdated.value.getMinutes()).padStart(2, '0')}:${String(lastUpdated.value.getSeconds()).padStart(2, '0')}`
   : '')
+
+/** 整体准确率 = OK 数 / 检测总数；无检测记录时显示 0.0（不是 100） */
+const overallAccuracy = computed(() => {
+  const total = Number(stats.value.recognizeCount || 0)
+  if (!total) return '0.0'
+  return (Number(stats.value.correctCount || 0) / total * 100).toFixed(1)
+})
+
+const accuracyOf = (row) => {
+  const total = Number(row.recognizeCount || 0)
+  return total === 0 ? 0 : Number(row.correctCount || 0) / total * 100
+}
+const accuracyText = (row) => `${accuracyOf(row).toFixed(1)}%`
+const accuracyColor = (row) => {
+  const rate = accuracyOf(row)
+  if (rate >= 98) return ELEMENT.success
+  if (rate >= 95) return ELEMENT.warning
+  return ELEMENT.danger
+}
+
+/**
+ * 列表里的绝对时间只到分钟：「2026-12-12 20:37:13」→「12-12 20:37」。
+ * 秒、年份在监控列表里没有决策价值，但每个单元格要多占 55~60px ——
+ * 合并后列多，这点宽度直接决定要不要横向滚动。完整值放 title（原生 tooltip）。
+ */
+const shortTime = (text) => {
+  const s = String(text || '')
+  if (!s) return '-'
+  const m = s.match(/^\d{4}-(\d{2}-\d{2})[ T](\d{2}:\d{2})/)
+  return m ? `${m[1]} ${m[2]}` : s
+}
 
 const isInvalidImage = (img) => {
   if (!img || !img.imageUrl || img.loadError) return true
@@ -293,9 +397,9 @@ const buildScopedParams = (base = {}) => {
  *    白白旁路掉 —— 每次进页都付一次 0.45~2 秒的聚合。现在默认吃缓存，
  *    只有点「刷新」才 refresh=1；数据延迟上限就是服务端 TTL 60 秒。
  *  ② 轮询**静默**：silent=true 时不动 loading，表格不盖遮罩。
- *     原先每 30 秒整块表格闪一次 spinner，看起来像"一直在加载"。
+ *    原先每 30 秒整块表格闪一次 spinner，看起来像"一直在加载"。
  *  ③ 失败分支区分静默/显式：静默失败保留上一份数据，只记一条提示，
- *     不会把已有表格清空成空态。
+ *    不会把已有表格清空成空态。
  *
  * @param {{force?: boolean, silent?: boolean}} opts
  */
@@ -346,7 +450,8 @@ const startPolling = () => {
 
 const previewTitle = computed(() => previewImageData.value ? `${previewImageData.value.cameraName || ''} - 最近图像` : '最近图像')
 const openPreview = (row) => {
-  previewImageData.value = { ...row.latestImage, cameraName: row.cameraName }
+  previewRow.value = row
+  previewImageData.value = { ...row.latestImage, imageUrl: row.latestImage?.imageUrl, cameraName: row.cameraName, cameraCode: row.cameraCode }
   previewVisible.value = true
 }
 
@@ -376,6 +481,10 @@ const detailIdOf = (row) => {
 const goDetail = (row) => {
   const id = detailIdOf(row)
   if (id) router.push(`/cameras/${id}`)
+}
+const goDetailFromDialog = () => {
+  previewVisible.value = false
+  if (previewRow.value) goDetail(previewRow.value)
 }
 
 const goImageRecords = (row) => {
@@ -414,13 +523,19 @@ onBeforeUnmount(() => {
    这里只保留本页特有的表格单元格装饰，不再重复定义标题/卡片/间距。 */
 .camera-status-page :deep(.el-table) { width: 100%; }
 .image-link { text-decoration: none; color: var(--color-primary); font-size: 12px; font-weight: 700; padding: 6px 10px; border-radius: 8px; background: var(--color-primary-bg); white-space: nowrap; }
-.toolbar-search { width: 320px; max-width: 100%; }
+.toolbar-search { width: 300px; max-width: 100%; }
 .toolbar-select { width: 132px; }
 .table-pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 14px; }
 .pager-tip, .muted { color: var(--color-text-placeholder); font-size: 12px; }
 .ok-count { color: var(--color-success); font-weight: 600; }
 .defect-count, .fault-text { color: var(--color-error); font-weight: 600; }
 .count-stack { display: inline-flex; flex-direction: column; gap: 1px; font-size: 12px; line-height: 1.25; }
+/* 合并列的两行堆叠：上面主字段、下面次要字段，行高 1.25 让整表行高统一 */
+.stack { display: inline-flex; flex-direction: column; gap: 1px; font-size: 12px; line-height: 1.25; min-width: 0; }
+.stack > span, .stack > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.count-strong { font-size: 13px; font-weight: 700; color: var(--color-text); font-variant-numeric: tabular-nums; }
+.sub-count { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.sub-count em { font-style: normal; }
 .severity-stack { display: inline-flex; flex-direction: row; gap: 3px; }
 .severity-stack em { font-style: normal; padding: 1px 5px; border-radius: 999px; font-size: 12px; }
 .severity-stack .high { color: var(--color-error-dark); background: var(--color-error-bg); }
@@ -431,6 +546,15 @@ onBeforeUnmount(() => {
 .metric-pill.is-warning { color: var(--color-warning-text); background: var(--color-warning-bg); }
 .metric-pill.is-danger { color: var(--color-error-dark); background: var(--color-error-bg); }
 .metric-pill.is-empty { color: var(--color-text-secondary); background: var(--color-bg-subtle); }
+/* 心跳已离线 → 资源值是离线前快照：降饱和而不是隐藏，避免被当成实时读数 */
+.resource-stack.is-stale .metric-pill { opacity: .6; }
+.resource-stack.is-stale { cursor: help; }
+.row-actions { display: inline-flex; align-items: center; gap: 2px; }
+.row-actions :deep(.el-button) { padding: 0 2px; font-size: 12px; }
+.thumb-btn { padding: 0; border: 1px solid var(--color-border); background: var(--color-bg-subtle); border-radius: 6px; width: 52px; height: 40px; cursor: zoom-in; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; }
+.thumb-btn:hover { border-color: var(--color-primary); }
+.thumb { width: 50px; height: 38px; display: block; }
+.thumb-missing { font-size: 12px; color: var(--color-text-placeholder); }
 .preview-content { display: flex; flex-direction: column; gap: 14px; }
 .preview-box { position: relative; min-height: 320px; max-height: 520px; border-radius: 12px; background: var(--color-text); display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .preview-box img { max-width: 100%; max-height: 520px; object-fit: contain; cursor: zoom-in; }
@@ -443,7 +567,8 @@ onBeforeUnmount(() => {
 .preview-meta div { padding: 8px 10px; border-radius: 10px; background: var(--color-bg-page); border: 1px solid var(--color-bg-hover); min-width: 0; }
 .preview-meta span { display: block; color: var(--color-text-secondary); font-size: 12px; margin-bottom: 4px; }
 .preview-meta strong { display: block; color: var(--color-text); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.image-actions { display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+.preview-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.preview-buttons { display: inline-flex; gap: 8px; }
 .tag-pair { display: inline-flex; align-items: center; gap: 3px; }
 .tag-pair :deep(.el-tag) { padding: 0 4px; }
 .time-stack { display: inline-flex; flex-direction: column; gap: 1px; font-size: 12px; line-height: 1.3; }

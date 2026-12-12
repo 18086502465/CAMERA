@@ -86,6 +86,10 @@ export function useCameraStatusTable({
       imageCount: 0,
       defectCount: 0,
       highCount: 0,
+      // ★ 2026-12-12 合并「相机清单」进「相机在线」：页面顶部要显示整体准确率，
+      //   这里顺带把检测总数/OK 数求和，避免页面再遍历一遍筛选结果。
+      recognizeCount: 0,
+      correctCount: 0,
       // ★ 2026-11-18 评审 S-09：带上中/低危计数，
       //   便于页面判断"严重度是否只有 HIGH"（现场设备端 severity 恒 HIGH，
       //   此时"高危占比 100%"没有信息量，需要给出说明而不是让用户误以为真实分布）。
@@ -107,6 +111,8 @@ export function useCameraStatusTable({
       result.highCount += row.highCount || 0
       result.mediumCount += row.mediumCount || 0
       result.lowCount += row.lowCount || 0
+      result.recognizeCount += Number(row.recognizeCount || 0)
+      result.correctCount += Number(row.correctCount || 0)
     })
     return result
   })

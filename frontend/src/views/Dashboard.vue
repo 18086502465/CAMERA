@@ -4,9 +4,9 @@
       <span class="filter-badge">{{ filterInfo }}</span>
     </div>
 
-    <div class="page-intro">
+    <div class="page-intro page-head">
       <div>
-        <h2>产线经营总览</h2>
+        <h2>{{ pageTitle }}</h2>
         <p>面向工厂负责人，聚焦产线产量、良率、NG 压力、缺陷风险与低效产线，不展示单台相机工作状态。</p>
       </div>
       <el-button :loading="loading" type="primary" @click="loadData">刷新数据</el-button>
@@ -134,6 +134,9 @@ import { getDashboardOverview, getDefectStats } from '@/api/stats'
 import { getCameraOptions } from '@/api/camera'
 import { getActiveAlerts } from '@/api/alerts'
 import { BRAND, NEUTRAL, STATUS } from '@/styles/chart-palette'
+import { usePageTitle } from '@/composables/usePageTitle'
+// 页面标题 = 顶部页签名称（2026-12-12 统一，避免页签与页面各叫一套）
+const { title: pageTitle } = usePageTitle('产线总览')
 
 const pageSizeOptions = [10, 20, 50, 100]
 const linePageNo = ref(1)

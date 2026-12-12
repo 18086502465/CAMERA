@@ -1,8 +1,8 @@
 <template>
   <section class="image-records" :class="{ embedded }">
-    <div v-if="!embedded" class="page-header">
+    <div v-if="!embedded" class="page-header page-head">
       <div>
-        <h2>图像记录</h2>
+        <h2>{{ pageTitle }}</h2>
         <p>按相机聚合缺陷图片，展开后按库分页查询。</p>
       </div>
       <span class="filter-hint" v-if="filterInfo">当前筛选：{{ filterInfo }}</span>
@@ -222,12 +222,18 @@ import BasePagination from '@/components/common/BasePagination.vue'
 import ImageViewer from '@/components/common/ImageViewer.vue'
 // ★ 2026-11-05：相机身份匹配统一走 code-first 工具（名称重名会导致错配）
 import { buildCameraSummaryIndex, countCameraNames, findCameraSummary } from '@/utils/camera-identity'
+import { usePageTitle } from '@/composables/usePageTitle'
 
 const props = defineProps({
   embedded: { type: Boolean, default: false },
   title: { type: String, default: '图像记录' },
   showMoreLink: { type: Boolean, default: true }
 })
+
+// 页面标题 = 顶部页签名称（2026-12-12 统一，避免页签与页面各叫一套）
+// embedded=true 时（被别的页面内嵌）用传入的 title，不抢页签名
+const { title: tabTitle } = usePageTitle('图片记录')
+const pageTitle = computed(() => (props.embedded ? props.title : tabTitle.value))
 
 const route = useRoute()
 

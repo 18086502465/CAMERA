@@ -6,6 +6,9 @@ import 'element-plus/dist/index.css'
 //   同权重下后加载者胜出。把 tokens.css 放到 element-plus 的 CSS 之前，
 //   覆盖会静默失效（不报错，只是颜色回到 Element 默认值）。
 import './styles/tokens.css'
+// ★ 页面外壳与全站信息密度（2026-12-12）：必须在 tokens.css 之后，
+//   靠后者覆盖 Element Plus 默认的 14px 字号与 20px 卡片内边距。
+import './styles/page-shell.css'
 import zhCn from 'element-plus/dist/locale/zh-cn.min.js'
 import router from './router'
 import App from './App.vue'
