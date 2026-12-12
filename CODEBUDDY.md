@@ -14,7 +14,7 @@ This file provides guidance to CodeBuddy Code when working with code in this rep
 | `frontend/` | Vue 3.5 + Vite 5 SPA，dev 端口 3000，代理 `/api` → 8091 |
 | `installer/linux/` | 唯一在维护的部署通道（bash + systemd + `verify.sh`） |
 | `dist-release/` | 构建产物输出，不入库 |
-| `docs/` | 架构 / 模块 / 接口 / 运维 / 使用 / 配置项 / **踩坑速查**；`docs/scripts/` 为运维与验证脚本 |
+| `docs/` | 架构 / 模块 / 接口 / 运维 / 使用 / 配置项 / **踩坑速查** / **四份强制规范 N1–N4**；`docs/scripts/` 为运维与验证脚本 |
 
 Windows 版安装链（`installer/**/*.ps1`、`.iss`）已于 **2026-11-13 从工作树移除**（15 个文件）——
 保留两套实现却只维护一套，会让新协作者误以为 Windows 链仍可用。需要历史版本时从 git 取出：
@@ -48,9 +48,19 @@ npm run build          # vite build + postbuild 自动把产物填进后端 stat
 npm run preview        # 预览 dist 产物
 ```
 
-前端现有 `npm test`（node --test）与 `npm run lint`（eslint），两者与 `npm run build` 一起构成门禁；
-2026-11-22 前本段曾写「没有 lint、没有单元测试」，已过时。注意构建通过只说明产物能出，
-**行为正确性仍只能靠 `docs/scripts/verify_*_browser.cjs` 浏览器回归**。
+前端门禁由三件事构成，缺一不可：`npm test`（node --test）、`npm run lint`（eslint）、`npm run build`。
+`frontend/tests/` 现有 **7** 个 `.mjs`：业务纯函数（`daily-report` / `http-error` / `camera-identity` /
+`inflight-dedup` / `page-tabs` / `page-tab-admin`）+ **色值守护**（`no-hardcoded-color`，6 条断言）。
+
+lint 里有两条 error 级硬门禁，别当风格问题：
+- `no-restricted-syntax`：`views/`、`components/` 的脚本块**禁止 hex 字面量**，一律用 `@/styles/chart-palette`；
+- `no-undef` / `no-unused-vars`：只在 `src/composables/**`、`utils/daily-report.js`、`utils/http-error.js`、
+  `styles/chart-palette.js` 开启。存量 `utils/`、`views/` 刻意不纳入 —— 历史问题会让门禁永久红灯，
+  一红就会被绕过。**新增文件放这四个位置，自动受保护。**
+
+构建通过只说明产物能出。**行为正确性**靠 `docs/scripts/verify_*_browser.cjs` 浏览器回归，
+**视觉正确性**靠 `docs/scripts/snapshot_pages.cjs` + `diff_shots.py` 像素比对（阈值 0.05%）——
+拆组件、改样式、收敛色值这类"功能测试全绿但看起来变了"的改动，必须跑一次像素比对。
 
 > 只用 `npm ci`（与 CI 一致）。`npm install` 会在 lock 漂移时装出不同依赖树，
 > 导致"本机能构建、CI 也能过、但产物不一致"。已退役的 `sync_static.py` 会删旧 chunk，别再用。
@@ -72,11 +82,11 @@ bash installer/linux/build-release.sh              # 全量包：前端构建 �
 bash installer/linux/build-release.sh --update-only # 轻量增量包（classes + static 增量，体积随历史 chunk 数量增长）
 SUDO_PASSWORD='xxx' bash installer/linux/scripts/deploy_jar.sh /tmp/update-*.zip  # 服务器端：*.zip 增量 / *.jar 全量，失败自动回滚
 sudo env VERIFY_PASSWORD='xxx' MYSQL_PASSWORD='xxx' bash /main/app/dist/scripts/verify.sh
-sudo env VERIFY_PASSWORD='xxx' MYSQL_PASSWORD='xxx' bash /main/app/dist/scripts/verify.sh --delivery  # 交付验收：常规项 + 4 项授权断言（共 49 项）
+sudo env VERIFY_PASSWORD='xxx' MYSQL_PASSWORD='xxx' bash /main/app/dist/scripts/verify.sh --delivery  # 交付验收：常规项 + 4 项授权断言
 ```
 
-> `verify.sh` 里静态去重有 **50 个唯一检查名**（46 常规 + 4 项 `交付·`），其中 `目录 ${d}` / `TCP ${PORT}` 是循环或变量项，
-> 实际通过数随现场目录数浮动 —— **文档里的 45 / 49 是现场实测值，不是脚本里的字面计数**，对不上时以 `PASS`/`FAIL` 汇总行为准。
+> `verify.sh` 的通过数随现场目录数浮动（`目录 ${d}` / `TCP ${PORT}` 是循环项），**一律以 `PASS`/`FAIL` 汇总行为准**。
+> 2026-12-12 现场实测 **63 项全过**；`--delivery` 另追加 4 项授权断言。文档与脚本里出现过的 45 / 49 / 50 都是历史口径，别拿来对数。
 
 `build-release.sh` 是唯一被认可的打包入口 —— 它做的三件事手工很容易漏：清空 `dist/assets`、把前端产物同步进 `static/`、保留历史 chunk 版本。
 
@@ -166,21 +176,33 @@ com.wms
 ├── device/       相机档案、心跳、状态快照、服务器指标
 ├── defect/       缺陷图片上传/检索 ——  现场主通道
 ├── inspection/   批量上报冻结契约（fact_inspection_* + agg_*）
-├── analytics/    产线统计、看板、聚合、告警查询（最重）
+├── analytics/    产线统计、看板、统计对比（多维度/时间桶/合并-单独）、聚合、告警查询（最重）
 └── system/       系统设置、数据清理、Excel 导入导出、映射维护、授权管理
 ```
 
 每域分层：`api/`（Controller + DTO/VO）→ `app/`（应用服务、事件、跨域端口）→ `domain/model/`（被动实体）→ `infra/`（`mapper/` MyBatis-Plus + `repository/` JdbcTemplate + `task/`）。层不齐是既有状态：`defect` 没有 `domain/`，`system` 没有 `app/` —— 别为了"整齐"新建空层。
 
-规模参考（**2026-12-12 实测**）：**228** 个 Java 文件、**37** 个 Controller、**73** 个测试类 / **528** 个 `@Test` 用例（`mvn -B test` 实跑结果）；端点数以 `docs/接口文档.md` 的生成结果为准，不在文档里硬编码。文档里若见 190 文件 / 30 Controller / 47 测试类 / 352 用例（2026-12-02）、178 文件 / 256 用例（2026-11-18）或 151 文件 / 134 端点 / 79 用例（DDD 定稿时），都是旧值。新增测试类见 §改代码前必须知道的纪律（H1–H4 高危修复的三份契约测试）。
+规模参考（**2026-12-12 23:00 实测**）：**236** 个 Java 文件、**37** 个 Controller、**73** 个测试类 / **525** 个
+`@Test` 注解（以 `mvn -B test` 实跑汇总为准，注解计数会因 `@Nested`/继承略有出入）；端点数以
+`docs/接口文档.md` 的生成结果为准，不在文档里硬编码。
 
-### ArchUnit 三条铁律（`com.wms.arch.ArchitectureTest`）
+> 文档里若见 190 文件 / 30 Controller / 47 测试类 / 352 用例（2026-12-02）、178 文件 / 256 用例
+> （2026-11-18）、151 文件 / 134 端点 / 79 用例（DDD 定稿时）、228 文件 / 528 用例（2026-12-12 上午），
+> 都是旧值。**规模类数字只写区间趋势，别写死到个位** —— 每轮重构都会动它。
+
+### ArchUnit 四条铁律（`com.wms.arch.ArchitectureTest`）
 
 1. 跨域只走 `app` 层，业务域不得依赖**其他域**的 `infra`（Repository/Mapper 各域私有）。现存 **13 处**冻结在 `FROZEN_CROSS_DOMAIN`，**只许清零，不许新增**。`ArchitectureTest` 类注释已同步为"存量 13 处"（2026-12-08 核对）；改动冻结集后**以集合里实际行数为准**，并顺手改注释。
 2. `shared` 不得反向依赖业务域。
 3. `domain/model` 不得依赖 `api`/`app`/`infra`。
+4. **Controller 不得碰调度 / 并发 / 事务基础设施**（`@Scheduled`、`TransactionTemplate`、`java.util.concurrent`）。
+   `FROZEN_CONTROLLER_INFRA` 已于 2026-12-12 **清零为空集合**，此后新增一处即 fail。
+   这条不是为了洁癖：Controller 里挂 `@Scheduled` 会让「一次 HTTP 请求」和「一次定时任务」共用同一个事务语义，
+   在压测和现场高并发下才会炸，届时极难归因。
 
 例外只有两个：`init.SchemaInitializer`（统一建表要跨域调度）和装配根 `TimeBucketApplication`。
+`ConfigImportController` 的 `TransactionTemplate` 是**有注释的例外**（导入需"每批独立提交、失败保留已提交批次"），
+声明式事务表达不了这个语义，改动它之前先读 N1 §6。
 
 ### 跨域协作只有两种模式
 
@@ -301,11 +323,19 @@ regenerate(ADMIN) / export。失败落 `DAILY_REPORT_FAILED` 告警，成功自�
 `image_path` 100% 重叠（同一批 jpg），Java 侧一旦顺手 `file.delete()`，记录留 730 天而文件 30 天就没了，
 必然批量裂图。2026-11-07 已移除该删除循环并加回归测试（`DataCleanupTaskImageTest`），别加回来。
 
-`sys_data_retention_policy` 表**不是孤儿表**（2026-12-12 核实，修正了此前"代码从不读"的错误描述）：
-`SystemSettingsRepository` 有 4 处方法读写它（查询列表 / UPDATE / `ensureTable` 建表 / 默认策略初始化），
-前端入口是 `views/system/SystemSettings.vue`。**但它只做展示与配置记录，不驱动真实保留期** ——
+`sys_data_retention_policy` 表**不是孤儿表**：`SystemSettingsRepository` 有 4 处方法读写它
+（查询列表 / UPDATE / `ensureTable` 建表 / 默认策略初始化）。但它**只做展示与配置记录，不驱动真实保留期** ——
 真实保留期硬编码在 `DataCleanupTask`（02:00）和 `cleanup-defect-images.sh`（03:30），
 所以改这张表**不会改变任何清理行为**，别以为调它就能改保留天数。
+（原前端入口 `views/system/SystemSettings.vue` 已按规范 N4 删除，现无 UI 入口。）
+
+**图片上传流水是按「条数」保留，不是按天数**（2026-12-12 改）：`defect_image_upload_log` 保留最近
+**50 万条**（`app.cleanup.upload-log-keep-rows: 500000`），02:40 由 `UploadLogCleanupTask` 调
+`UploadLogRepository.trimToKeepRows` 执行 —— 取第 50 万条的 `log_id` 作水位，分批 5000 行 DELETE，
+单轮封顶 20 万行，直接删、不备份。
+按天数留存会让库容随写入速率漂移（日均 7.4 万行，速率翻倍库就翻倍）；按条数则容量恒定。
+代价：写入变快时「50 万条」覆盖的时间跨度会缩短（现在约 6~7 天），**别拿它当长期失败审计源**。
+单轮封顶 20 万行不是保守 —— 一次删几十万行是长事务，会占住 undo 与行锁，把正在上传的相机一起拖慢。
 
 ### 认证与权限
 
@@ -344,13 +374,47 @@ regenerate(ADMIN) / export。失败落 `DAILY_REPORT_FAILED` 告警，成功自�
 
 ## 前端架构
 
+### 五层分工（规范 N3）
+
+| 层 | 位置 | 职责 | 硬上限 |
+|---|---|---|---|
+| 视图 | `src/views/` | 模板结构、交互绑定、调 composable / store | **600 行 / 30 个函数** |
+| 组合式 | `src/composables/` | 取数编排、状态定义、派生计算、格式化 | 单文件 **300 行** |
+| 纯函数 | `src/utils/` | 不依赖 Vue 的可测函数（`daily-report` / `http-error` / `page-tabs`） | — |
+| 样式真源 | `styles/tokens.css` + `styles/chart-palette.js` | CSS 变量 / ECharts 常量的唯一来源 | — |
+| HTTP | `src/api/*.js` | 只拼路径与参数，不写业务判断 | — |
+
+`composables/` 现有 4 个，全部来自日报页拆分（`DailyReportView.vue` 1074 → 567 行，模板与逻辑一行未改）：
+`useDailyReport`（285，范围/月历/当日维度/取数）、`useDailyReportCells`（95，KPI/分档/环比派生）、
+`useDailyReportActions`（89，补算 + 导出，写操作单独放）、`useDailyReportFilters`（88，筛选候选 + 心跳趋势）。
+
+**拆不拆 composable 的判定标准：能不能脱离组件单独写单测。** 里面一旦出现 `ref<HTMLElement>` 或
+`el.value.xxx`，说明它依赖 DOM，该留在视图里。拆分时最容易犯的错是把某个函数只搬进 composable 内部作用域、
+却没搬出所有调用点 —— 日报页就踩过：`errorMessage` 引用跑丢，导致**所有接口失败都不弹提示**，
+而构建、单测、像素比对、浏览器回归全绿（错误分支从未被执行）。纯函数放 `utils/`，两边 import 同一实现。
+
+### 色值三层防护（2026-12-12 收敛，别再写死颜色）
+
+| 层 | 手段 | 拦什么 |
+|---|---|---|
+| 1 | `styles/tokens.css` 的 `var(--color-*)` | CSS 样式块、模板内联 |
+| 2 | `styles/chart-palette.js`（tokens 的 **JS 镜像**） | ECharts / canvas 等用不了 CSS 变量的地方 |
+| 3 | ESLint `no-restricted-syntax` + `tests/no-hardcoded-color.test.mjs` | 脚本块 hex、模板内联 hex、业务 js、独立 css，以及「引用了从未定义的 `--color-*`」（后者曾靠兜底值静默渲染） |
+
+`chart-palette.js` 与 `tokens.css` **必须同值同改** —— 它是镜像不是第二份真源。改色只动这两处。
+现存业务硬编码约 57 处（style 51 / template 0 / js 6），守护测试以 51 为天花板**只许降不许升**。
+`main.js` 里 element-plus CSS 的引入顺序不能动，`global.css` 未被任何文件 import（死文件）。
+
 `axios` 实例在 `utils/request.js`，`baseURL = '/api'`，所以 `api/*.js` 里写的是 `/cameras` 这种相对路径。拦截器只做认证分流，权限判定集中在 `utils/auth-redirect.js`（401 → 清 token 跳登录；403 → 仅未登录才跳，权限不足只透传提示），登录上下文存 sessionStorage `camera_login_redirect`，用后即焚。
 
-路由里有一批**重定向兼容桩**（`/factories`、`/lines`、`/workstations`、`/companies`、`/brands`、`/users`、`/defect-types`、`/holidays`、`/operation-logs`、`/stats/overview`、`/stats/line-dashboard`、`/system/config` 全部 redirect 到 `/system/config`）。这是既有状态，不代表对应页面可用 —— 前 8 个对应的 `.vue`（`FactoryList`/`LineList`/`WorkstationList`/`CompanyList`/`BrandList`/`UserList`/`DefectTypeList`/`HolidayConfig`）**没有任何路由指向它们**。
+路由里保留一批**重定向兼容桩**（`/factories`、`/lines`、`/workstations`、`/companies`、`/brands`、`/users`、`/defect-types`、`/holidays`、`/operation-logs`、`/stats/overview`、`/stats/line-dashboard`、`/system/config` 全部 redirect 到 `/system/config`），
+是给老链接兜底的，**不代表对应页面可用**：它们指向的历史页面 `.vue`（`FactoryList`/`LineList`/`WorkstationList`/
+`CompanyList`/`BrandList`/`UserList`/`DefectTypeList`/`HolidayConfig`）**已全部删除**，别照桩去找文件、更别恢复。
 
-2026-11-16 实测口径：`views/` 下 **32** 个 `.vue` − 17 个路由指向的页面 − 8 个重定向桩页面 − 1 个子组件（`system/config/ConfigImportDialog.vue` 挂在 `ConfigView` 内）= **6 个真孤立页面**：
-`stats/DefectTrend.vue`、`stats/LineDashboard.vue`、`stats/ProductShiftYield.vue`、`stats/StatsOverview.vue`、
-`system/OperationLog.vue`、`system/SystemSettings.vue`。它们改代码不会影响任何在线路由，别花时间调。
+2026-12-12 实测：`views/` 下 **23** 个 `.vue`，路由引用 **20** 个；剩下 3 个里 2 个是 `ConfigView` 的子组件
+（`system/config/ConfigImportDialog.vue`、`system/config/PageTabConfig.vue`），**真孤立页面只剩
+`system/OperationLog.vue` 1 个**。上一版文档记的 6 个孤立页面（`DefectTrend`/`LineDashboard`/
+`ProductShiftYield`/`StatsOverview`/`SystemSettings`/`OperationLog`）已按规范 N4 清掉 5 个。
 
 `vite.config.js` 里 element-plus 的 alias **必须精确匹配到 `node_modules/element-plus/lib/index.js`**（CJS 完整入口），配合 `optimizeDeps.include`；配错则 `ElMessage` / `ElMessageBox` 解析成 `undefined`，构建不报错、运行全站弹窗静默失效（表现为"点删除没反应"）。`elementPlusGuard()` 插件就是把这个坑提前到构建期。
 
@@ -367,21 +431,24 @@ regenerate(ADMIN) / export。失败落 `DAILY_REPORT_FAILED` 告警，成功自�
 | 新增 MyBatis 查询 | `com.wms.<域>/infra/mapper/` + `resources/mapper/*.xml`（XML 优先于 `@Select`，id 不得与 BaseMapper 方法重名） |
 | 跨域取数 | 消费方定义端口接口 → 提供方 `app/` 下写 Adapter；或走 `ApplicationEvent` |
 | 定时任务 | `infra/task/`，cron 用 `${app.xxx.cron:默认值}` 形式，别硬编码 |
-| 前端新页面 | `frontend/src/views/` + `router/index.js` + `api/*.js`；日期/相机身份一律用 `utils/` 下的公共函数 |
-| 前端配色 | 只用 `frontend/src/styles/tokens.css` 里的 `var(--color-*)`，**不要写死色值**。该文件是唯一真源（`main.js` 在 element-plus 的 CSS 之后引入，顺序不能改）。`global.css` 当前**未被任何文件 import**，是死文件，别往里加东西 |
+| 前端新页面 | `views/` + `router/index.js` + `api/*.js`；视图超 **600 行 / 30 个函数**就把取数编排与派生计算拆进 `composables/`（规范 N3）。日期与相机身份一律用 `utils/` 公共函数，别在视图里手写 `new Date(...)` 或拼设备码 |
+| 前端配色 | CSS/模板用 `styles/tokens.css` 的 `var(--color-*)`；ECharts/canvas 用 `styles/chart-palette.js` 常量；**两处同值改**。禁止 hex 字面量（ESLint `no-restricted-syntax` 已设 error，`tests/no-hardcoded-color.test.mjs` 兜模板/样式块/未定义变量）。改完跑像素比对 |
 | 表结构变更 | `sql/deploy/` 新增 `0X_*.sql`（不改已发布的 01~05），并在对应域 Repository 的 `ensureXxx`（`ensureColumn` / `ensureSchemaFull`）里做幂等补列/补索引 —— `init/SchemaInitializer` 启动期统一调度，失败只记 ERROR 不阻断启动 |
 | 授权相关 | `shared/license/`（签发与校验）+ `system/api/LicenseController` + 前端 `system/LicenseView.vue`；授权**文件**路径必须落在 `${app.home}/data/` 下且应用用户可写 |
-| 统计页 / 看板 | `analytics/api/LineAnalyticsController` + `analytics/infra/repository/LineAnalyticsQueryRepository` + 前端 `views/stats/LineAnalyticsView.vue`；**9 个数据块**（KPI/趋势/排行/工位/相机/透视/严重度/热力图/班次）同源，改一处要确认其余没串源 |
+| 统计页 / 看板 | `analytics/api/LineAnalyticsController` + `analytics/infra/repository/LineAnalyticsQueryRepository` + 前端 `views/stats/LineAnalyticsView.vue`；**9 个数据块**（KPI/趋势/排行/工位/相机/透视/严重度/热力图/班次）同源，改一处要确认其余没串源。查询编排已下沉 `analytics/app/LineAnalyticsQueryService`（Controller 2354 → 1027 行），改 SQL 先看 Service |
+| 统计对比 Tab | `analytics/api/StatsCompareController`（参数校验 + 多指标投影）+ `analytics/infra/repository/StatsCompareRepository`（时间桶生成、`maxBuckets` 粒度上限、聚合表快照）+ 前端 `views/stats/StatsCompareView.vue`。三条口径别搞反：**合并 = 按对象叠加求和**、**单独 = 同轴并排不叠加**、**比率类永不叠加**（合并比率的正确算法是 Σ分子÷Σ分母，归汇总卡，图上叠不出来）。时间维度的六个按钮永不置灰，点哪个就把区间重置成它的默认跨度（见 `DEFAULT_SPAN`），跨度过 400 天由 `normalizeRange()` 自愈 |
 
 ## 改代码前必须知道的纪律
 
 - **SQL 逐字搬运**：重构 / 搬包时 SQL 文本与参数拼接方式原样保留。但"文本一致"不等于"SQL 正确" —— 搬迁曾忠实保留 `w.station_id`（实为 `w.workstation_id`）的既有 bug，文本比对抓不到，要用 `docs/scripts/check_sql_columns.py`（information_schema 反查）静态校验列名。
 - **异常语义不要顺手优化**：`countOrZero` 吞异常返回 0、`ensureColumn` 只记 WARN、`insertAnomalyAlert` 只 catch `DataAccessException`、`line_id` 空写 0 而非 NULL —— 都是有意的。
 - **写操作超过 5 个参数用 DTO**（如 19 列的 `CameraDefectMappingRow`），否则位置参数错位。
-- **Controller 出口不许是裸 `Map<String,Object>`**：现存 17 个这样的返回值不一次性重构（前端表单依赖字段名，改了就是全链路回归），但
-  ①**新增接口一律返回具名 DTO/VO**；②**改动某个旧接口时顺手把它 DTO 化**（改哪个动哪个）。
-  理由：裸 Map 的字段名没有编译期约束，前端 `res.data.xxx` 拼错时后端毫无感知，只在页面上表现为"某个数字不显示"。
-  DTO 化时字段名必须与前端现有取值**逐字一致**，否则等于静默改契约。
+- **Controller 出口不许是裸 `Map<String,Object>`**：现存 **87 处**以「类名+方法名」为粒度冻结在 `ArchitectureTest`，
+  **只许清零，不许新增**（新增一处即 fail）。①新增接口一律返回具名 DTO/VO；②改到旧接口时顺手 DTO 化（改哪个动哪个）；
+  ③**未被触碰的接口保持原样**，不要顺手"全量 DTO 化"。
+  理由：裸 Map 的字段名没有编译期约束，前端 `res.data.xxx` 拼错时后端毫无感知，只表现为"某个数字不显示"。
+  DTO 化时字段名必须与前端现有取值**逐字一致**（含拼写错误，如既有 `totalCount` 就不要改成 `count`）。
+  每处改造要录前后接口快照比对结构（`api_snapshot.py` + `compare_structure.py`，比键路径不比值）。完整规则见规范 N2。
 - **SQL 按表所属域下沉**，不是按调用方分置：device 的 Service 查 `sys_system_setting`，SQL 仍放 system 域 Repository。
 - **前端产物不双份入库**：`static/` 已出库，`frontend/dist` 才是唯一产物源。需要手工同步时用 `sync_static_keep_legacy.py`（**只补不删**）；`sync_static.py` 会删旧 chunk，正是"部署后旧页面点不动"的根因。别整目录 `rm -rf static`。打包走 `build-release.sh`，它独占版本链逻辑。
 - **构建前清空 `dist/assets`**：`vite build` 默认不清理输出目录，会混入上次的旧 chunk。
@@ -413,7 +480,7 @@ regenerate(ADMIN) / export。失败落 `DAILY_REPORT_FAILED` 告警，成功自�
 
 ## 验证顺序（每轮改动照此走）
 
-`mvn test` → 打包 → 部署 → `verify.sh` 全绿（常规 45 项）→ **交付验收再跑 `verify.sh --delivery`（49 项，追加 4 项授权断言：状态 VALID / 载荷字段齐全 / 绑定机器码与本机一致 / 机器码非通配符）** → 接口快照键结构 diff（`api_snapshot.py` + `compare_structure.py`，比键路径不比值）→ 写接口业务回归 → 浏览器回归（`docs/scripts/verify_*_browser.cjs`，登录必须用 `browser-helper.cjs`）→ 清理测试数据。
+`mvn test` → 打包 → 部署 → `verify.sh` 全绿（2026-12-12 现场实测 63 项）→ **交付验收再跑 `verify.sh --delivery`（追加 4 项授权断言：状态 VALID / 载荷字段齐全 / 绑定机器码与本机一致 / 机器码非通配符）** → 接口快照键结构 diff（`api_snapshot.py` + `compare_structure.py`，比键路径不比值）→ 写接口业务回归 → 浏览器回归（`docs/scripts/verify_*_browser.cjs`，登录必须用 `browser-helper.cjs`）→ **动了样式/拆了组件则加跑像素比对（`snapshot_pages.cjs` + `diff_shots.py`，阈值 0.05%）** → 清理测试数据。
 
 > 项数以脚本实际输出为准，别在文档里写死（历史上 45/49 都随版本变过）。`--delivery` 是 LIC-10 授权交付自检，
 > 只在真交付验收时跑 —— 测试机授权是 TRIAL/MISSING 会被判失败，属预期。
@@ -437,6 +504,8 @@ regenerate(ADMIN) / export。失败落 `DAILY_REPORT_FAILED` 告警，成功自�
 | 授权 / 登录 | `docs/scripts/verify_license_browser.cjs`、`verify_login_flow_browser.cjs` |
 | 产线统计日报 | `docs/scripts/verify_daily_report_browser.cjs` |
 | 产线多选（并集/竞态） | `docs/scripts/verify_line_multi_browser.cjs` |
+| 统计对比页（多维度/多图表/合并-单独/时间维度自愈） | `docs/scripts/verify_stats_compare_browser.cjs`（40 项） |
+| **视觉回归**（拆组件、改样式、收敛色值后必跑） | `docs/scripts/snapshot_pages.cjs` 出图 + `docs/scripts/diff_shots.py` 比对，阈值 **0.05%**；功能回归全绿也替代不了它 |
 | 产线统计复核 | `docs/scripts/review_line_analytics.cjs` |
 
 浏览器回归脚本统一用 `docs/scripts/browser-helper.cjs` 的 `login()` 登录（自己拼输入框会因
@@ -459,6 +528,15 @@ Element Plus 的 value 绑定与 password 类型输入静默失效）。
 | `docs/架构说明.md` | 分层规则、依赖铁律、关键机制（本文件 §后端架构 的精简版来源） |
 | `docs/部署与运维手册.md` | 安装、增量/全量升级、备份恢复、故障排查 |
 | `docs/相机设备接口协议.md` | 改设备端接口 / 鉴权；§8.3 记着三个缺口，**其中缺口 1（图片上传鉴权）已于 2026-12-12 核实为已修复**，缺口 2/3 仍在 |
+
+**四份强制规范（N1–N4）—— 动手前先认领自己碰到的那一条**：
+
+| 规范 | 管什么 | 违反的典型后果 |
+|---|---|---|
+| `docs/规范-后端分层职责.md`（N1） | 四层职责矩阵、规模上限、**铁律④**（Controller 不碰调度/并发/事务）、事务只开在 `app` 层 | Controller 挂 `@Scheduled`；`@Transactional` 标在 Controller 上，把本该独立的多次写绑成一个原子操作 |
+| `docs/规范-响应契约.md`（N2） | 禁裸 Map、DTO/VO 命名与落点、字段名与前端逐字一致、**87 处冻结清单** | 前端 `res.data.xxx` 拼错后端毫无感知，页面只表现为"某个数字不显示" |
+| `docs/规范-前端分层职责.md`（N3） | 五层矩阵、composables 拆分标准、600/300 行上限、`no-undef` 门禁范围、色值三层防护 | 视图涨到千行；纯函数藏在 composable 内部作用域（日报页 `errorMessage` 就是这样跑丢、错误提示全失效） |
+| `docs/规范-死代码治理.md`（N4） | 四步判定、路由桩规则、SQL 唯一真源、**删前先证零引用** | 恢复已删的孤立页面；`docs/scripts/` 留第二份脚本副本，测的却是旧版 |
 
 其余：`docs/模块设计.md`（每域类清单）、`docs/接口文档.md`（端点清单，`gen_api_doc.py` 生成勿手改）、
 `docs/配置项清单.md`、`docs/使用说明.md`、`docs/服务器授权设计.md`、`docs/服务器文件布局.md`、
