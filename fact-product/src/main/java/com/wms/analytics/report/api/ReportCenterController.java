@@ -152,10 +152,14 @@ public class ReportCenterController {
 
     /**
      * 单产线分析：工位 NG 贡献 + 工位×日热力 + 日趋势。
+     *
+     * <p>{@code lineId} 省略 = 全部产线（与顶部「全部产线」一致）。
+     * 此时工位按「产线·工位」区分 —— {@code station_code} 是线内编号，
+     * 6 条线都有 {@code CV-1}，不区分会把不同工序加成同一个数。
      */
     @GetMapping("/line")
     public ResultVO<Map<String, Object>> line(
-            @RequestParam Integer lineId,
+            @RequestParam(required = false) Integer lineId,
             @RequestParam(required = false) String start,
             @RequestParam(required = false) String end) {
         LocalDate[] range = defaultRange(start, end, 30);

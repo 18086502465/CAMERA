@@ -35,12 +35,8 @@
         </div>
       </div>
       <div class="rc-note-foot">
-        <b>为什么必须先诊断</b>：<code>CV-1</code> 在 ZK54 是「棉芯污点检测」、在 ZK65 是「芯体检测」、
-        在 ZK23/ZK06/ZK09/ZK22 是「产品正面胶污检测」—— 三种工序混在一张图里排名，
-        得到的结论「看起来很像、实际无意义」。冲突组<b>灰显且不参与排名</b>。
-        <br />
-        根治方向：<code>station_code</code> 收敛成工艺位号（IN-CV1 / OUT-CV1），
-        不再按产线内顺序编号。这需要改主数据，不在本次报表开发范围。
+        同一编号在不同产线可能是不同工序（<code>CV-1</code> 有三种含义），
+        冲突组<b>灰显且不参与排名</b>。
       </div>
     </div>
 
@@ -94,14 +90,17 @@
               </td>
             </tr>
             <tr v-if="!homoGroups.length">
-              <td colspan="6" class="rc-empty">没有同构的可比工位组</td>
+              <td colspan="6" class="rc-empty">
+                本次区间内没有「2 条以上产线同时有数据」的同构工位组
+              </td>
             </tr>
           </tbody>
         </table>
       </div>
-      <div class="rc-note-foot">
-        「极差」= 各线 NG率的最大值 − 最小值。极差大说明<b>设备或工艺条件存在差异</b>，
-        这是单条产线自己看永远发现不了的事。
+      <div v-if="singleLineGroups.length" class="rc-note-foot">
+        另有 {{ singleLineGroups.length }} 组
+        （{{ singleLineGroups.slice(0, 6).map((g) => g.stationCode).join('、') }}{{ singleLineGroups.length > 6 ? ' 等' : '' }}）
+        只有单条产线有数据，无从横向对比，未列入上表。
       </div>
     </div>
 
@@ -152,8 +151,19 @@ const trendEl = ref(null)
 const trendCache = ref([])
 
 const groups = computed(() => d.groups || [])
-const homoGroups = computed(() => groups.value.filter((g) => g.homologous))
+/**
+ * 真正能「跨线比」的组：同构 **且** 至少 2 条线有数据。
+ *
+ * 只同构、但只有一条线有数据的组（如 ZK65 独有 CV-3~CV-9）放进来，
+ * 得到的是「极差 0.00% / 一致」—— 一个没有任何对比的「一致」，
+ * 比空着更误导：读者会以为已经验证过跨线一致性。
+ */
+const homoGroups = computed(() => groups.value.filter((g) => g.homologous && (g.lineCount || 0) >= 2))
 const conflictGroups = computed(() => groups.value.filter((g) => !g.homologous))
+/** 只有单线数据的同构组：不能比，但要说明为什么不显示 */
+const singleLineGroups = computed(() =>
+  groups.value.filter((g) => g.homologous && (g.lineCount || 0) < 2)
+)
 
 const trendSeries = computed(() => {
   const t = trendCache.value

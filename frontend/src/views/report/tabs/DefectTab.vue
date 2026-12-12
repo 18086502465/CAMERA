@@ -19,8 +19,8 @@
       <div class="rc-kpi">
         <span class="k-label">类型数量分布</span>
         <div class="k-value" style="font-size: 13px; line-height: 1.5; padding-top: 4px">
-          <span style="color: #dc2626">{{ countRange.high }} 类</span> 高发 ·
-          <span style="color: #64748b">{{ countRange.low }} 类</span> 零星
+          <span class="c-high">{{ countRange.high }} 类</span> 高发 ·
+          <span class="c-mute">{{ countRange.low }} 类</span> 零星
         </div>
         <div class="k-foot">高发 = 占比 ≥ 1%</div>
       </div>
@@ -35,38 +35,42 @@
         <span class="rc-tag plain">共 {{ d.typeCount ?? 0 }} 种</span>
       </div>
       <div class="rc-card-body tight">
-        <div ref="paretoEl" class="rc-chart" style="height: 288px"></div>
-      </div>
-      <div class="rc-note-foot">
-        类型名直接取上报原值（如「内外层异物污点3平方毫米以上」）—— 本次决策<b>不做归并治理</b>。
-        代价是类型多、名字长；好处是「看到什么就是现场报的什么」，
-        并且归并规则一旦变动，历史数据就再也无法前后比较。
+        <div v-show="(d.types || []).length" ref="paretoEl" class="rc-chart" style="height: 288px"></div>
+        <div v-if="!(d.types || []).length" class="rc-empty">区间内无缺陷记录</div>
       </div>
     </div>
 
-    <div class="rc-grid-2" style="margin-top: 10px">
-      <div class="rc-card">
-        <div class="rc-card-head">
-          <div class="rc-card-title">
-            类型 × 月构成
-            <span class="sub">TOP 6 类型</span>
-          </div>
+    <div class="rc-card" style="margin-top: 10px">
+      <div class="rc-card-head">
+        <div class="rc-card-title">
+          类型 × 工位热力
+          <span class="sub">TOP 6 类型 · 列名带产线，同线相邻</span>
         </div>
-        <div class="rc-card-body tight">
-          <div ref="monthEl" class="rc-chart" style="height: 252px"></div>
+        <span v-if="stationOverflow" class="rc-tag plain">
+          仅列前 24 / {{ 24 + stationOverflow }} 个工位
+        </span>
+      </div>
+      <div class="rc-card-body tight">
+        <div
+          v-show="(d.byStation || []).length"
+          ref="stationEl"
+          class="rc-chart"
+          :style="{ height: stationHeatH + 'px' }"
+        ></div>
+        <div v-if="!(d.byStation || []).length" class="rc-empty">区间内无工位缺陷数据</div>
+      </div>
+    </div>
+
+    <div class="rc-card" style="margin-top: 10px">
+      <div class="rc-card-head">
+        <div class="rc-card-title">
+          类型 × 月构成
+          <span class="sub">TOP 6 类型</span>
         </div>
       </div>
-
-      <div class="rc-card">
-        <div class="rc-card-head">
-          <div class="rc-card-title">
-            类型 × 工位热力
-            <span class="sub">TOP 6 类型 · 看某类缺陷集中在哪个工位</span>
-          </div>
-        </div>
-        <div class="rc-card-body tight">
-          <div ref="stationEl" class="rc-chart" :style="{ height: stationHeatH + 'px' }"></div>
-        </div>
+      <div class="rc-card-body tight">
+        <div v-show="(d.byMonth || []).length" ref="monthEl" class="rc-chart" style="height: 232px"></div>
+        <div v-if="!(d.byMonth || []).length" class="rc-empty">区间内无缺陷记录</div>
       </div>
     </div>
 
@@ -122,8 +126,9 @@ import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref, 
 import { ElMessage } from 'element-plus'
 import { getReportDefect } from '@/api/report-center'
 import {
-  SERIES_COLORS, dispose, fmtW, heatmapOption, paint, paretoOption, resizeAll, trendOption
+  SERIES_COLORS, clearChart, dispose, fmtW, heatmapOption, paint, paretoOption, resizeAll, trendOption
 } from '../report-charts'
+import { sortByLineThenStation, stationLabel } from '../station-label'
 
 const filters = inject('reportFilters')
 const loading = ref(false)
@@ -144,6 +149,8 @@ const countRange = computed(() => {
 })
 
 const stationHeatH = ref(200)
+/** 热力最多铺 24 列，超出的工位数量要明示，不能静默截断 */
+const stationOverflow = ref(0)
 
 function renderPareto() {
   const items = (d.types || []).slice(0, 12).map((t) => ({
@@ -151,14 +158,20 @@ function renderPareto() {
     value: t.v,
     cumPct: t.cumPct
   }))
-  if (!items.length) return
+  if (!items.length) {
+    clearChart(paretoEl.value)
+    return
+  }
   paint(paretoEl.value, paretoOption({ items, height: 288, barName: '缺陷框数' }))
 }
 
 function renderMonth() {
   const months = d.months || []
   const rows = d.byMonth || []
-  if (!months.length || !rows.length) return
+  if (!months.length || !rows.length) {
+    clearChart(monthEl.value)
+    return
+  }
   const topTypes = [...new Set(rows.map((r) => r.defect_type))].slice(0, 6)
   // 按总量排序，让图例稳定
   const totals = new Map()
@@ -183,20 +196,31 @@ function renderMonth() {
 
 function renderStationHeat() {
   const rows = d.byStation || []
-  if (!rows.length) return
+  if (!rows.length) {
+    clearChart(stationEl.value)
+    return
+  }
   const types = [...new Set(rows.map((r) => r.defect_type))]
-  const stations = []
+  // 工位按「产线 → 工位」排列：同一产线的列连成片才读得出设备差异。
+  // 标签带产线前缀（ZK65·CV-3）—— station_code 是线内编号，
+  // 6 条线都有 CV-1，不带上产线就是两列同名、语义不同的格子。
+  const map = new Map()
   rows.forEach((r) => {
     const key = `${r.line_id}|${r.workstation_id}`
-    if (!stations.find((s) => s.key === key)) {
-      stations.push({
+    if (!map.has(key)) {
+      map.set(key, {
         key,
-        label: (r.station_code || ('WS' + r.workstation_id))
+        lineCode: r.line_code,
+        lineId: r.line_id,
+        stationCode: r.station_code,
+        workstationId: r.workstation_id
       })
     }
   })
+  const all = [...map.values()].sort(sortByLineThenStation)
   // 工位太多时截断：热力图横向超过 24 列就完全读不出来了
-  const shown = stations.slice(0, 24)
+  const shown = all.slice(0, 24)
+  stationOverflow.value = all.length - shown.length
   const idx = new Map(shown.map((s, i) => [s.key, i]))
   const data = []
   rows.forEach((r) => {
@@ -206,12 +230,16 @@ function renderStationHeat() {
     if (xi == null || yi < 0) return
     data.push([xi, yi, r.v])
   })
-  stationHeatH.value = Math.max(180, types.length * 26 + 60)
+  stationHeatH.value = Math.max(200, types.length * 30 + 70)
+  // 全宽后一行能放下 15~24 列，标签放宽到 12 字（再长仍然截断，
+  // 完整名在 tooltip 与下方明细表里）
   paint(stationEl.value, heatmapOption({
-    xLabels: shown.map((s) => s.label),
-    yLabels: types.map((t) => (t.length > 8 ? t.slice(0, 8) + '…' : t)),
+    xLabels: shown.map((s) => stationLabel(s.lineCode, s.stationCode, s.workstationId)),
+    yLabels: types.map((t) => (t.length > 12 ? t.slice(0, 12) + '…' : t)),
     data,
     unit: ' 个',
+    // 跨线标签长一倍，必须斜排，否则 24 列全长标签会重叠成一条黑带
+    xRotate: 45,
     height: stationHeatH.value
   }))
 }
@@ -254,6 +282,13 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.c-high {
+  color: var(--color-danger);
+  font-weight: 600;
+}
+.c-mute {
+  color: var(--color-text-muted);
+}
 .mini-bar {
   display: block;
   width: 96px;

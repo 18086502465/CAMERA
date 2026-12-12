@@ -46,24 +46,21 @@ public class ReportCenterRepository {
      */
     public LocalDate latestDataDate() {
         return oneDate("SELECT MAX(q.date_bucket) AS d FROM agg_stats_quality_day q" +
-                ReportCaliber.realJoin("q") + " WHERE 1 = 1" +
+                ReportCaliber.realJoin("q") + " WHERE q.detect_count > 0" +
                 ReportCaliber.artifactFilter("q"));
     }
 
     /**
-     * 有 REAL 生产数据的日期水位（最早一天）。
+     * 最早「真正有检测量」的日期。
      *
-     * <p>为什么需要它：默认区间若一律按「今天往前 90 天」给，
-     * 而 agg 表只积累了 30 天，页面就会呈现
-     * 「有效天数 21/90 天」+ 趋势图左边三分之二全空 ——
-     * 用户第一反应是"数据丢了"，实际只是区间开到了没有数据的地方。
-     * 区间起点必须收敛到真实有数据的第一天。
-     *
-     * @return null 表示没有任何 REAL 数据
+     * <p>★ 必须带 {@code detect_count > 0}：实库从 11-10 起就有 {@code agg_stats_quality_day}
+     * 行，但直到 11-21 之前检测量全是 0（相机在、没出图）。若把「有行」当「有数据」，
+     * 默认区间会从 11-10 起，首屏出现 11 天空白趋势 + 「有效天数 21/32」——
+     * 这正是用户报「产线分析没有数据」时看到的东西。
      */
     public LocalDate earliestDataDate() {
         return oneDate("SELECT MIN(q.date_bucket) AS d FROM agg_stats_quality_day q" +
-                ReportCaliber.realJoin("q") + " WHERE 1 = 1" +
+                ReportCaliber.realJoin("q") + " WHERE q.detect_count > 0" +
                 ReportCaliber.artifactFilter("q"));
     }
 
@@ -219,43 +216,55 @@ public class ReportCenterRepository {
      * 那个限单日。两个方法都在，是因为「单日」有走索引的最佳执行计划，
      * 为了复用而强制它接受区间会让日报多扫 30 倍数据。
      *
-     * @return 每行 {line_id, workstation_id, station_code, station_name, detect, ok_cnt, ng, defect, img}
+     * @return 每行 {line_id, line_code, workstation_id, station_code, station_name, detect, ok_cnt, ng, defect, img}
      */
     public List<Map<String, Object>> stationRange(LocalDate start, LocalDate end, List<Integer> lineIds) {
         StringBuilder sql = new StringBuilder(
-                "SELECT q.line_id AS line_id, q.workstation_id AS workstation_id, " +
+                "SELECT q.line_id AS line_id, l.line_code AS line_code, " +
+                        "       q.workstation_id AS workstation_id, " +
                         "       w.station_code AS station_code, w.station_name AS station_name, " +
                         ReportCaliber.AGG_COLUMNS +
                         "FROM agg_stats_quality_day q" + ReportCaliber.realJoin("q") +
                         "LEFT JOIN dim_workstation w ON w.workstation_id = q.workstation_id " +
+                        "LEFT JOIN dim_production_line l ON l.line_id = q.line_id " +
                         "WHERE q.date_bucket BETWEEN ? AND ?" + ReportCaliber.artifactFilter("q"));
         List<Object> args = new ArrayList<>();
         args.add(java.sql.Date.valueOf(start));
         args.add(java.sql.Date.valueOf(end));
         appendLineFilter(sql, args, lineIds, "q.line_id");
-        sql.append(" GROUP BY q.line_id, q.workstation_id, w.station_code, w.station_name " +
+        sql.append(" GROUP BY q.line_id, l.line_code, q.workstation_id, w.station_code, w.station_name " +
                 "ORDER BY q.line_id, w.sort_order, q.workstation_id");
         return jdbcTemplate.queryForList(sql.toString(), args.toArray());
     }
 
     /**
-     * 工位 × 日明细（单线热力图底表）。
+     * 工位 × 日明细（热力图底表）。
      *
-     * @return 每行 {d, workstation_id, station_code, station_name, detect, ng, defect}
+     * <p>接受**多产线**：产线分析页默认看「全部产线」，此时同一 {@code station_code}
+     * 会在多条线上各有一行，所以必须把 {@code line_id} 带出去做键 ——
+     * 只用 {@code station_code} 聚合会把 ZK54 的棉芯污点与 ZK65 的芯体检测加在一起。
+     *
+     * @return 每行 {d, line_id, line_code, workstation_id, station_code, station_name, detect, ng, defect}
      */
-    public List<Map<String, Object>> stationDaily(LocalDate start, LocalDate end, int lineId) {
-        return jdbcTemplate.queryForList(
-                "SELECT q.date_bucket AS d, q.workstation_id AS workstation_id, " +
+    public List<Map<String, Object>> stationDaily(LocalDate start, LocalDate end, List<Integer> lineIds) {
+        StringBuilder sql = new StringBuilder(
+                "SELECT q.date_bucket AS d, q.line_id AS line_id, l.line_code AS line_code, " +
+                        "       q.workstation_id AS workstation_id, " +
                         "       w.station_code AS station_code, w.station_name AS station_name, " +
                         "       SUM(q.detect_count) AS detect, SUM(q.ng_count) AS ng, " +
                         "       SUM(q.defect_count) AS defect " +
                         "FROM agg_stats_quality_day q" + ReportCaliber.realJoin("q") +
                         "LEFT JOIN dim_workstation w ON w.workstation_id = q.workstation_id " +
-                        "WHERE q.date_bucket BETWEEN ? AND ? AND q.line_id = ?" +
-                        ReportCaliber.artifactFilter("q") +
-                        " GROUP BY q.date_bucket, q.workstation_id, w.station_code, w.station_name " +
-                        "ORDER BY q.date_bucket, w.sort_order",
-                java.sql.Date.valueOf(start), java.sql.Date.valueOf(end), lineId);
+                        "LEFT JOIN dim_production_line l ON l.line_id = q.line_id " +
+                        "WHERE q.date_bucket BETWEEN ? AND ?" + ReportCaliber.artifactFilter("q"));
+        List<Object> args = new ArrayList<>();
+        args.add(java.sql.Date.valueOf(start));
+        args.add(java.sql.Date.valueOf(end));
+        appendLineFilter(sql, args, lineIds, "q.line_id");
+        sql.append(" GROUP BY q.date_bucket, q.line_id, l.line_code, q.workstation_id, " +
+                "         w.station_code, w.station_name " +
+                "ORDER BY q.date_bucket, q.line_id, w.sort_order, q.workstation_id");
+        return jdbcTemplate.queryForList(sql.toString(), args.toArray());
     }
 
     /**
@@ -317,7 +326,11 @@ public class ReportCenterRepository {
     /**
      * 缺陷「类型 × 工位」矩阵（缺陷页热力）。
      *
-     * @return 每行 {defect_type, workstation_id, line_id, station_code, station_name, v}
+     * <p>★ 必须带 {@code line_code}：{@code station_code} 在各产线是**独立编号**的，
+     * 6 条线都有 {@code CV-1}。矩阵如果只按工位编号分列，跨线同名工位会被合并成
+     * 一列（数值相加，语义完全不同），或者出现两个同名 {@code CV-1} 无从区分。
+     *
+     * @return 每行 {defect_type, workstation_id, line_id, line_code, station_code, station_name, v}
      */
     public List<Map<String, Object>> defectByStation(LocalDate start, LocalDate end,
                                                      List<Integer> lineIds, Integer topTypes) {
@@ -331,27 +344,26 @@ public class ReportCenterRepository {
         args.add(java.sql.Date.valueOf(end));
         appendLineFilter(inner, args, lineIds, "d.line_id");
         inner.append(" GROUP BY d.defect_type, d.workstation_id, d.line_id ");
+        String cols = "SELECT t.defect_type, t.workstation_id, t.line_id, " +
+                "       l.line_code AS line_code, " +
+                "       w.station_code AS station_code, w.station_name AS station_name, t.v ";
+        String joins = "LEFT JOIN dim_workstation w ON w.workstation_id = t.workstation_id " +
+                "LEFT JOIN dim_production_line l ON l.line_id = t.line_id ";
         String sql;
         if (topTypes != null && topTypes > 0) {
             // 只保留缺陷量前 N 的类型：矩阵里 41 种类型挤一屏没人看得懂
-            sql = "SELECT t.defect_type, t.workstation_id, t.line_id, " +
-                    "       w.station_code AS station_code, w.station_name AS station_name, t.v " +
+            sql = cols +
                     "FROM (" + inner + ") t " +
                     "JOIN (SELECT defect_type FROM (" + inner + ") x GROUP BY defect_type " +
                     "      ORDER BY SUM(x.v) DESC LIMIT " + topTypes + ") k " +
-                    "  ON k.defect_type = t.defect_type " +
-                    "LEFT JOIN dim_workstation w ON w.workstation_id = t.workstation_id " +
+                    "  ON k.defect_type = t.defect_type " + joins +
                     "ORDER BY t.v DESC";
             // 内层出现两次 → 参数也要两份
             List<Object> twice = new ArrayList<>(args);
             twice.addAll(args);
             return jdbcTemplate.queryForList(sql, twice.toArray());
         }
-        sql = "SELECT t.defect_type, t.workstation_id, t.line_id, " +
-                "       w.station_code AS station_code, w.station_name AS station_name, t.v " +
-                "FROM (" + inner + ") t " +
-                "LEFT JOIN dim_workstation w ON w.workstation_id = t.workstation_id " +
-                "ORDER BY t.v DESC";
+        sql = cols + "FROM (" + inner + ") t " + joins + "ORDER BY t.v DESC";
         return jdbcTemplate.queryForList(sql, args.toArray());
     }
 

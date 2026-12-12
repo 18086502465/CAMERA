@@ -44,6 +44,19 @@ export function dispose(el) {
   }
 }
 
+/**
+ * 清空一个图表容器。
+ *
+ * 无数据时必须显式清掉：`paint` 不调用时画布还留着上一次的图，
+ * 于是「切到无数据的产线」会看到上一条产线的柱子 —— 比空白危险得多，
+ * 因为读者会把它当成当前产线的数据。
+ */
+export function clearChart(el) {
+  if (!el) return
+  dispose(el)
+  el.innerHTML = ''
+}
+
 /** 窗口尺寸变化时统一 resize。 */
 export function resizeAll() {
   instances.forEach((ins, el) => {
@@ -289,14 +302,16 @@ export function multiLineOption(cfg) {
  * @param yLabels 纵轴
  * @param data    [[xIndex, yIndex, value]]，value 为 null 时跳过着色（显示为空格）
  * @param max     色阶上限；不给则取数据最大值
+ * @param xRotate 横轴标签旋转角度（默认 0）。跨线工位标签形如 `ZK65·CV-3`
+ *                比纯日期长一倍，24 列平铺必然重叠，需要 45° 斜排。
  */
 export function heatmapOption(cfg) {
-  const { xLabels = [], yLabels = [], data = [], max, height = 240, unit = '' } = cfg
+  const { xLabels = [], yLabels = [], data = [], max, height = 240, unit = '', xRotate = 0 } = cfg
   const vals = data.filter((d) => d[2] != null).map((d) => d[2])
   const vmax = max != null ? max : Math.max(1, ...vals)
   return {
     animation: false,
-    grid: { left: 8, right: 8, top: 6, bottom: 28, containLabel: true },
+    grid: { left: 8, right: 8, top: 6, bottom: xRotate ? 52 : 28, containLabel: true },
     tooltip: {
       position: 'top',
       textStyle: { fontSize: 11 },
@@ -309,7 +324,13 @@ export function heatmapOption(cfg) {
       type: 'category',
       data: xLabels,
       splitArea: { show: false },
-      axisLabel: { fontSize: 9.5, color: '#94a3b8', hideOverlap: true },
+      axisLabel: {
+        fontSize: 9.5,
+        color: '#94a3b8',
+        hideOverlap: true,
+        rotate: xRotate,
+        interval: xRotate ? 0 : 'auto'
+      },
       axisLine: { show: false },
       axisTick: { show: false }
     },

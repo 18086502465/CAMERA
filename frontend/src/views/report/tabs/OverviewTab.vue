@@ -112,10 +112,7 @@
           </table>
         </div>
         <div class="rc-note-foot">
-          「NG/框数差异」= <code>|NG − 框数| ÷ 两者均值</code>。一条线上两张口径长期偏离，
-          通常意味着相机规则误判或上报链路丢帧。阈值<b>按产线配置</b>（本页读
-          <code>dim_report_line_config</code>），不用全厂统一值 —— ZK65 九工位串联与
-          ZK06 两工位单机位的正常波动带宽本就不同。
+          差异 = <code>|NG − 框数| ÷ 均值</code>，阈值按产线配置。
         </div>
       </div>
 
@@ -141,10 +138,6 @@
             </div>
           </div>
           <div v-if="!(d.health?.items || []).length" class="rc-empty">暂无判定</div>
-        </div>
-        <div class="rc-note-foot">
-          五项全部是<b>可验证的等式或覆盖关系</b>，不是拍脑袋的阈值：恒等式、伪影行、
-          相机覆盖率、按线差异阈值、聚合时效。
         </div>
       </div>
     </div>

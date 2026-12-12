@@ -838,6 +838,10 @@ public class ReportCenterService {
             row.put("lineName", lm.get("line_name"));
             row.put("reportEnabled", ReportCenterRepository.toInt(lm.get("report_enabled")) != 0);
             row.put("realCameras", ReportCenterRepository.toInt(lm.get("real_cameras")));
+            // 前端要按「缺哪一项」写明原因：ZK54 是无 REAL 相机、
+            // ZK19/ZK23 是相机在却没上报 —— 都标「无 REAL」会让人去查错方向
+            row.put("cfgEnabled", ReportCenterRepository.toInt(lm.get("cfg_enabled")) != 0);
+            row.put("dataDays", ReportCenterRepository.toInt(lm.get("data_days")));
             row.put("cells", cells);
             matrix.add(row);
         }
@@ -899,7 +903,7 @@ public class ReportCenterService {
      * <p>工位贡献按 NG 降序并给出累计占比，前端据此画帕累托/瀑布 ——
      * 「哪个工位贡献了 80% 的 NG」是产线分析唯一真正有用的结论。
      */
-    public Map<String, Object> lineDetail(int lineId, LocalDate start, LocalDate end) {
+    public Map<String, Object> lineDetail(Integer lineId, LocalDate start, LocalDate end) {
         LocalDate[] r = ReportCaliber.clampRange(start, end);
         LocalDate s = r[0], e = r[1];
 
@@ -909,15 +913,35 @@ public class ReportCenterService {
         out.put("end", e.format(D));
         out.put("days", ChronoUnit.DAYS.between(s, e) + 1);
 
-        Map<Integer, Map<String, Object>> lineMeta = lineMetaMap();
-        Map<String, Object> lm = lineMeta.get(lineId);
-        out.put("lineCode", lm == null ? null : lm.get("line_code"));
-        out.put("lineName", lm == null ? null : lm.get("line_name"));
+        // lineId 为 null = 全部产线：页面上「产线分析」默认就该看全局，
+        // 否则顶部明明写着「全部产线」，进来却只有 ZK65 一条线的数。
+        //
+        // ★ 收敛到「可报表」的线，而不是把所有线都查一遍：ZK23 有聚合行但
+        //   detect/ok/ng 全 0（相机在线不出图），放进来会在工位表底部多出两行
+        //   「检测量 0 / NG率 无数据」—— 读者要花时间才发现那两条线本来就不该算。
+        //   没有可用线时用一个不存在的 id 占位，保住「日期轴仍要补齐」的行为。
+        List<Integer> scope;
+        boolean allLines = lineId == null;
+        if (allLines) {
+            List<Integer> enabled = new ArrayList<>();
+            for (Map<String, Object> l : repo.lines()) {
+                if (ReportCenterRepository.toInt(l.get("report_enabled")) != 0) {
+                    enabled.add(ReportCenterRepository.toInt(l.get("line_id")));
+                }
+            }
+            scope = enabled.isEmpty() ? Collections.singletonList(-1) : enabled;
+        } else {
+            scope = Collections.singletonList(lineId);
+        }
+        out.put("allLines", allLines);
 
-        List<Integer> one = Collections.singletonList(lineId);
+        Map<Integer, Map<String, Object>> lineMeta = lineMetaMap();
+        Map<String, Object> lm = lineId == null ? null : lineMeta.get(lineId);
+        out.put("lineCode", lineId == null ? "全部产线" : (lm == null ? null : lm.get("line_code")));
+        out.put("lineName", lineId == null ? null : (lm == null ? null : lm.get("line_name")));
 
         // 工位贡献（区间合计，按 NG 降序 + 累计占比）
-        List<Map<String, Object>> agg = repo.stationRange(s, e, one);
+        List<Map<String, Object>> agg = repo.stationRange(s, e, scope);
         List<Map<String, Object>> stations = new ArrayList<>();
         long totalNg = 0;
         for (Map<String, Object> row : agg) {
@@ -933,6 +957,8 @@ public class ReportCenterService {
             acc += ng;
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("workstationId", ReportCenterRepository.toInt(row.get("workstation_id")));
+            item.put("lineId", ReportCenterRepository.toInt(row.get("line_id")));
+            item.put("lineCode", row.get("line_code"));
             item.put("stationCode", row.get("station_code"));
             item.put("stationName", row.get("station_name"));
             item.put("detect", det);
@@ -946,12 +972,14 @@ public class ReportCenterService {
         out.put("totalNg", totalNg);
 
         // 工位 × 日 热力
-        List<Map<String, Object>> daily = repo.stationDaily(s, e, lineId);
+        List<Map<String, Object>> daily = repo.stationDaily(s, e, scope);
         out.put("heatmap", daily);
 
         // 日趋势
-        List<Map<String, Object>> dayRows = repo.dailyByLine(s, e, one);
+        List<Map<String, Object>> dayRows = repo.dailyByLine(s, e, scope);
         List<Map<String, Object>> trend = new ArrayList<>();
+        // 区间内完全没有上报的日期：趋势图上是断点，不说明就成了「图好像坏了」
+        List<String> gaps = new ArrayList<>();
         Map<String, Map<String, Object>> byDay = new LinkedHashMap<>();
         for (Map<String, Object> row : dayRows) {
             byDay.put(dateKey(row.get("d")), row);
@@ -965,6 +993,7 @@ public class ReportCenterService {
                 item.put("ng", 0L);
                 item.put("defect", 0L);
                 item.put("rate", null);
+                gaps.add(d.format(D));
             } else {
                 long det = ReportCenterRepository.toLong(row.get("detect"));
                 long ng = ReportCenterRepository.toLong(row.get("ng"));
@@ -973,10 +1002,16 @@ public class ReportCenterService {
                 item.put("defect", ReportCenterRepository.toLong(row.get("defect")));
                 item.put("rate", ReportCaliber.ngRateKiloForTrend(ng, det));
                 item.put("camActive", ReportCenterRepository.toInt(row.get("cam_active")));
+                // 有聚合行但检测量为 0（相机在线却没出图）在趋势图上同样是一根空柱，
+                // 读者分不清「那天真没生产」和「数据没上来」，一并计入断点
+                if (det == 0) {
+                    gaps.add(d.format(D));
+                }
             }
             trend.add(item);
         }
         out.put("trend", trend);
+        out.put("gaps", gaps);
         return out;
     }
 
@@ -1090,13 +1125,25 @@ public class ReportCenterService {
         out.put("homologousGroups", groups.stream()
                 .filter(g -> Boolean.TRUE.equals(g.get("homologous"))).count());
 
-        // 指定工位的跨线日趋势（取第一个同构组）
+        // 指定工位的跨线日趋势：优先取「同构且 ≥2 条线有数据」的组。
+        // 只挑同构不够 —— ZK65 独有 CV-3~CV-9，同构但只有一条线，
+        // 拿它当默认趋势就是一条孤线，看不出任何「跨线」意义。
         Map<String, Object> firstHomo = null;
+        Map<String, Object> fallbackHomo = null;
         for (Map<String, Object> g : groups) {
-            if (Boolean.TRUE.equals(g.get("homologous"))) {
+            if (!Boolean.TRUE.equals(g.get("homologous"))) {
+                continue;
+            }
+            if (fallbackHomo == null) {
+                fallbackHomo = g;
+            }
+            if (ReportCenterRepository.toInt(g.get("lineCount")) >= 2) {
                 firstHomo = g;
                 break;
             }
+        }
+        if (firstHomo == null) {
+            firstHomo = fallbackHomo;
         }
         if (firstHomo != null) {
             String code = String.valueOf(firstHomo.get("stationCode"));
@@ -1364,7 +1411,11 @@ public class ReportCenterService {
             Map<String, Object> meta = out.get(en.getKey());
             if (meta != null) {
                 meta.put("min_sample", en.getValue().get("min_sample"));
-                meta.put("report_enabled", en.getValue().get("is_enabled"));
+                // ★ 只补配置原始值，**不能**覆盖 report_enabled：
+                //   repo.lines() 算的是「配置开启 且 有 REAL 相机 且 有数据天」三者同时成立，
+                //   这里改写回 is_enabled 会让 ZK19/ZK23 重新变成「可报表」，
+                //   月报质量矩阵就会多出两行全 0/全「—」的线。
+                meta.put("cfg_enabled", en.getValue().get("is_enabled"));
                 Object dp = en.getValue().get("ng_box_diff_pct");
                 if (dp != null) {
                     meta.put("diff_pct", dp);

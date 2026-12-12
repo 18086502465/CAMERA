@@ -60,8 +60,7 @@
         <div ref="trendEl" class="rc-chart" style="height: 258px"></div>
       </div>
       <div class="rc-note-foot">
-        当月是<b>未过完的月份</b>，柱子天然比整月短 —— 比较月度数据请用「日均」或只看
-        已过完的月份，直接比柱高会得出「本月暴跌」的假结论。
+        当月未过完，柱子天然偏短 —— 比月度请看日均或只看整月。
       </div>
     </div>
 
@@ -89,7 +88,7 @@
             <tr v-for="row in d.matrix || []" :key="row.lineId">
               <td>
                 <b>{{ row.lineCode }}</b>
-                <span v-if="!row.reportEnabled" class="rc-tag plain" style="margin-left: 5px">无 REAL</span>
+                <span v-if="!row.reportEnabled" class="rc-tag plain" style="margin-left: 5px">{{ disabledReason(row) }}</span>
               </td>
               <td v-for="(c, i) in row.cells || []" :key="i" class="ctr">
                 <span
@@ -106,10 +105,6 @@
             </tr>
           </tbody>
         </table>
-      </div>
-      <div class="rc-note-foot">
-        矩阵的用处是看<b>同一产线跨月是否恶化</b>、以及<b>同一个月哪条线最差</b>。
-        单元格「—」是无数据，不是 0 —— 这两者的区别决定了要不要去查相机。
       </div>
     </div>
   </div>
@@ -134,6 +129,17 @@ const options = inject('reportOptions')
 
 const loading = ref(false)
 const d = reactive({})
+
+/**
+ * 不可报表的原因要写对：三种原因对应三拨完全不同的排查动作
+ * （查配置 / 查相机安装 / 查上报链路），笼统写「无 REAL」会指错方向。
+ */
+function disabledReason(r) {
+  if (!r.cfgEnabled) return '已关闭'
+  if (!r.realCameras) return '无 REAL 相机'
+  if (!r.dataDays) return '无上报数据'
+  return '不可报表'
+}
 const cur = computed(() => d.current || {})
 const monthPick = ref('')
 const monthsBack = ref(6)
