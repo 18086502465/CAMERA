@@ -387,9 +387,48 @@ public class CameraDashboardController {
         return ResultVO.success(row);
     }
 
+    /**
+     * 写端点字段白名单：把「只能由设备上报链路写入」的运行态字段清空。
+     *
+     * <p><b>为什么必须清</b>：{@code @RequestBody CameraStatus} 直接吃整个实体，
+     * 任何调用方（脚本、curl、前端误带整行）都能 PUT 一个
+     * {@code totalCount=999999}、{@code lastHeartbeatAt=now()} 或 {@code cpuUsage=0}，
+     * 把看板的在线判定、良率、检测总数、资源列全部改写成假数据 ——
+     * 而这些列本应只由心跳（{@code CameraStatusHeartbeatController}）与
+     * 上传链路维护。实测编辑页虽然只发 6 个字段，但端点本身没有拒绝能力，
+     * 属于「前端守规矩所以没出事」，不是服务端约束。</p>
+     *
+     * <p><b>为什么置 null 就够</b>：{@code updateById} 默认
+     * {@code FieldStrategy.NOT_NULL}，null 字段不进入 UPDATE 语句，
+     * 等价于「本次请求无权修改这些列」，不必为几个字段新增一整套 DTO。</p>
+     *
+     * <p>注意 {@code status} 不在这里清：新增时调用方本就要落一个初始状态
+     * （缺省 RUNNING），由 create 单独处理；编辑时才清（见 update）。</p>
+     */
+    private void stripRuntimeFields(CameraStatus camera) {
+        camera.setCpuUsage(null);
+        camera.setMemoryUsage(null);
+        camera.setTemperature(null);
+        camera.setOkCount(null);
+        camera.setNgCount(null);
+        camera.setTotalCount(null);
+        camera.setYieldRate(null);
+        camera.setLatestImagePath(null);
+        camera.setLastHeartbeatAt(null);
+        camera.setLastUploadAt(null);
+        camera.setReportTime(null);
+        camera.setRecognizeCount(null);
+        camera.setCorrectCount(null);
+        camera.setAbnormalCount(null);
+        camera.setErrorMessage(null);
+        camera.setExpectedUploadP90Seconds(null);
+        camera.setExpectedUploadP99Seconds(null);
+    }
+
     @PostMapping
     @Transactional
     public ResultVO<String> create(@RequestBody CameraStatus camera) {
+        stripRuntimeFields(camera);
         if (camera.getCameraName() == null || camera.getCameraName().trim().isEmpty()) {
             return ResultVO.fail("相机名称不能为空");
         }
@@ -454,6 +493,12 @@ public class CameraDashboardController {
     @PutMapping("/{id}")
     @Transactional
     public ResultVO<String> update(@PathVariable Long id, @RequestBody CameraStatus camera) {
+        stripRuntimeFields(camera);
+        // ★ 运行状态同样不许由「编辑相机」写入：现场实测把一台离线相机的
+        //   名称改一下，若请求里带了 status=RUNNING（前端编辑表单的默认值），
+        //   看板会立刻显示在线，直到下次心跳才纠正 —— 心跳若已停摆就永久假在线。
+        //   status 只能由心跳链路维护。
+        camera.setStatus(null);
         CameraStatus existing = cameraStatusMapper.selectById(id);
         if (existing == null) {
             return ResultVO.fail("相机不存在");

@@ -949,7 +949,12 @@ const buildBody = () => {
   if (dialogType.value === 'line') return { lineName: formData.value.name, lineCode: formData.value.code, factoryId: formData.value.factoryId, stationCount: formData.value.stationCount }
   if (dialogType.value === 'workstation') return { stationName: formData.value.name, stationCode: formData.value.code, lineId: formData.value.lineId, description: formData.value.description }
   if (dialogType.value === 'camera') {
-    const body = { cameraName: formData.value.name, cameraCode: formData.value.code, lineId: formData.value.lineId, workstationId: formData.value.workstationId, status: formData.value.status || 'RUNNING' }
+    // ★ 2026-12-13：不再发送 status。运行状态只能由设备心跳维护 ——
+    //   editRow 会把 row.status 填进表单（离线相机就是 OFFLINE），
+    //   原实现在编辑名称时把它一并写回，等于「改个名字」就能改在线状态；
+    //   反过来，若表单默认值是 RUNNING，改一台离线相机会让它假在线。
+    //   后端 PUT 也不接受 status（CameraDashboardController.update 已置 null），两处对齐。
+    const body = { cameraName: formData.value.name, cameraCode: formData.value.code, lineId: formData.value.lineId, workstationId: formData.value.workstationId }
     // 相机类型（2026-11-05）：REAL=真实产线相机（数据不参与定时清理）/ TEST=测试相机。
     // 编辑时若用户没改，保持后端原值（后端在缺省时也会保留原值）。
     if (formData.value.cameraType) body.cameraType = formData.value.cameraType
