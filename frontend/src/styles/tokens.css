@@ -210,6 +210,20 @@
   --color-neutral-800: #262626;
   --color-neutral-900: #111827;
 
+  /* ===== 2026-12-13 第四批：报表中心页面的浅底/浅边 =====
+     来源是报表中心 4 个 Tab 与壳层里的成对用法（浅底 + 浅边 + 深字）。
+     同样逐字相等，零视觉变更 —— 只为把它们纳入守护规则。 */
+
+  /* 提示条的米色底（与 --color-warning-border #fde68a 成对使用） */
+  --color-warning-bg-cream: #fffdf5;
+  /* 告警条的暖白底（与 --color-error-border #fecaca 成对使用） */
+  --color-error-bg-warm: #fffafa;
+  /* 极淡的冷色卡面（表头/分区底，几乎纯白但偏蓝） */
+  --color-bg-cool: #fafcff;
+  --color-bg-cool-soft: #fcfdff;
+  /* 红→深红渐变的浅端（进度条/热力条起点） */
+  --color-error-pale: #fca5a5;
+
   /* ---------- 页签（Tab）统一度量：顶栏页签 + 页面内 tab 共用 ---------- */
   /* 历史：顶栏 15px / 左右 28px、报表中心 13px、日报产线胶囊 13px、
      异常分类走 Element 默认 14px/左右 20px —— 同一站内四套页签度量。

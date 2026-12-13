@@ -6,6 +6,9 @@
  *   ② 保存只发白名单字段，绝不把 saving/valid/issues 等前端字段写回后端；
  *   ③ 图标下拉始终来自白名单，脏 icon 作为临时选项出现但校验不通过。
  */
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   PAGE_TAB_ICON_OPTIONS,
   buildTabUpdate,
@@ -14,6 +17,26 @@ import {
   normalizeAdminTabs,
   validateTabDraft
 } from '../src/utils/page-tab-admin.js'
+
+/**
+ * 直接读后端 `PageTabController.ICON_WHITELIST`，不在测试里手写一份期望值。
+ *
+ * ★ 为什么这么写：原先是 `values === 'camera,...,compare'` 手写字符串，
+ *   2026-12-12 后端加了 `report`、前端 PAGE_TAB_ICONS 也加了，两边都对，
+ *   唯独测试里的期望值没人改 → 测试红了一整天且指向「前后端不一致」，
+ *   实际是断言本身过期。读取真源后，后端加图标而前端漏加会立刻报红，
+ *   后端加而前端同步加则自动通过 —— 这才是「一致性检查」应有的行为。
+ */
+function backendIconWhitelist() {
+  const file = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '../../fact-product/src/main/java/com/wms/system/api/PageTabController.java'
+  )
+  const src = fs.readFileSync(file, 'utf8')
+  const m = src.match(/ICON_WHITELIST\s*=\s*Arrays\.asList\(([\s\S]*?)\)\s*;/)
+  if (!m) throw new Error('未在 PageTabController 中找到 ICON_WHITELIST')
+  return [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]).join(',')
+}
 
 let failed = 0
 let passed = 0
@@ -95,8 +118,8 @@ console.log('=== 管理员页签配置逻辑测试 ===\n')
 // ④ 图标白名单与脏值选项
 {
   const values = PAGE_TAB_ICON_OPTIONS.map((item) => item.value).join(',')
-  assert('图标选项与后端白名单一致',
-    values === 'camera,image,chart,calendar,alert,server,license,compare', values)
+  const expected = backendIconWhitelist()
+  assert('图标选项与后端白名单逐项一致（读 PageTabController）', values === expected, values)
 
   const options = iconOptionsFor('<script>')
   assert('脏 icon 作为临时选项出现在最前', options[0].value === '<script>')

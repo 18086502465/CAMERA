@@ -286,7 +286,7 @@ onBeforeUnmount(() => {
 }
 .diag-ok {
   font-size: 12px;
-  color: #15803d;
+  color: var(--color-success-strong);
   padding: 6px 2px;
 }
 .conflict-list {
@@ -295,8 +295,8 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 .conflict {
-  border: 1px solid #fde68a;
-  background: #fffdf5;
+  border: 1px solid var(--color-warning-border);
+  background: var(--color-warning-bg-cream);
   border-radius: 8px;
   padding: 7px 10px;
 }
@@ -318,11 +318,11 @@ onBeforeUnmount(() => {
 }
 .cf-name {
   font-size: 11px;
-  background: #fff;
-  border: 1px solid #fde68a;
+  background: var(--color-white);
+  border: 1px solid var(--color-warning-border);
   border-radius: 4px;
   padding: 1px 6px;
-  color: #92400e;
+  color: var(--color-warning-strong);
 }
 .cf-lines {
   display: flex;

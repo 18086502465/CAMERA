@@ -283,7 +283,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .c-high {
-  color: var(--color-danger);
+  color: var(--color-error);
   font-weight: 600;
 }
 .c-mute {
@@ -300,7 +300,7 @@ onBeforeUnmount(() => {
 .mini-bar i {
   display: block;
   height: 100%;
-  background: linear-gradient(90deg, #fca5a5, #dc2626);
+  background: linear-gradient(90deg, var(--color-error-pale), var(--color-error));
   border-radius: 3px;
 }
 </style>

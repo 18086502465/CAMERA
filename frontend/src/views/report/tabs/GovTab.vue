@@ -385,7 +385,7 @@ code.inline {
   border-radius: 3px;
   font-size: 11px;
   font-family: "SF Mono", Consolas, monospace;
-  color: #0f172a;
+  color: var(--color-text);
 }
 
 .flow {

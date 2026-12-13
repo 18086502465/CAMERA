@@ -11,11 +11,12 @@
  * 实例仍被 Map 强引用 → 内存泄漏。dispose 时会从 Map 里删掉。
  */
 import * as echarts from '@/utils/echarts-core'
+import { BRAND, NEUTRAL, SERIES, STATUS } from '@/styles/chart-palette'
 
 /** 产线配色（与 chart-palette.js 的主序列一致，蓝→青→橙→紫循环） */
 export const SERIES_COLORS = [
-  '#2563eb', '#0891b2', '#f58d2e', '#7c3aed',
-  '#16a34a', '#dc2626', '#0ea5e9', '#a16207'
+  BRAND.primary, STATUS.infoDeep, BRAND.accent, SERIES.violetDeep,
+  STATUS.successDeep, STATUS.errorDeep, STATUS.infoSky, SERIES.amberDeep
 ]
 
 const instances = new Map()
@@ -152,10 +153,10 @@ export function trendOption(cfg) {
   const yAxis = [{
     type: 'value',
     name: leftUnit,
-    nameTextStyle: { fontSize: 10, color: '#94a3b8' },
+    nameTextStyle: { fontSize: 10, color: NEUTRAL.axis },
     max: leftMax,
-    axisLabel: { fontSize: 10, color: '#94a3b8', formatter: (v) => fmtW(v) },
-    splitLine: { lineStyle: { color: '#f1f5f9' } },
+    axisLabel: { fontSize: 10, color: NEUTRAL.axis, formatter: (v) => fmtW(v) },
+    splitLine: { lineStyle: { color: NEUTRAL.bgSubtle } },
     axisLine: { show: false },
     axisTick: { show: false }
   }]
@@ -163,9 +164,9 @@ export function trendOption(cfg) {
     yAxis.push({
       type: 'value',
       name: rightUnit,
-      nameTextStyle: { fontSize: 10, color: '#94a3b8' },
+      nameTextStyle: { fontSize: 10, color: NEUTRAL.axis },
       max: rightMax,
-      axisLabel: { fontSize: 10, color: '#94a3b8', formatter: (v) => v },
+      axisLabel: { fontSize: 10, color: NEUTRAL.axis, formatter: (v) => v },
       splitLine: { show: false },
       axisLine: { show: false },
       axisTick: { show: false }
@@ -176,7 +177,7 @@ export function trendOption(cfg) {
     animation: false,
     grid: { left: 8, right: 12, top: legend ? 32 : 16, bottom: 4, containLabel: true },
     legend: legend && series.length > 1
-      ? { top: 0, left: 0, itemWidth: 10, itemHeight: 10, textStyle: { fontSize: 11, color: '#64748b' } }
+      ? { top: 0, left: 0, itemWidth: 10, itemHeight: 10, textStyle: { fontSize: 11, color: NEUTRAL.textMuted } }
       : { show: false },
     tooltip: {
       trigger: 'axis',
@@ -187,8 +188,8 @@ export function trendOption(cfg) {
     xAxis: {
       type: 'category',
       data: labels,
-      axisLabel: { fontSize: 10, color: '#94a3b8', hideOverlap: true },
-      axisLine: { lineStyle: { color: '#e5e7eb' } },
+      axisLabel: { fontSize: 10, color: NEUTRAL.axis, hideOverlap: true },
+      axisLine: { lineStyle: { color: NEUTRAL.grid } },
       axisTick: { show: false }
     },
     yAxis,
@@ -203,7 +204,7 @@ export function trendOption(cfg) {
  * 读起来比横排累一倍。
  */
 export function hBarOption(cfg) {
-  const { items = [], color = '#2563eb', height = 240, unit = '', valueKey = 'value', labelKey = 'label' } = cfg
+  const { items = [], color = BRAND.primary, height = 240, unit = '', valueKey = 'value', labelKey = 'label' } = cfg
   // ECharts 横向条形是从下往上画，倒序让第一名在顶部
   const rows = [...items].reverse()
   return {
@@ -217,15 +218,15 @@ export function hBarOption(cfg) {
     },
     xAxis: {
       type: 'value',
-      axisLabel: { fontSize: 10, color: '#94a3b8', formatter: (v) => fmtW(v) },
-      splitLine: { lineStyle: { color: '#f1f5f9' } },
+      axisLabel: { fontSize: 10, color: NEUTRAL.axis, formatter: (v) => fmtW(v) },
+      splitLine: { lineStyle: { color: NEUTRAL.bgSubtle } },
       axisLine: { show: false },
       axisTick: { show: false }
     },
     yAxis: {
       type: 'category',
       data: rows.map((r) => r[labelKey]),
-      axisLabel: { fontSize: 10.5, color: '#64748b' },
+      axisLabel: { fontSize: 10.5, color: NEUTRAL.textMuted },
       axisLine: { show: false },
       axisTick: { show: false }
     },
@@ -240,7 +241,7 @@ export function hBarOption(cfg) {
         show: true,
         position: 'right',
         fontSize: 10,
-        color: '#334155',
+        color: NEUTRAL.textStrong,
         formatter: (p) => fmtW(p.value) + unit
       }
     }]
@@ -256,7 +257,7 @@ export function multiLineOption(cfg) {
   return {
     animation: false,
     grid: { left: 8, right: 12, top: 28, bottom: 4, containLabel: true },
-    legend: { top: 0, left: 0, itemWidth: 12, itemHeight: 8, textStyle: { fontSize: 11, color: '#64748b' } },
+    legend: { top: 0, left: 0, itemWidth: 12, itemHeight: 8, textStyle: { fontSize: 11, color: NEUTRAL.textMuted } },
     tooltip: {
       trigger: 'axis',
       textStyle: { fontSize: 11 },
@@ -265,14 +266,14 @@ export function multiLineOption(cfg) {
     xAxis: {
       type: 'category',
       data: labels,
-      axisLabel: { fontSize: 10, color: '#94a3b8', hideOverlap: true },
-      axisLine: { lineStyle: { color: '#e5e7eb' } },
+      axisLabel: { fontSize: 10, color: NEUTRAL.axis, hideOverlap: true },
+      axisLine: { lineStyle: { color: NEUTRAL.grid } },
       axisTick: { show: false }
     },
     yAxis: {
       type: 'value',
-      axisLabel: { fontSize: 10, color: '#94a3b8', formatter: (v) => v },
-      splitLine: { lineStyle: { color: '#f1f5f9' } },
+      axisLabel: { fontSize: 10, color: NEUTRAL.axis, formatter: (v) => v },
+      splitLine: { lineStyle: { color: NEUTRAL.bgSubtle } },
       axisLine: { show: false },
       axisTick: { show: false }
     },
@@ -326,7 +327,7 @@ export function heatmapOption(cfg) {
       splitArea: { show: false },
       axisLabel: {
         fontSize: 9.5,
-        color: '#94a3b8',
+        color: NEUTRAL.axis,
         hideOverlap: true,
         rotate: xRotate,
         interval: xRotate ? 0 : 'auto'
@@ -338,7 +339,7 @@ export function heatmapOption(cfg) {
       type: 'category',
       data: yLabels,
       splitArea: { show: false },
-      axisLabel: { fontSize: 10, color: '#64748b' },
+      axisLabel: { fontSize: 10, color: NEUTRAL.textMuted },
       axisLine: { show: false },
       axisTick: { show: false }
     },
@@ -351,14 +352,14 @@ export function heatmapOption(cfg) {
       bottom: 0,
       itemWidth: 10,
       itemHeight: 60,
-      textStyle: { fontSize: 9.5, color: '#94a3b8' },
-      inRange: { color: ['#f1f5f9', '#bfdbfe', '#60a5fa', '#2563eb', '#1e40af'] }
+      textStyle: { fontSize: 9.5, color: NEUTRAL.axis },
+      inRange: { color: [NEUTRAL.bgSubtle, BRAND.primaryPale, BRAND.primarySoft, BRAND.primary, BRAND.primaryUltraDeep] }
     },
     series: [{
       type: 'heatmap',
       data,
-      itemStyle: { borderColor: '#fff', borderWidth: 1, borderRadius: 2 },
-      emphasis: { itemStyle: { borderColor: '#0f172a', borderWidth: 1 } }
+      itemStyle: { borderColor: NEUTRAL.white, borderWidth: 1, borderRadius: 2 },
+      emphasis: { itemStyle: { borderColor: NEUTRAL.ink, borderWidth: 1 } }
     }]
   }
 }
@@ -367,38 +368,38 @@ export function heatmapOption(cfg) {
  * 帕累托（柱 + 累计折线，双轴）。
  */
 export function paretoOption(cfg) {
-  const { items = [], height = 280, barName = '数量', color = '#2563eb' } = cfg
+  const { items = [], height = 280, barName = '数量', color = BRAND.primary } = cfg
   const labels = items.map((it) => it.label)
   return {
     animation: false,
     grid: { left: 8, right: 12, top: 30, bottom: 4, containLabel: true },
-    legend: { top: 0, left: 0, itemWidth: 10, itemHeight: 10, textStyle: { fontSize: 11, color: '#64748b' } },
+    legend: { top: 0, left: 0, itemWidth: 10, itemHeight: 10, textStyle: { fontSize: 11, color: NEUTRAL.textMuted } },
     tooltip: { trigger: 'axis', textStyle: { fontSize: 11 } },
     xAxis: {
       type: 'category',
       data: labels,
       axisLabel: {
         fontSize: 9.5,
-        color: '#94a3b8',
+        color: NEUTRAL.axis,
         interval: 0,
         rotate: labels.length > 6 ? 28 : 0,
         formatter: (v) => (v && v.length > 10 ? v.slice(0, 10) + '…' : v)
       },
-      axisLine: { lineStyle: { color: '#e5e7eb' } },
+      axisLine: { lineStyle: { color: NEUTRAL.grid } },
       axisTick: { show: false }
     },
     yAxis: [
       {
         type: 'value',
-        axisLabel: { fontSize: 10, color: '#94a3b8', formatter: (v) => fmtW(v) },
-        splitLine: { lineStyle: { color: '#f1f5f9' } },
+        axisLabel: { fontSize: 10, color: NEUTRAL.axis, formatter: (v) => fmtW(v) },
+        splitLine: { lineStyle: { color: NEUTRAL.bgSubtle } },
         axisLine: { show: false },
         axisTick: { show: false }
       },
       {
         type: 'value',
         max: 100,
-        axisLabel: { fontSize: 10, color: '#94a3b8', formatter: '{value}%' },
+        axisLabel: { fontSize: 10, color: NEUTRAL.axis, formatter: '{value}%' },
         splitLine: { show: false },
         axisLine: { show: false },
         axisTick: { show: false }
@@ -421,13 +422,13 @@ export function paretoOption(cfg) {
         smooth: 0.1,
         symbol: 'circle',
         symbolSize: 5,
-        lineStyle: { width: 1.8, color: '#f58d2e' },
-        itemStyle: { color: '#f58d2e' },
+        lineStyle: { width: 1.8, color: BRAND.accent },
+        itemStyle: { color: BRAND.accent },
         markLine: {
           silent: true,
           symbol: 'none',
-          lineStyle: { color: '#fdba74', type: 'dashed' },
-          data: [{ yAxis: 80, label: { formatter: '80% 分界', fontSize: 9.5, color: '#b45309' } }]
+          lineStyle: { color: BRAND.accentSoft, type: 'dashed' },
+          data: [{ yAxis: 80, label: { formatter: '80% 分界', fontSize: 9.5, color: STATUS.warningText } }]
         }
       }
     ]
@@ -436,7 +437,7 @@ export function paretoOption(cfg) {
 
 /** 单色柱（月度构成 / 班次对比）。 */
 export function barOption(cfg) {
-  const { labels = [], data = [], color = '#2563eb', unit = '', height = 220 } = cfg
+  const { labels = [], data = [], color = BRAND.primary, unit = '', height = 220 } = cfg
   return {
     animation: false,
     grid: { left: 8, right: 8, top: 14, bottom: 4, containLabel: true },
@@ -449,14 +450,14 @@ export function barOption(cfg) {
     xAxis: {
       type: 'category',
       data: labels,
-      axisLabel: { fontSize: 10, color: '#94a3b8', hideOverlap: true },
-      axisLine: { lineStyle: { color: '#e5e7eb' } },
+      axisLabel: { fontSize: 10, color: NEUTRAL.axis, hideOverlap: true },
+      axisLine: { lineStyle: { color: NEUTRAL.grid } },
       axisTick: { show: false }
     },
     yAxis: {
       type: 'value',
-      axisLabel: { fontSize: 10, color: '#94a3b8', formatter: (v) => fmtW(v) },
-      splitLine: { lineStyle: { color: '#f1f5f9' } },
+      axisLabel: { fontSize: 10, color: NEUTRAL.axis, formatter: (v) => fmtW(v) },
+      splitLine: { lineStyle: { color: NEUTRAL.bgSubtle } },
       axisLine: { show: false },
       axisTick: { show: false }
     },

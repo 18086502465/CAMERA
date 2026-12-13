@@ -514,7 +514,7 @@ onMounted(resetToFilterEnd)
 .dt-bar i {
   display: block;
   height: 100%;
-  background: linear-gradient(90deg, #fca5a5, #dc2626);
+  background: linear-gradient(90deg, var(--color-error-pale), var(--color-error));
   border-radius: 3px;
 }
 .dt-val {

@@ -24,8 +24,12 @@ export const BRAND = {
   primaryPale: '#bfdbfe',
   primaryUltralight: '#eff6ff',
   primaryDeep: '#1e3a8a',
+  /** 再深一档（热力图色阶最深端，blue-800） */
+  primaryUltraDeep: '#1e40af',
   /** 工业橙，与 --color-accent 一致 */
-  accent: '#f58d2e'
+  accent: '#f58d2e',
+  /** 工业橙的浅端（帕累托 80% 分界线，orange-300） */
+  accentSoft: '#fdba74'
 }
 
 /** 业务状态色：良率达标/告警/缺陷等级 */
@@ -34,10 +38,14 @@ export const STATUS = {
   successDeep: '#16a34a',
   warning: '#f59e0b',
   warningDeep: '#eab308',
+  /** 告警深字（与 --color-warning-text 同值，amber-700） */
+  warningText: '#b45309',
   error: '#ef4444',
   errorDeep: '#dc2626',
   info: '#06b6d4',
-  infoDeep: '#0891b2'
+  infoDeep: '#0891b2',
+  /** 天蓝（多系列第 7 色，sky-500） */
+  infoSky: '#0ea5e9'
 }
 
 /** 中性灰：坐标轴、分割线、正文与浅底 */
@@ -46,11 +54,15 @@ export const NEUTRAL = {
   grid: '#e5e7eb',
   border: '#e2e8f0',
   bgMuted: '#eef2f7',
+  /** 极浅底（分割线/热力空单元格，与 --color-bg-subtle 同值，slate-100） */
+  bgSubtle: '#f1f5f9',
   placeholder: '#9ca3af',
   axis: '#94a3b8',
   textMuted: '#64748b',
   text: '#475569',
-  textStrong: '#334155'
+  textStrong: '#334155',
+  /** 最深的墨色（与 --color-text 同值，slate-900） */
+  ink: '#0f172a'
 }
 
 /** 多系列分类色：饼图/多指标对比，按顺序取用 */
@@ -60,7 +72,9 @@ export const SERIES = {
   pink: '#ec4899',
   pinkDeep: '#db2777',
   orange: '#f97316',
-  lime: '#84cc16'
+  lime: '#84cc16',
+  /** 暗琥珀（多系列第 8 色，yellow-700） */
+  amberDeep: '#a16207'
 }
 
 /**

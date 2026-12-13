@@ -399,7 +399,7 @@ onBeforeUnmount(() => {
   gap: 8px;
   margin: 0 2px 8px;
   padding: 6px 10px;
-  border: 1px solid var(--color-warning-border, #fde68a);
+  border: 1px solid var(--color-warning-border);
   border-radius: 8px;
   background: var(--color-warning-bg);
   color: var(--color-warning-dark);
@@ -599,15 +599,15 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 .rc-kpi.is-warn {
-  background: #fffdf5;
-  border-color: #fde68a;
+  background: var(--color-warning-bg-cream);
+  border-color: var(--color-warning-border);
 }
 .rc-kpi.is-warn .k-value {
   color: var(--color-warning-dark);
 }
 .rc-kpi.is-danger {
-  background: #fffafa;
-  border-color: #fecaca;
+  background: var(--color-error-bg-warm);
+  border-color: var(--color-error-border);
 }
 .rc-kpi.is-danger .k-value {
   color: var(--color-error);
@@ -638,14 +638,14 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .rc-table tbody tr:hover {
-  background: #fafcff;
+  background: var(--color-bg-cool);
 }
 .rc-table tbody tr.is-total {
   background: var(--color-bg-subtle);
   font-weight: 700;
 }
 .rc-table tbody tr.is-warn {
-  background: #fffdf5;
+  background: var(--color-warning-bg-cream);
 }
 .rc-table .num {
   text-align: right;
@@ -678,7 +678,7 @@ onBeforeUnmount(() => {
 }
 .rc-tag.ok {
   background: var(--color-success-bg);
-  color: #15803d;
+  color: var(--color-success-strong);
 }
 .rc-tag.warn {
   background: var(--color-warning-bg);
@@ -686,7 +686,7 @@ onBeforeUnmount(() => {
 }
 .rc-tag.err {
   background: var(--color-error-bg);
-  color: #b91c1c;
+  color: var(--color-error-dark);
 }
 .rc-tag.info {
   background: var(--color-primary-bg);
@@ -712,12 +712,12 @@ onBeforeUnmount(() => {
   border-radius: 3px;
   font-size: 11px;
   font-family: "SF Mono", Consolas, monospace;
-  color: #0f172a;
+  color: var(--color-text);
 }
 .rc-note-foot {
   padding: 8px 14px;
   border-top: 1px solid var(--color-bg-subtle);
-  background: #fcfdff;
+  background: var(--color-bg-cool-soft);
   font-size: 11.5px;
   color: var(--color-text-secondary);
   line-height: 1.7;
