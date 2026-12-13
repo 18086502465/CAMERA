@@ -1,5 +1,7 @@
 package com.wms.device.app;
 
+import java.util.Map;
+
 /**
  * 相机目录端口（DDD P4：消费方视角的跨域接口）。
  *
@@ -34,6 +36,13 @@ public interface CameraDirectory {
 
     /** 该相机的心跳记录数（依赖计数） */
     int countHeartbeats(String cameraCode);
+
+    /**
+     * 本次上电前最后一次非零检测计数（识别计数器归零，供相机在线页展示）。
+     *
+     * @return {lastRecognizeCount, lastReportTime}；无历史记录时返回 null
+     */
+    Map<String, Object> lastNonZeroCount(String cameraCode);
 
     // ---- 以下为相机删除/保存的级联操作（CameraDashboardController 实际使用）----
 

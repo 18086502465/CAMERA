@@ -55,6 +55,11 @@ public class CameraDirectoryAdapter implements CameraDirectory {
     }
 
     @Override
+    public java.util.Map<String, Object> lastNonZeroCount(String cameraCode) {
+        return repository.lastNonZeroCount(cameraCode);
+    }
+
+    @Override
     public int softDeleteCameraStatus(Long id) {
         return repository.softDeleteCameraStatus(id);
     }

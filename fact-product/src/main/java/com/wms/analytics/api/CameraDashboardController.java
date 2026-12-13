@@ -310,6 +310,16 @@ public class CameraDashboardController {
             row.put("totalCount", c.getTotalCount());
             row.put("okCount", c.getOkCount());
             row.put("ngCount", c.getNgCount());
+            // ★ 2026-12-13：计数器归零说明。仅当当前累计=0 且有非零历史时回填，
+            //   供相机在线页把「有图但检测=0」标成「已重置」而非「数据丢失」。
+            //   查询走 60s 缓存且只查零值相机，不增加正常相机的负担。
+            if (c.getTotalCount() != null && c.getTotalCount() == 0) {
+                Map<String, Object> last = cameraDirectory.lastNonZeroCount(c.getCameraCode());
+                if (last != null) {
+                    row.put("lastRecognizeCount", last.get("lastRecognizeCount"));
+                    row.put("lastReportTime", last.get("lastReportTime"));
+                }
+            }
             row.put("lastHeartbeatAt", c.getLastHeartbeatAt());
             row.put("lastUploadAt", c.getLastUploadAt());
             row.put("reportTime", c.getReportTime());

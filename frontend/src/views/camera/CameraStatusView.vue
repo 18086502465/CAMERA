@@ -26,9 +26,10 @@
          「在线」按通信算，包含停机/待机/在线故障；「离线」只含心跳超时或从未上报。
          「累计图片」取自 camera-summaries，不带时间参数 → 是全部历史，文案必须写「累计」。 -->
     <div class="kpi-grid">
-      <div class="kpi-card">
+      <div class="kpi-card" :title="stats.testCount ? `其中 ${stats.testCount} 台为 TEST 测试相机（不上传图片、不计入产能）` : ''">
         <span class="kpi-label">相机总数</span>
         <strong class="kpi-value">{{ stats.total }}</strong>
+        <span v-if="stats.testCount" class="kpi-unit">含测试 {{ stats.testCount }} 台</span>
       </div>
       <div class="kpi-card is-success" title="心跳正常（含停机/待机/在线故障，它们仍能与服务器通信）">
         <span class="kpi-label">在线</span>
@@ -42,10 +43,10 @@
         <span class="kpi-label">上传延迟 / 离线</span>
         <strong class="kpi-value">{{ stats.uploadDelay + stats.uploadOffline }}</strong>
       </div>
-      <div class="kpi-card">
+      <div class="kpi-card" title="仅统计 REAL 相机；TEST 测试相机不计入产能">
         <span class="kpi-label">整体准确率</span>
         <strong class="kpi-value">{{ overallAccuracy }}<span class="kpi-unit">%</span></strong>
-        <span class="kpi-unit">检测 {{ stats.recognizeCount }} 次</span>
+        <span class="kpi-unit">真实检测 {{ stats.realRecognizeCount }} 次</span>
       </div>
       <div class="kpi-card" title="该范围下所有相机自首次上报以来的图片总数（不受时间窗限制）">
         <span class="kpi-label">累计图片</span>
@@ -102,11 +103,17 @@
           <template #default="{ row }"><span :class="{ muted: !row.lineName }">{{ row.lineName || '未配置产线' }}</span></template>
         </el-table-column>
         <!-- 相机名称+设备编号合并一列：台账里这两个字段永远一起看，分两列白占 100px -->
-        <el-table-column label="相机 / 编号" width="130" fixed show-overflow-tooltip>
+        <el-table-column label="相机 / 编号" width="146" fixed show-overflow-tooltip>
           <template #default="{ row }">
             <span class="stack">
-              <el-button v-if="detailIdOf(row)" link type="primary" class="camera-name-link" @click="goDetail(row)">{{ row.cameraName }}</el-button>
-              <span v-else>{{ row.cameraName }}</span>
+              <span class="camera-name-line">
+                <el-button v-if="detailIdOf(row)" link type="primary" class="camera-name-link" @click="goDetail(row)">{{ row.cameraName }}</el-button>
+                <span v-else>{{ row.cameraName }}</span>
+                <el-tag :type="row.isTestCamera ? 'warning' : 'info'" size="mini" class="camera-type-tag"
+                  :title="row.isTestCamera ? 'TEST 测试相机：不上传图片、不计入产能统计' : 'REAL 真实产线相机'">
+                  {{ row.isTestCamera ? 'TEST' : 'REAL' }}
+                </el-tag>
+              </span>
               <span class="muted">{{ row.cameraCode }}</span>
             </span>
           </template>
@@ -153,21 +160,36 @@
           <template #default="{ row }"><span v-if="row.errorMessage && row.errorMessage !== '-'" class="fault-text">{{ row.errorMessage }}</span><span v-else class="muted">-</span></template>
         </el-table-column>
         <!-- 采集图片：缩略图**本身**就是入口（原「查看图片」按钮已按需求删除） -->
-        <el-table-column label="采集图片" width="70" align="center">
+        <el-table-column width="82" align="center">
+          <template #header>
+            <span title="历史累计图片（不受上电/重启影响）；TEST 测试相机不上传图片，故可能为空">采集图片 <el-tooltip content="历史累计，与检测计数不同源" placement="top"><i class="el-icon-question count-hint" /></el-tooltip></span>
+          </template>
           <template #default="{ row }">
-            <button v-if="row.latestImage && row.latestImage.imageUrl" type="button" class="thumb-btn" title="点击查看采集图片" @click="openPreview(row)">
+            <!-- ★ 2026-12-13 P0-2：TEST 相机的图每小时被清理任务删除，
+                 所以「没有缩略图」是**设计如此**，不是故障。若与 REAL 一样显示「缺图」，
+                 运维会把正常状态当故障，而 REAL 真出问题时的「缺图」也就失去警示意义。 -->
+            <button v-if="row.latestImage && row.latestImage.imageUrl" type="button" class="thumb-btn"
+              :title="row.isTestCamera ? '点击查看采集图片（TEST 相机图像每小时清理，可能已被删除）' : '点击查看采集图片'"
+              @click="openPreview(row)">
               <el-image :src="row.latestImage.imageUrl" fit="cover" class="thumb" lazy>
-                <template #error><span class="thumb-missing">缺图</span></template>
+                <template #error><span class="thumb-missing">{{ row.isTestCamera ? '测试机' : '缺图' }}</span></template>
               </el-image>
             </button>
+            <span v-else-if="row.isTestCamera" class="muted thumb-test-none"
+              title="TEST 测试相机：图像由每小时清理任务删除，不长期保留">不存图</span>
             <span v-else class="muted">暂无</span>
           </template>
         </el-table-column>
-        <!-- 检测总数 / OK / 缺陷 合成一列：三个数永远一起读，分三列要占 200px -->
-        <el-table-column label="检测 总/OK/缺" width="120" align="center" sortable :sort-method="(a, b) => a.recognizeCount - b.recognizeCount">
+        <!-- 检测总数 / OK / 缺陷 合成一列：三个数永远一起读，分三列要占 200px。
+             口径：本次上电累计，设备重启会归零（与「累计图片」历史口径不同源）。 -->
+        <el-table-column width="128" align="center" sortable :sort-method="(a, b) => a.recognizeCount - b.recognizeCount">
+          <template #header>
+            <span title="本次上电以来的心跳累计计数；设备重启会归零，与累计图片（历史全量）不同源">检测 总/OK/缺 <el-tooltip content="本次上电累计；重启归零" placement="top"><i class="el-icon-question count-hint" /></el-tooltip></span>
+          </template>
           <template #default="{ row }">
             <span class="stack">
-              <strong class="count-strong">{{ row.recognizeCount }}</strong>
+              <strong class="count-strong" :class="{ 'count-reset': isCountReset(row) }">{{ row.recognizeCount }}</strong>
+              <span v-if="isCountReset(row)" class="reset-note" :title="`本次上电累计；上次 ${row.lastRecognizeCount}（截至 ${row.lastReportTime}），设备重启后归零`">已重置 · 上次 {{ row.lastRecognizeCount }}</span>
               <span class="sub-count"><em class="ok-count">OK {{ row.correctCount }}</em><em class="defect-count">缺 {{ row.abnormalCount }}</em></span>
             </span>
           </template>
@@ -318,12 +340,15 @@ const lastUpdatedText = computed(() => lastUpdated.value
   ? `${String(lastUpdated.value.getHours()).padStart(2, '0')}:${String(lastUpdated.value.getMinutes()).padStart(2, '0')}:${String(lastUpdated.value.getSeconds()).padStart(2, '0')}`
   : '')
 
-/** 整体准确率 = OK 数 / 检测总数；无检测记录时显示 0.0（不是 100） */
+/** 整体准确率 = 真实相机 OK 数 / 真实相机检测总数；TEST 不计入产能；无检测记录显示 0.0 */
 const overallAccuracy = computed(() => {
-  const total = Number(stats.value.recognizeCount || 0)
+  const total = Number(stats.value.realRecognizeCount || 0)
   if (!total) return '0.0'
-  return (Number(stats.value.correctCount || 0) / total * 100).toFixed(1)
+  return (Number(stats.value.realCorrectCount || 0) / total * 100).toFixed(1)
 })
+
+/** 计数器归零：当前累计=0，但存在上次非零值（设备重启清零，非数据丢失） */
+const isCountReset = (row) => Number(row.recognizeCount || 0) === 0 && Number(row.lastRecognizeCount || 0) > 0
 
 const accuracyOf = (row) => {
   const total = Number(row.recognizeCount || 0)
@@ -534,6 +559,14 @@ onBeforeUnmount(() => {
 .stack { display: inline-flex; flex-direction: column; gap: 1px; font-size: 12px; line-height: 1.25; min-width: 0; }
 .stack > span, .stack > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .count-strong { font-size: 13px; font-weight: 700; color: var(--color-text); font-variant-numeric: tabular-nums; }
+/* 计数器归零：数字变灰 + 一行「已重置·上次 N」说明，避免误读成数据丢失 */
+.count-strong.count-reset { color: var(--color-text-placeholder); }
+.reset-note { font-size: 10px; line-height: 1.2; color: var(--color-warning-text); white-space: nowrap; }
+/* 相机类型标签与名称同行，不额外占一行 */
+.camera-name-line { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.camera-type-tag { height: 16px; line-height: 14px; padding: 0 3px; font-size: 10px; flex-shrink: 0; }
+/* 列头口径问号 */
+.count-hint { color: var(--color-text-placeholder); font-size: 12px; cursor: help; margin-left: 2px; }
 .sub-count { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; white-space: nowrap; }
 .sub-count em { font-style: normal; }
 .severity-stack { display: inline-flex; flex-direction: row; gap: 3px; }
@@ -555,6 +588,8 @@ onBeforeUnmount(() => {
 .thumb-btn:hover { border-color: var(--color-primary); }
 .thumb { width: 50px; height: 38px; display: block; }
 .thumb-missing { font-size: 12px; color: var(--color-text-placeholder); }
+/* TEST 相机不保留图像：用中性灰标注，刻意不与「缺图」（故障语义）同色 */
+.thumb-test-none { font-size: 12px; color: var(--color-text-placeholder); }
 .preview-content { display: flex; flex-direction: column; gap: 14px; }
 .preview-box { position: relative; min-height: 320px; max-height: 520px; border-radius: 12px; background: var(--color-text); display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .preview-box img { max-width: 100%; max-height: 520px; object-fit: contain; cursor: zoom-in; }

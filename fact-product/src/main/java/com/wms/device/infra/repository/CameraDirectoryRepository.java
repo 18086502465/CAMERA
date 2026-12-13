@@ -262,6 +262,53 @@ public class CameraDirectoryRepository {
         }
     }
 
+    /** 计数器重置信息缓存：options 端点 30s 轮询，零值相机才查，命中率极高 */
+    private final com.wms.shared.common.TtlCache<String, Map<String, Object>> lastCountCache =
+            new com.wms.shared.common.TtlCache<>(60_000L, 128);
+
+    /**
+     * 查某相机「本次上电前最后一次非零检测计数」——用于识别设备重启导致的计数器归零。
+     *
+     * <p>背景（2026-12-13）：相机在线页「检测 总/OK/缺」取自心跳累计计数，设备重启后会清零；
+     * 而「采集图片」是历史累计，重启后仍在库里。于是同一行出现「有图但检测=0」，
+     * 现场误读为「相机坏了/数据丢了」。实际只是计数器归零，需要把「上次值 + 归零时间」展示出来。
+     *
+     * <p>实现要点：
+     * <ul>
+     *   <li>只查 {@code recognize_count > 0} 的最后一条（走 idx_camera_time 的 camera_id+report_time），
+     *       camera_code → camera_id 用 dim_camera 映射，避免全表扫 camera_code（该列无索引）；</li>
+     *   <li>60s TTL 缓存：该查询只在「当前计数=0」时被调用，且 options 每 30s 轮询，缓存命中率高；</li>
+     *   <li>查不到（新相机从未上报非零 / 表缺失）返回 null，按「无历史」处理，不阻断主流程。</li>
+     * </ul>
+     *
+     * @return {lastRecognizeCount, lastReportTime} 或 null
+     */
+    public Map<String, Object> lastNonZeroCount(String cameraCode) {
+        if (cameraCode == null || cameraCode.isEmpty()) return null;
+        Map<String, Object> cached = lastCountCache.get(cameraCode);
+        if (cached != null) return cached;
+        try {
+            Long cameraId = jdbcTemplate.queryForObject(
+                    "SELECT camera_id FROM dim_camera WHERE camera_code = ? LIMIT 1",
+                    Long.class, cameraCode);
+            if (cameraId == null) return null;
+            List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                    "SELECT recognize_count AS lastRecognizeCount, report_time AS lastReportTime " +
+                            "FROM fact_camera_heartbeat " +
+                            "WHERE camera_id = ? AND recognize_count > 0 " +
+                            "ORDER BY report_time DESC LIMIT 1",
+                    cameraId);
+            Map<String, Object> result = rows.isEmpty() ? null : rows.get(0);
+            if (result != null) lastCountCache.put(cameraCode, result);
+            return result;
+        } catch (DataAccessException e) {
+            if (LogThrottle.allow("last-nonzero-count-db:" + cameraCode, 10 * 60 * 1000L)) {
+                log.warn("查上次非零计数失败（降级为无历史）: {}", e.getMessage());
+            }
+            return null;
+        }
+    }
+
     /**
      * 查询某相机近 N 小时的温度/状态采样（供设备健康趋势）。
      *

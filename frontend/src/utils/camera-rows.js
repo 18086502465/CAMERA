@@ -302,6 +302,11 @@ export const normalizeCameraRow = (item, { summaryIndex, nameCounts, index, cade
     recognizeCount: item.recognizeCount ?? item.totalCount ?? 0,
     correctCount: item.correctCount ?? item.okCount ?? 0,
     abnormalCount: item.abnormalCount ?? item.ngCount ?? 0,
+    // ★ 2026-12-13：相机类型 + 计数器归零判定（详见后端 lastNonZeroCount 注释）。
+    //   TEST 相机不上传图片、不参与产能统计；累计计数=0 但有非零历史 = 设备重启后归零。
+    isTestCamera: String(item.cameraType || '').toUpperCase() === 'TEST',
+    lastRecognizeCount: Number(item.lastRecognizeCount || 0),
+    lastReportTime: toTimeText(item.lastReportTime || ''),
     heartbeatState: deriveHeartbeatState(item, reportTime),
     heartbeatAgeText: heartbeatAgeText(item),
     expectedUploadP90Seconds: p90 || null,

@@ -88,8 +88,15 @@ export function useCameraStatusTable({
       highCount: 0,
       // ★ 2026-12-12 合并「相机清单」进「相机在线」：页面顶部要显示整体准确率，
       //   这里顺带把检测总数/OK 数求和，避免页面再遍历一遍筛选结果。
+      // ★ 2026-12-13：产能口径只累加 REAL —— TEST 相机是标定点位，不上传图片，
+      //   把它的计数混进来会污染整体准确率与检测量（现场 ZK54 整条线 16 台都是 TEST）。
+      //   台账口径（total/online/offline/imageCount）仍含 TEST，见模板「相机总数」卡。
       recognizeCount: 0,
       correctCount: 0,
+      testCount: 0,
+      realCount: 0,
+      realRecognizeCount: 0,
+      realCorrectCount: 0,
       // ★ 2026-11-18 评审 S-09：带上中/低危计数，
       //   便于页面判断"严重度是否只有 HIGH"（现场设备端 severity 恒 HIGH，
       //   此时"高危占比 100%"没有信息量，需要给出说明而不是让用户误以为真实分布）。
@@ -113,6 +120,13 @@ export function useCameraStatusTable({
       result.lowCount += row.lowCount || 0
       result.recognizeCount += Number(row.recognizeCount || 0)
       result.correctCount += Number(row.correctCount || 0)
+      if (row.isTestCamera) {
+        result.testCount += 1
+      } else {
+        result.realCount += 1
+        result.realRecognizeCount += Number(row.recognizeCount || 0)
+        result.realCorrectCount += Number(row.correctCount || 0)
+      }
     })
     return result
   })
