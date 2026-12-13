@@ -1,6 +1,7 @@
 package com.wms.defect.infra.task;
 
 import com.wms.defect.infra.repository.UploadLogRepository;
+import com.wms.shared.task.TaskHeartbeatPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,6 +36,10 @@ public class UploadLogCleanupTask {
     @Autowired
     private UploadLogRepository uploadLogRepository;
 
+    /** 任务心跳（P1-2）：旁路，缺失不影响本任务 */
+    @Autowired(required = false)
+    private TaskHeartbeatPort taskHeartbeatPort;
+
     /** 保留最近多少条，默认 50 万（2026-12-12 决策）。配 0 或负数 = 不清理。 */
     @Value("${app.cleanup.upload-log-keep-rows:500000}")
     private int keepRows;
@@ -47,6 +52,11 @@ public class UploadLogCleanupTask {
      */
     @Scheduled(cron = "${app.cleanup.upload-log-cron:0 40 2 * * ?}")
     public void cleanupUploadLog() {
+        // 心跳放在「非正数跳过」之前：配 0 是**有意不清理**，调度本身没问题，
+        // 不该因此被判成任务失联。
+        if (taskHeartbeatPort != null) {
+            taskHeartbeatPort.touch("defect.upload-log-cleanup");
+        }
         if (keepRows <= 0) {
             log.info("[上传流水清理] app.cleanup.upload-log-keep-rows={} 非正数，本轮跳过", keepRows);
             return;

@@ -8,6 +8,7 @@ import com.wms.analytics.infra.mapper.FactProduction30minArchiveMapper;
 import com.wms.analytics.infra.mapper.FactProduction30minMapper;
 import com.wms.device.infra.mapper.CameraImageMapper;
 import com.wms.iam.infra.mapper.SysOperationLogMapper;
+import com.wms.shared.task.TaskHeartbeatPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -75,6 +76,10 @@ public class DataCleanupTask {
     @Autowired
     private PlatformTransactionManager transactionManager;
 
+    /** 任务心跳（P1-2）：旁路，缺失不影响本任务 */
+    @Autowired(required = false)
+    private TaskHeartbeatPort taskHeartbeatPort;
+
     /**
      * 操作日志保留条数（2026-12-08）。
      *
@@ -98,6 +103,11 @@ public class DataCleanupTask {
      */
     @Scheduled(cron = "${app.cleanup.cron:0 0 2 * * ?}")
     public void cleanupExpiredData() {
+        // 心跳放在三个 runStep 之前：单步失败已被 runStep 吞掉，若把 touch 放最后，
+        // 「第一步就抛异常」会导致心跳不写 → 巡检报失联，而实际调度正常。
+        if (taskHeartbeatPort != null) {
+            taskHeartbeatPort.touch("system.data-cleanup");
+        }
         LocalDate now = LocalDate.now();
         runStep("camera_images 清理", () -> cleanupExpiredImages(now.minusDays(30)));
         runStep("30min聚合归档", () -> archiveAndCleanupProductionData(now.minusMonths(3)));

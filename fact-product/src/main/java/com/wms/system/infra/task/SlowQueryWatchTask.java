@@ -4,6 +4,7 @@ import com.wms.shared.exception.AlertRuleService;
 import com.wms.shared.exception.ExceptionCategory;
 import com.wms.shared.exception.ExceptionEventPort;
 import com.wms.shared.exception.ExceptionSeverity;
+import com.wms.shared.task.TaskHeartbeatPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -55,8 +56,16 @@ public class SlowQueryWatchTask {
     @Autowired(required = false)
     private AlertRuleService ruleService;
 
+    /** 任务心跳（P1-2）：旁路，缺失不影响本任务 */
+    @Autowired(required = false)
+    private TaskHeartbeatPort taskHeartbeatPort;
+
     @Scheduled(cron = "${app.alert.slow-query.cron:0 */5 * * * ?}")
     public void check() {
+        // 心跳放在 return 之前：规则被关掉时调度仍在跑，不该被判失联
+        if (taskHeartbeatPort != null) {
+            taskHeartbeatPort.touch("system.slow-query-watch");
+        }
         if (exceptionEventPort == null || (ruleService != null && !ruleService.isEnabled(RULE_KEY))) {
             return;
         }

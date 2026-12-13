@@ -51,6 +51,18 @@ public class TaskStaleWatchTask {
         m.put("system.license-check", 60);       // 授权巡检：每小时
         m.put("device.token-missing", 1440);     // 令牌缺失汇总：每天 03:00
         m.put("analytics.daily-report", 1440);   // 日报物化：每天 00:05
+        // ---- 2026-12-13 P1-2：补齐此前完全没有心跳的 10 个调度入口 ----
+        // 这些任务此前「静默停摆也无人知晓」—— 清理不跑了，磁盘涨到满才发现。
+        m.put("analytics.daily-aggregation", 1);          // 每日聚合检查：每分钟
+        m.put("analytics.daily-aggregation-recent", 5);   // 近期窗口刷新：每 5 分钟
+        m.put("analytics.daily-report-warmup", 1);        // 日报缓存预热：每 25 秒
+        m.put("analytics.line-warmup", 1);                // 产线统计预热：每 55 秒
+        m.put("defect.image-archive", 1440);              // 图片归档：每天 02:30
+        m.put("defect.test-camera-in-production", 1440);  // 测试相机进产线巡检：每天 07:30
+        m.put("defect.upload-log-cleanup", 1440);         // 上传流水清理：每天 02:40
+        m.put("system.data-cleanup", 1440);               // 数据清理：每天 02:00
+        m.put("system.slow-query-watch", 5);              // 慢查询巡检：每 5 分钟
+        m.put("system.legacy-alert-projection", 10);      // 旧告警投影：每 10 分钟
         EXPECTED_MINUTES = Collections.unmodifiableMap(m);
     }
 

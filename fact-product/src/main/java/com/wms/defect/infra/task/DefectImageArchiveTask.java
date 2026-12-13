@@ -1,8 +1,10 @@
 package com.wms.defect.infra.task;
 
 import com.wms.defect.infra.repository.DefectImageArchiveRepository;
+import com.wms.shared.task.TaskHeartbeatPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -38,8 +40,15 @@ public class DefectImageArchiveTask {
 
     private static final Logger log = LoggerFactory.getLogger(DefectImageArchiveTask.class);
 
+    /** 心跳键（2026-12-13 P1-2）：图片归档，每天 02:30 */
+    private static final String TASK_KEY = "defect.image-archive";
+
     private final DefectImageArchiveRepository archiveRepository;
     private final TransactionTemplate transactionTemplate;
+
+    /** 任务心跳（P1-2）：旁路，缺失不影响本任务 */
+    @Autowired(required = false)
+    private TaskHeartbeatPort taskHeartbeatPort;
 
     /** 主表保留天数 */
     @Value("${app.archive.images.hot-days:31}")
@@ -62,6 +71,10 @@ public class DefectImageArchiveTask {
     /** 每日 02:30（错开 02:00 的 DataCleanupTask） */
     @Scheduled(cron = "${app.archive.images.cron:0 30 2 * * ?}")
     public void scheduledArchive() {
+        // 心跳放 try 之外：归档失败也要证明「调度跑过」，否则失败与停摆无法区分
+        if (taskHeartbeatPort != null) {
+            taskHeartbeatPort.touch(TASK_KEY);
+        }
         try {
             Map<String, Object> stat = runOnce();
             log.info("[图片归档] 完成: {}", stat);

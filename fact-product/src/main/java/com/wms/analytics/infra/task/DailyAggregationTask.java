@@ -1,6 +1,8 @@
 package com.wms.analytics.infra.task;
 
 import com.wms.analytics.app.DailyAggregationService;
+import com.wms.shared.task.TaskHeartbeatPort;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -38,7 +40,16 @@ import org.springframework.stereotype.Component;
 @Component
 public class DailyAggregationTask {
 
+    /** 心跳键（2026-12-13 P1-2）：每分钟聚合检查 */
+    private static final String TASK_KEY_SCHEDULED = "analytics.daily-aggregation";
+    /** 心跳键：5 分钟近期窗口刷新 */
+    private static final String TASK_KEY_RECENT = "analytics.daily-aggregation-recent";
+
     private final DailyAggregationService aggregationService;
+
+    /** 任务心跳（P1-2）：旁路，缺失不影响本任务 */
+    @Autowired(required = false)
+    private TaskHeartbeatPort taskHeartbeatPort;
 
     public DailyAggregationTask(DailyAggregationService aggregationService) {
         this.aggregationService = aggregationService;
@@ -52,6 +63,9 @@ public class DailyAggregationTask {
      */
     @Scheduled(fixedDelay = 60_000L)
     public void scheduledDailyAggregation() {
+        if (taskHeartbeatPort != null) {
+            taskHeartbeatPort.touch(TASK_KEY_SCHEDULED);
+        }
         aggregationService.runScheduledIfNeeded();
     }
 
@@ -64,6 +78,9 @@ public class DailyAggregationTask {
      */
     @Scheduled(fixedDelay = 300_000L, initialDelay = 90_000L)
     public void refreshRecentWindow() {
+        if (taskHeartbeatPort != null) {
+            taskHeartbeatPort.touch(TASK_KEY_RECENT);
+        }
         aggregationService.refreshRecentWindow();
     }
 }

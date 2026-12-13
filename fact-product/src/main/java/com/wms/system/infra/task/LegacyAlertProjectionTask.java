@@ -3,6 +3,7 @@ package com.wms.system.infra.task;
 import com.wms.shared.exception.ExceptionCategory;
 import com.wms.shared.exception.ExceptionEventPort;
 import com.wms.shared.exception.ExceptionSeverity;
+import com.wms.shared.task.TaskHeartbeatPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -68,8 +69,16 @@ public class LegacyAlertProjectionTask {
     @Autowired(required = false)
     private ExceptionEventPort exceptionEventPort;
 
+    /** 任务心跳（P1-2）：旁路，缺失不影响本任务 */
+    @Autowired(required = false)
+    private TaskHeartbeatPort taskHeartbeatPort;
+
     @Scheduled(cron = "${app.alert.legacy-projection.cron:0 */10 * * * ?}")
     public void project() {
+        // 心跳放在 return 之前：投影端口缺失时调度仍在跑，不该被判失联
+        if (taskHeartbeatPort != null) {
+            taskHeartbeatPort.touch("system.legacy-alert-projection");
+        }
         if (exceptionEventPort == null) {
             return;
         }

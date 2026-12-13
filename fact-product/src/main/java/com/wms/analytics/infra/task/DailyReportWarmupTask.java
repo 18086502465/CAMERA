@@ -1,6 +1,8 @@
 package com.wms.analytics.infra.task;
 
 import com.wms.analytics.app.DailyReportWarmupPort;
+import com.wms.shared.task.TaskHeartbeatPort;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -26,7 +28,20 @@ import org.springframework.stereotype.Component;
 @Component
 public class DailyReportWarmupTask {
 
+    /**
+     * 心跳键（2026-12-13 P1-2）。
+     *
+     * <p><b>两个 25s 任务共用一个键</b>：它们同源同频（都是为了日报首屏命中热缓存），
+     * 心跳语义是「这个调度线程还活着」而非「哪个方法跑过」。若各用一个键，
+     * 每 25 秒要多写一倍的行，而信息量不变。</p>
+     */
+    private static final String TASK_KEY = "analytics.daily-report-warmup";
+
     private final DailyReportWarmupPort warmupPort;
+
+    /** 任务心跳（P1-2）：旁路，缺失不影响本任务 */
+    @Autowired(required = false)
+    private TaskHeartbeatPort taskHeartbeatPort;
 
     public DailyReportWarmupTask(DailyReportWarmupPort warmupPort) {
         this.warmupPort = warmupPort;
@@ -40,6 +55,9 @@ public class DailyReportWarmupTask {
      */
     @Scheduled(fixedDelay = 25_000L, initialDelay = 15_000L)
     public void warmUpCurrentMonthCalendar() {
+        if (taskHeartbeatPort != null) {
+            taskHeartbeatPort.touch(TASK_KEY);
+        }
         warmupPort.warmUpCurrentMonthCalendar();
     }
 
@@ -50,6 +68,9 @@ public class DailyReportWarmupTask {
      */
     @Scheduled(fixedDelay = 25_000L, initialDelay = 20_000L)
     public void warmUpTodayBreakdown() {
+        if (taskHeartbeatPort != null) {
+            taskHeartbeatPort.touch(TASK_KEY);
+        }
         warmupPort.warmUpTodayBreakdown();
     }
 }

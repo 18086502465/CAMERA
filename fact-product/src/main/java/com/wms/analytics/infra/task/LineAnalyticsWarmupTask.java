@@ -1,6 +1,8 @@
 package com.wms.analytics.infra.task;
 
 import com.wms.analytics.app.LineAnalyticsQueryService;
+import com.wms.shared.task.TaskHeartbeatPort;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -34,7 +36,14 @@ import org.springframework.stereotype.Component;
 @Component
 public class LineAnalyticsWarmupTask {
 
+    /** 心跳键（2026-12-13 P1-2）：产线统计默认视图预热，55s 一轮 */
+    private static final String TASK_KEY = "analytics.line-warmup";
+
     private final LineAnalyticsQueryService queryService;
+
+    /** 任务心跳（P1-2）：旁路，缺失不影响本任务 */
+    @Autowired(required = false)
+    private TaskHeartbeatPort taskHeartbeatPort;
 
     public LineAnalyticsWarmupTask(LineAnalyticsQueryService queryService) {
         this.queryService = queryService;
@@ -47,6 +56,9 @@ public class LineAnalyticsWarmupTask {
      */
     @Scheduled(fixedDelay = 55_000L, initialDelay = 10_000L)
     public void warmUpDefaultSummaryCache() {
+        if (taskHeartbeatPort != null) {
+            taskHeartbeatPort.touch(TASK_KEY);
+        }
         queryService.warmUpDefaultSummaryCache();
     }
 }
