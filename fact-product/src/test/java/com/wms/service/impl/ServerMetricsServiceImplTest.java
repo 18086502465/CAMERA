@@ -176,6 +176,66 @@ class ServerMetricsServiceImplTest {
         assertFalse(map.containsKey("hardware"));
     }
 
+    @Test
+    @DisplayName("时间窗口解析：四档合法，未知值返回 -1 交由调用方回落")
+    void parseWindowMsAcceptsOnlyKnownWindows() {
+        assertEquals(10 * 60 * 1000L, ServerMetricsServiceImpl.parseWindowMs("10m"));
+        assertEquals(60 * 60 * 1000L, ServerMetricsServiceImpl.parseWindowMs("1h"));
+        assertEquals(6 * 60 * 60 * 1000L, ServerMetricsServiceImpl.parseWindowMs("6h"));
+        assertEquals(24 * 60 * 60 * 1000L, ServerMetricsServiceImpl.parseWindowMs("24h"));
+        assertEquals(60 * 60 * 1000L, ServerMetricsServiceImpl.parseWindowMs(" 1H "));
+        assertEquals(-1L, ServerMetricsServiceImpl.parseWindowMs("7d"));
+        assertEquals(-1L, ServerMetricsServiceImpl.parseWindowMs(null));
+    }
+
+    @Test
+    @DisplayName("降采样：1 小时窗口按 30 秒分桶，比率取均值、磁盘占用取峰值")
+    void downsampleAveragesRatesAndKeepsDiskPeak() {
+        long bucket = 30_000L;
+        long base = 1_700_000_000_000L;
+        java.util.List<ServerMetricsVO.HistoryPoint> src = new java.util.ArrayList<>();
+        // 窗口外一个点，必须被排除（历史按时间升序，旧点放最前）
+        src.add(point(base - 3_600_000L, 99.0, 99.0, 9999.0));
+        // 同一桶两个点：CPU 20 / 40 → 30；磁盘 50 / 80 → 80
+        src.add(point(base, 20.0, 50.0, 1024.0));
+        src.add(point(base + 5_000L, 40.0, 80.0, 2048.0));
+        // 下一桶一个点，时间戳落在 1 小时窗口内
+        src.add(point(base + 35_000L, 60.0, 10.0, 4096.0));
+        java.util.List<ServerMetricsVO.HistoryPoint> out =
+                ServerMetricsServiceImpl.downsample(src, 3_600_000L, bucket);
+
+        assertEquals(2, out.size(), "一小时内只应有两个桶");
+        assertEquals(30.0, out.get(0).getCpuUsagePercent(), 0.01, "桶内 CPU 取均值");
+        assertEquals(80.0, out.get(0).getMaxDiskUsagePercent(), 0.01, "磁盘占用取峰值");
+        assertEquals(1536.0, out.get(0).getReadBytesPerSec(), 0.01, "读速率取均值");
+        assertEquals(60.0, out.get(1).getCpuUsagePercent(), 0.01);
+        assertEquals(base / bucket * bucket, out.get(0).getTimestamp(), "timestamp 用桶起点，X 轴等距");
+    }
+
+    @Test
+    @DisplayName("降采样：桶内全为 null 时保持 null，不拿 0 冒充有数据")
+    void downsampleKeepsNullAsNull() {
+        long base = 1_700_000_000_000L;
+        java.util.List<ServerMetricsVO.HistoryPoint> src = new java.util.ArrayList<>();
+        ServerMetricsVO.HistoryPoint p = point(base, null, null, null);
+        src.add(p);
+        java.util.List<ServerMetricsVO.HistoryPoint> out =
+                ServerMetricsServiceImpl.downsample(src, 3_600_000L, 30_000L);
+        assertEquals(1, out.size());
+        assertNull(out.get(0).getCpuUsagePercent());
+        assertNull(out.get(0).getReadBytesPerSec());
+        assertNull(out.get(0).getMemoryUsedBytes(), "无内存样本时不得补 0");
+    }
+
+    private static ServerMetricsVO.HistoryPoint point(long ts, Double cpu, Double disk, Double readRate) {
+        ServerMetricsVO.HistoryPoint p = new ServerMetricsVO.HistoryPoint();
+        p.setTimestamp(ts);
+        p.setCpuUsagePercent(cpu);
+        p.setMaxDiskUsagePercent(disk);
+        p.setReadBytesPerSec(readRate);
+        return p;
+    }
+
     private static void assertFalse(boolean condition) {
         org.junit.jupiter.api.Assertions.assertFalse(condition);
     }

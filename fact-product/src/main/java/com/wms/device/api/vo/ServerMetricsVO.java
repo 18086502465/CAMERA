@@ -44,11 +44,17 @@ public class ServerMetricsVO implements Serializable {
     /** 内存缓存的历史采样点（按时间升序） */
     private List<HistoryPoint> history;
 
-    /** 环形缓存容量 */
+    /** 环形缓存容量（原始 5 秒点） */
     private int historySize;
 
-    /** 当前有效历史点数 */
+    /** 当前有效原始历史点数 */
     private int sampleCount;
+
+    /** 本次返回的历史窗口：10m / 1h / 6h / 24h；空表示原始点 */
+    private String window;
+
+    /** 本次返回的降采样粒度（秒）；0 表示未降采样 */
+    private int bucketSeconds;
 
     /** 本次快照的采集时刻 */
     private String collectedAt;
@@ -200,6 +206,8 @@ public class ServerMetricsVO implements Serializable {
         map.put("history", vo.getHistory());
         map.put("historySize", vo.getHistorySize());
         map.put("sampleCount", vo.getSampleCount());
+        map.put("window", vo.getWindow());
+        map.put("bucketSeconds", vo.getBucketSeconds());
         map.put("collectedAt", vo.getCollectedAt());
         map.put("stale", vo.isStale());
         map.put("lastError", vo.getLastError());

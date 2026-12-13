@@ -14,6 +14,8 @@ import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
+import java.util.function.Function;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -87,9 +89,15 @@ public class ServerMetricsServiceImpl implements IServerMetricsService {
     @Value("${app.server-metrics.interval-ms:${server-metrics.interval-ms:5000}}")
     private long intervalMs;
 
-    /** 环形缓存容量（点数），默认 120 点 = 10 分钟 */
-    @Value("${app.server-metrics.history-size:${server-metrics.history-size:120}}")
+    /**
+     * 环形缓存容量（原始点数）。默认 17280 点 = 24 小时 @5 秒。
+     * 前端按窗口拉取降采样结果，因此缓存放大不会让接口变慢或响应膨胀。
+     */
+    @Value("${app.server-metrics.history-size:${server-metrics.history-size:17280}}")
     private int historySize;
+
+    /** 图表目标点数：240px 高的图上超过这个点数就看不出形状了 */
+    private static final int CHART_TARGET_POINTS = 120;
 
     /**
      * 时间格式化器，与项目 jackson 的 yyyy-MM-dd HH:mm:ss 保持一致。
@@ -448,6 +456,102 @@ public class ServerMetricsServiceImpl implements IServerMetricsService {
         return vo;
     }
 
+    @Override
+    public ServerMetricsVO getMetrics(String window) {
+        ServerMetricsVO vo = getMetrics();
+        long windowMs = parseWindowMs(window);
+        if (windowMs <= 0 || vo.getHistory() == null || vo.getHistory().isEmpty()) {
+            return vo;
+        }
+        // 10 分钟档保留原始 5 秒点（尖峰不能被桶平均抹平）
+        if ("10m".equalsIgnoreCase(window.trim())) {
+            vo.setWindow(window.trim().toLowerCase(java.util.Locale.ROOT));
+            return vo;
+        }
+        long bucketMs = Math.max(1000L, windowMs / CHART_TARGET_POINTS);
+        vo.setHistory(downsample(vo.getHistory(), windowMs, bucketMs));
+        vo.setWindow(window);
+        vo.setBucketSeconds((int) (bucketMs / 1000L));
+        return vo;
+    }
+
+    /**
+     * 窗口字符串 → 毫秒。只接受页面提供的四档，未知值返回 -1（调用方退回原始历史）。
+     */
+    public static long parseWindowMs(String window) {
+        if (window == null) return -1L;
+        switch (window.trim().toLowerCase(java.util.Locale.ROOT)) {
+            case "10m": return 10L * 60 * 1000;
+            case "1h":  return 60L * 60 * 1000;
+            case "6h":  return 6L * 60 * 60 * 1000;
+            case "24h": return 24L * 60 * 60 * 1000;
+            default:    return -1L;
+        }
+    }
+
+    /**
+     * 按绝对时间桶降采样。比率类取均值、磁盘分区占用取峰值，空桶不补 0。
+     * timestamp 用桶起点，保证 X 轴等距；null 表示没有采样值，ECharts 会自然断线。
+     */
+    public static List<ServerMetricsVO.HistoryPoint> downsample(List<ServerMetricsVO.HistoryPoint> src,
+                                                          long windowMs, long bucketMs) {
+        List<ServerMetricsVO.HistoryPoint> srcList = src == null ? new ArrayList<>() : src;
+        if (srcList.isEmpty()) return new ArrayList<>();
+
+        long last = srcList.get(srcList.size() - 1).getTimestamp();
+        long from = last - windowMs;
+        Map<Long, List<ServerMetricsVO.HistoryPoint>> buckets = new TreeMap<>();
+        for (ServerMetricsVO.HistoryPoint p : srcList) {
+            if (p == null || p.getTimestamp() < from) continue;
+            long key = p.getTimestamp() / bucketMs;
+            buckets.computeIfAbsent(key, k -> new ArrayList<>()).add(p);
+        }
+        if (buckets.isEmpty()) {
+            ServerMetricsVO.HistoryPoint p = srcList.get(srcList.size() - 1);
+            List<ServerMetricsVO.HistoryPoint> one = new ArrayList<>();
+            one.add(p);
+            buckets.put(p.getTimestamp() / bucketMs, one);
+        }
+
+        List<ServerMetricsVO.HistoryPoint> out = new ArrayList<>(buckets.size());
+        for (Map.Entry<Long, List<ServerMetricsVO.HistoryPoint>> e : buckets.entrySet()) {
+            List<ServerMetricsVO.HistoryPoint> ps = e.getValue();
+            ServerMetricsVO.HistoryPoint hp = new ServerMetricsVO.HistoryPoint();
+            hp.setTimestamp(e.getKey() * bucketMs);
+            hp.setCpuUsagePercent(avg(ps, ServerMetricsVO.HistoryPoint::getCpuUsagePercent));
+            hp.setMemoryUsagePercent(avg(ps, ServerMetricsVO.HistoryPoint::getMemoryUsagePercent));
+            Double used = avg(ps, ServerMetricsVO.HistoryPoint::getMemoryUsedBytes);
+            hp.setMemoryUsedBytes(used == null ? null : Math.round(used));
+            hp.setReadBytesPerSec(avg(ps, ServerMetricsVO.HistoryPoint::getReadBytesPerSec));
+            hp.setWriteBytesPerSec(avg(ps, ServerMetricsVO.HistoryPoint::getWriteBytesPerSec));
+            hp.setReadOpsPerSec(avg(ps, ServerMetricsVO.HistoryPoint::getReadOpsPerSec));
+            hp.setWriteOpsPerSec(avg(ps, ServerMetricsVO.HistoryPoint::getWriteOpsPerSec));
+            Double maxDisk = null;
+            for (ServerMetricsVO.HistoryPoint p : ps) {
+                Double v = p.getMaxDiskUsagePercent();
+                if (v != null && (maxDisk == null || v > maxDisk)) maxDisk = v;
+            }
+            hp.setMaxDiskUsagePercent(maxDisk);
+            out.add(hp);
+        }
+        return out;
+    }
+
+    /** 桶内均值；全为 null 时返回 null，不拿 0 冒充「有数据」 */
+    private static Double avg(List<ServerMetricsVO.HistoryPoint> ps,
+                              Function<ServerMetricsVO.HistoryPoint, Number> getter) {
+        double sum = 0;
+        int n = 0;
+        for (ServerMetricsVO.HistoryPoint p : ps) {
+            Number v = getter.apply(p);
+            if (v != null) {
+                sum += v.doubleValue();
+                n++;
+            }
+        }
+        return n == 0 ? null : sum / n;
+    }
+
     private ServerMetricsVO shallowCopy(ServerMetricsVO src) {
         ServerMetricsVO c = new ServerMetricsVO();
         c.setServer(src.getServer());
@@ -458,6 +562,8 @@ public class ServerMetricsServiceImpl implements IServerMetricsService {
         c.setHistory(src.getHistory());
         c.setHistorySize(src.getHistorySize());
         c.setSampleCount(src.getSampleCount());
+        c.setWindow(src.getWindow());
+        c.setBucketSeconds(src.getBucketSeconds());
         c.setCollectedAt(src.getCollectedAt());
         c.setStale(src.isStale());
         c.setLastError(src.getLastError());

@@ -12,7 +12,9 @@ import request from '../utils/request'
  * <b>null</b>（不是 0）—— 因为磁盘 I/O 计数是累计值，首次没有做差基准。
  * 返回 0 会被误读成「磁盘完全空闲」，前端应显示 <code>--</code>。
  *
- * @param {Object} params 可选，{ history: Number } 指定返回的历史点数
+ * @param {Object} params 可选
+ *   - history:Number  指定返回的历史点数（旧参数，优先）
+ *   - window:String   时间窗口 10m / 1h / 6h / 24h，后端降采样到约 120 点
  */
 export const getServerMetrics = (params = {}) =>
   request({ url: '/v1/system/server/metrics', method: 'get', params })

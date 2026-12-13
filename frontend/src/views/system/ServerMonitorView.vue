@@ -3,9 +3,15 @@
     <div class="page-head">
       <div>
         <h2>{{ pageTitle }}</h2>
-        <p>本机 CPU、内存、磁盘容量与 I/O 实时指标。</p>
+        <p>本机 CPU、内存、磁盘容量与 I/O 指标，默认看最近 1 小时趋势。</p>
       </div>
       <div class="head-actions">
+        <el-select v-model="historyWindow" class="window-select" @change="onWindowChange">
+          <el-option value="10m" label="最近 10 分钟" />
+          <el-option value="1h" label="最近 1 小时" />
+          <el-option value="6h" label="最近 6 小时" />
+          <el-option value="24h" label="最近 24 小时" />
+        </el-select>
         <el-select v-model="interval" class="interval-select" @change="restartTimer">
           <el-option :value="5000" label="5 秒" />
           <el-option :value="10000" label="10 秒" />
@@ -88,7 +94,7 @@
         <template #header>
           <div class="card-title">
             <span>CPU 使用率趋势</span>
-            <small>最近 {{ historyWindowLabel }}</small>
+            <small>{{ historyWindowLabel }}</small>
           </div>
         </template>
         <EChart :option="cpuChartOption" height="240px" />
@@ -98,7 +104,7 @@
         <template #header>
           <div class="card-title">
             <span>内存使用率趋势</span>
-            <small>最近 {{ historyWindowLabel }}</small>
+            <small>{{ historyWindowLabel }}</small>
           </div>
         </template>
         <EChart :option="memoryChartOption" height="240px" />
@@ -108,8 +114,7 @@
         <template #header>
           <div class="card-title">
             <span>磁盘读写速率</span>
-            <small v-if="sampleInterval > 0">采样间隔 {{ (sampleInterval / 1000).toFixed(0) }} 秒</small>
-            <small v-else>首次采样暂无速率</small>
+            <small>{{ historyWindowLabel }}</small>
           </div>
         </template>
         <EChart :option="ioRateChartOption" height="240px" />
@@ -119,7 +124,7 @@
         <template #header>
           <div class="card-title">
             <span>磁盘 IOPS</span>
-            <small>每秒读写操作数</small>
+            <small>{{ historyWindowLabel }}</small>
           </div>
         </template>
         <EChart :option="iopsChartOption" height="240px" />
@@ -221,6 +226,9 @@ const memory = ref({})
 const diskIo = ref({})
 const fileSystems = ref([])
 const history = ref([])
+// 折线图时间窗口：10m=原始5秒点；1h/6h/24h 由后端降采样到约 120 点
+const historyWindow = ref('1h')
+const windowMeta = ref({ window: '1h', bucketSeconds: 0 })
 
 let timer = null
 let inFlight = false
@@ -263,12 +271,22 @@ const maxDiskMount = computed(() => {
   return mount
 })
 
+const WINDOW_TEXT = { '10m': '10 分钟', '1h': '1 小时', '6h': '6 小时', '24h': '24 小时' }
+
+/**
+ * 图表副标题必须说清「多长窗口 + 多粗粒度」。
+ * 旧实现用 history.length × 前端轮询间隔 推算窗口 —— 后端实际按 5 秒采样，
+ * 用户把轮询切到 60 秒时，10 分钟的数据会被标成「2 小时」，是假的。
+ * 现在直接读后端返回的 window / bucketSeconds。
+ */
 const historyWindowLabel = computed(() => {
   const n = history.value.length
   if (n === 0) return '暂无数据'
-  const seconds = n * (interval.value / 1000)
-  if (seconds < 60) return `${Math.round(seconds)} 秒`
-  return `${Math.round(seconds / 60)} 分钟`
+  const w = windowMeta.value.window || historyWindow.value
+  const label = WINDOW_TEXT[w] || w
+  const bucket = Number(windowMeta.value.bucketSeconds || 0)
+  if (bucket <= 0) return `最近 ${label} · 原始采样`
+  return `最近 ${label} · ${bucket >= 60 ? `${bucket / 60} 分钟` : `${bucket} 秒`}粒度`
 })
 
 // ---------- 图表配置 ----------
@@ -282,7 +300,8 @@ function timeAxis() {
   return {
     type: 'category',
     boundaryGap: false,
-    data: history.value.map((p) => formatTime(p.timestamp)),
+    // 粒度达到分钟级时不再显示秒，24 小时图上 12 分钟一个点无需秒位
+    data: history.value.map((p) => formatTime(p.timestamp, Number(windowMeta.value.bucketSeconds || 0) >= 60)),
     ...axisBase,
     splitLine: { show: false }
   }
@@ -424,7 +443,7 @@ async function loadData() {
   inFlight = true
   loading.value = true
   try {
-    const res = await getServerMetrics()
+    const res = await getServerMetrics({ window: historyWindow.value })
     // 响应拦截器不解包，业务数据在 res.data.data
     const d = res.data && res.data.data
     if (!d) return
@@ -434,6 +453,10 @@ async function loadData() {
     diskIo.value = d.diskIo || {}
     fileSystems.value = d.fileSystems || []
     history.value = d.history || []
+    windowMeta.value = {
+      window: d.window || historyWindow.value,
+      bucketSeconds: Number(d.bucketSeconds || 0)
+    }
     stale.value = !!d.stale
     lastError.value = d.lastError || ''
     errorCode.value = d.errorCode || ''
@@ -464,6 +487,11 @@ function restartTimer() {
   if (autoRefresh.value) {
     startTimer()
   }
+}
+
+/** 切换时间窗口后立即回源一次，不等待下一个轮询周期 */
+function onWindowChange() {
+  loadData()
 }
 
 function onAutoRefreshChange(val) {
@@ -541,11 +569,13 @@ function fmtDuration(seconds) {
   return `${m} 分钟`
 }
 
-function formatTime(ts) {
+function formatTime(ts, short = false) {
   if (!ts) return ''
   const d = new Date(ts)
   const p = (v) => String(v).padStart(2, '0')
-  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+  return short
+    ? `${p(d.getHours())}:${p(d.getMinutes())}`
+    : `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
 }
 
 function progressColor(percent) {
@@ -587,6 +617,10 @@ function progressColor(percent) {
 
 .interval-select {
   width: 96px;
+}
+
+.window-select {
+  width: 132px;
 }
 
 

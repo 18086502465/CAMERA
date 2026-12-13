@@ -44,15 +44,23 @@ public class ServerMetricsController {
     /**
      * 服务器实时指标快照。
      *
-     * @param history 指定返回的历史点数；不传则返回全部缓存点
+     * @param history 指定返回的历史点数（兼容旧调用）；不传则按 window 降采样
+     * @param window  时间窗口 10m / 1h / 6h / 24h
      * @return 指标快照
      */
     @GetMapping("/metrics")
     @PreAuthorize("hasAnyRole('ADMIN','USER')")
     public ResultVO<Map<String, Object>> getMetrics(
-            @RequestParam(required = false) Integer history) {
+            @RequestParam(required = false) Integer history,
+            @RequestParam(required = false) String window) {
 
-        ServerMetricsVO vo = serverMetricsService.getMetrics();
+        ServerMetricsVO vo;
+        // history 是旧参数，优先兼容；否则按窗口降采样；两者都不传保持原行为（供老客户端与单测）
+        if (history == null && window != null && !window.trim().isEmpty()) {
+            vo = serverMetricsService.getMetrics(window);
+        } else {
+            vo = serverMetricsService.getMetrics();
+        }
 
         // 按请求裁剪历史点数（前端通常只需要最近 N 个点）
         if (history != null && history >= 0 && vo.getHistory() != null) {
