@@ -121,6 +121,12 @@ log "替换完成（$NEW_SIZE2 字节）"
 
 echo ""
 log "4/5 启动服务"
+# ★ 必须先把失败计数清零。systemd 默认 StartLimitBurst=5 / StartLimitIntervalSec=10s，
+#   连续两次部署间隔太短时 `systemctl start` 会直接返回
+#   "Start request repeated too quickly" 且**不启动任何进程**，
+#   紧接着健康检查必然失败 → 自动回滚到上一版本，现场看起来像「新包有问题」。
+#   2026-12-12 部署本项目的相机页连续撞了两次，只能人工 reset-failed 后重来。
+sudo_do systemctl reset-failed "$SERVICE"
 sudo_do systemctl start "$SERVICE"
 
 HEALTH_OK=0
@@ -140,6 +146,9 @@ if [[ "$HEALTH_OK" != "1" ]]; then
   log "健康检查失败（服务状态=$(systemctl is-active "$SERVICE" 2>/dev/null)，HTTP=$(curl -s -o /dev/null -w '%{http_code}' "$HEALTH_URL" 2>/dev/null)）"
   log "开始自动回滚到上一版本：$BACKUP"
   sudo_do cp -p "$BACKUP" "$TARGET"
+  # 回滚同样要先清失败计数：启动失败的那次已经计入 StartLimit，不清就会
+  # 在回滚时再撞一次 "Start request repeated too quickly"，把回滚也变成失败。
+  sudo_do systemctl reset-failed "$SERVICE"
   sudo_do systemctl restart "$SERVICE"
   for _ in $(seq 1 15); do
     code=$(curl -s -o /dev/null -w '%{http_code}' "$HEALTH_URL" 2>/dev/null)
@@ -159,7 +168,7 @@ echo ""
 log "5/5 部署完成"
 echo "  版本 JAR  ：$TARGET"
 echo "  备份      ：$BACKUP"
-echo "  回滚命令  ：sudo cp -p $BACKUP $TARGET && sudo systemctl restart $SERVICE"
+echo "  回滚命令  ：sudo cp -p $BACKUP $TARGET && sudo systemctl reset-failed $SERVICE && sudo systemctl restart $SERVICE"
 echo "  服务状态  ：$(systemctl is-active "$SERVICE" 2>/dev/null)"
 echo "  重启次数  ：$(systemctl show "$SERVICE" -p NRestarts --value 2>/dev/null)"
 
