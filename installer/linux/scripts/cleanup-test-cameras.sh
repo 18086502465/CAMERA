@@ -34,9 +34,40 @@
 # 幂等性：判据是"相机类型"而非"处理状态标记"，重复执行第二次影响 0 行。
 #   flock 独占锁防并发重入；中途失败下一轮自动补齐。
 #
-# 顺序铁律：先删库 → 再删磁盘。
+# 顺序铁律：先删库 → 再删磁盘 → 最后清图片指针。
 #   若顺序反过来（先删文件），删库失败会留下"有记录无文件"的坏数据（页面裂图）；
 #   先删库后删文件失败，最坏只是留下孤儿文件，下一轮自动清。
+#
+# 【2026-12-13 增补第 5 步：同步失效图片指针】
+#   现象：相机看板「采集图片」列 10 台 TEST 相机全部破图，
+#         且这 10 台的 last_upload_at 显示"刚刚"，让上传时效判定误以为正常。
+#   根因：本脚本删掉了图片文件与 defect_image_file 行，却没动
+#         camera_status.latest_image_path / last_upload_at —— 那是**另一张表**，
+#         指针长期指向已被删除的文件。实测这 10 台 defect_image_file 均为 0 行。
+#   修复：删库删盘之后，把非保护相机的这两个列置 NULL。
+#         图不在了，指针就必须失效：NULL 才是「没有可用图片」的正确表达。
+#         顺带消除 DA8119487 的占位哨兵 last_upload_at=2026-01-01（永久卡异常）。
+#         只清非保护集合，REAL 相机一行不碰（与第 5 步自检同一口径）。
+#
+# 【2026-12-13 二次扩展：从「清图片」扩展到「清上报数据」】
+#   现象：本脚本此前只清图片链路（file/box/batch/camera_images/磁盘/指针），
+#         TEST 相机上报的其他数据从不清理 —— 心跳明细 fact_camera_heartbeat
+#         实测 39 万行（仅靠 31 天守卫兜底），上传流水峰值日增 16.6 万行，
+#         TEST 异常事件永久占用告警页。更严重的是：统计聚合按心跳差分算检测量，
+#         图片被删但心跳还在 → agg_* 里 TEST 相机持续贡献假产能
+#         （ZK54 CV1-4：18831 缺陷计数、图片 0）。
+#   目标：定期清理 TEST 相机上报的数据、图片及其他关联信息，且**不做任何统计处理**。
+#   新增清理（均按保护集之外判定，保留短窗口，避免与实时写入/02:45 聚合争抢）：
+#     ① fact_camera_heartbeat     心跳明细       保留 TEST_KEEP_HOURS（默认 1h）
+#     ② defect_image_upload_log   上传流水       保留 TEST_KEEP_HOURS（默认 1h）
+#     ③ sys_exception_event       异常事件       仅 CAMERA/IMAGE 类，保留 TEST_EVENT_KEEP_HOURS（默认 24h）
+#   明确不清：
+#     · agg_* / report_snapshot —— 用户约束「不做统计处理」；清理源数据后统计自然不再产出 TEST 行；
+#     · camera_status / fact_camera_status_current 的计数列 —— 心跳每 5s 累加，清 0 立刻回填，
+#       且展示层已用 REAL 口径排除 TEST 产能（f78a4df），清计数无意义还会破坏在线状态展示。
+#   总开关 CLEAN_TEST_REPORT_DATA=0 可一键回退到「只清图片 + 指针」的既有行为。
+#   单轮上限 TEST_MAX_DELETE（默认 20 万行/表）+ 分批 TEST_BATCH（默认 5000），积压多轮收敛。
+#   同步扩展：第 6 步自检新增 REAL 心跳/流水行数比对（防误删）、汇总日志新增 heartbeat/uploadLog/event。
 #
 # 【2026-11-07 删目录改为「先改名后删除」】
 #   现象：CLEANUP_FAILED 间歇性报「删除磁盘目录失败」，集中在 TEST 相机目录
@@ -88,12 +119,23 @@ set -uo pipefail
 #   而且真的删了数据。所以先记住外部值，source 之后再盖回去。
 _ENV_MAX_SINGLE_DELETE="${MAX_SINGLE_DELETE:-}"
 _ENV_PROTECTED_CODES="${PROTECTED_CODES:-}"
+# 2026-12-13 二次扩展：新增清理开关/窗口/批量配置同样遵循「调用方显式值优先于 /etc/default」
+_ENV_CLEAN_TEST_REPORT_DATA="${CLEAN_TEST_REPORT_DATA:-}"
+_ENV_TEST_KEEP_HOURS="${TEST_KEEP_HOURS:-}"
+_ENV_TEST_EVENT_KEEP_HOURS="${TEST_EVENT_KEEP_HOURS:-}"
+_ENV_TEST_BATCH="${TEST_BATCH:-}"
+_ENV_TEST_MAX_DELETE="${TEST_MAX_DELETE:-}"
 if [[ -z "${MYSQL_PASSWORD:-}" && -r /etc/default/camera-detection ]]; then
   # shellcheck disable=SC1091
   . /etc/default/camera-detection
 fi
 [[ -n "$_ENV_MAX_SINGLE_DELETE" ]] && MAX_SINGLE_DELETE="$_ENV_MAX_SINGLE_DELETE"
 [[ -n "$_ENV_PROTECTED_CODES" ]] && PROTECTED_CODES="$_ENV_PROTECTED_CODES"
+[[ -n "$_ENV_CLEAN_TEST_REPORT_DATA" ]] && CLEAN_TEST_REPORT_DATA="$_ENV_CLEAN_TEST_REPORT_DATA"
+[[ -n "$_ENV_TEST_KEEP_HOURS" ]] && TEST_KEEP_HOURS="$_ENV_TEST_KEEP_HOURS"
+[[ -n "$_ENV_TEST_EVENT_KEEP_HOURS" ]] && TEST_EVENT_KEEP_HOURS="$_ENV_TEST_EVENT_KEEP_HOURS"
+[[ -n "$_ENV_TEST_BATCH" ]] && TEST_BATCH="$_ENV_TEST_BATCH"
+[[ -n "$_ENV_TEST_MAX_DELETE" ]] && TEST_MAX_DELETE="$_ENV_TEST_MAX_DELETE"
 
 IMG_ROOT="${IMG_ROOT:-/main/app/data/images/defect-images}"
 # 待删中转区：必须与 IMG_ROOT 在同一文件系统（rename 不能跨盘），
@@ -108,6 +150,17 @@ MAX_SINGLE_DELETE="${MAX_SINGLE_DELETE:-50000}"
 PROTECTED_CODES="${PROTECTED_CODES:-}"
 DRY_RUN=0
 KEEP_OVERRIDE=""
+
+# --- 2026-12-13 二次扩展配置 ---
+# 总开关：0=关闭上报数据清理（回退到只清图片+指针）；其他值/缺省=开启
+CLEAN_TEST_REPORT_DATA="${CLEAN_TEST_REPORT_DATA:-1}"
+# 心跳明细 / 上传流水保留窗口（小时）；0=全清（含当分钟刚写入的行）
+TEST_KEEP_HOURS="${TEST_KEEP_HOURS:-1}"
+# 异常事件保留窗口（小时），比心跳长一档，保留告警追溯
+TEST_EVENT_KEEP_HOURS="${TEST_EVENT_KEEP_HOURS:-24}"
+# 新增清理的分批大小 / 单轮单表上限（防长事务锁表）
+TEST_BATCH="${TEST_BATCH:-5000}"
+TEST_MAX_DELETE="${TEST_MAX_DELETE:-200000}"
 
 MP="${MYSQL_PASSWORD:?请以环境变量提供 MYSQL_PASSWORD}"
 
@@ -154,6 +207,55 @@ fail_step() {
   case "$1" in
     *磁盘*|*中转区*) FAIL_DETAIL="${FAIL_DETAIL}${FAIL_DETAIL:+；}$1" ;;
   esac
+}
+
+# ---------------------------------------------------------------------------
+# 分时分段删除（2026-12-13 二次扩展）
+#
+# 对「保护集之外 + 超过保留窗口」的行分批删除：
+#   batch_delete_rows <表> <时间列> <保留小时> <where 后缀> <日志名>
+#   · where 后缀必须包含基于 PROTECTED_SQL 的「保护集之外」判据；
+#   · 每批 TEST_BATCH 行、单轮单表上限 TEST_MAX_DELETE，积压多轮收敛；
+#   · 先 SELECT ... LIMIT 1 判活，再 DELETE ... LIMIT —— MySQL DELETE 不支持
+#     在子查询里引用同一张表（ERROR 1093），故拆成两步；
+#   · 删除 0 行立即中止该表本轮，避免死循环（与时间窗口滑动竞争）；
+#   · DRY_RUN 时只统计不删。
+# ★ 不能用 `N=$(batch_delete_rows ...)` 捕获返回值：函数在子 shell 执行，
+#   其中的 fail_step() 对 FAILED/FAIL_DETAIL 的修改传不回主 shell —— 删除失败会被静默吞掉。
+#   改为写入全局变量 BATCH_RESULT（行数），失败在主 shell 的调用点统一计数。
+# 输出：设置 BATCH_RESULT = 本轮删除行数（写操作）/ 待删行数（dry-run）；发生失败时 BATCH_ERR 非空。
+BATCH_RESULT=0
+BATCH_ERR=""
+batch_delete_rows() {
+  local table="$1" time_col="$2" keep_hours="$3" where_extra="$4" label="$5"
+  local where="(${time_col} < DATE_SUB(NOW(), INTERVAL ${keep_hours} HOUR)) AND ${where_extra}"
+  local deleted=0 n out
+  BATCH_RESULT=0
+  BATCH_ERR=""
+  while :; do
+    n=$(SQLQ "SELECT COUNT(*) FROM (SELECT 1 FROM ${table} WHERE ${where} LIMIT ${TEST_BATCH}) t")
+    case "${n:-}" in ''|*[!0-9]*) n=0 ;; esac
+    [[ "$n" -eq 0 ]] && break
+    if [[ "$DRY_RUN" == "1" ]]; then
+      # dry-run 只数总量，不做循环（否则会无限统计同一批）
+      local total
+      total=$(SQLQ "SELECT COUNT(*) FROM ${table} WHERE ${where}")
+      case "${total:-}" in ''|*[!0-9]*) total=0 ;; esac
+      BATCH_RESULT=$total
+      return 0
+    fi
+    if out=$(SQL "DELETE FROM ${table} WHERE ${where} LIMIT ${TEST_BATCH};" 2>&1); then
+      deleted=$((deleted + n))
+    else
+      BATCH_ERR="清理 ${label} 失败：${out}"
+      break
+    fi
+    if [[ "$deleted" -ge "$TEST_MAX_DELETE" ]]; then
+      log "${label} 本轮达到上限 ${TEST_MAX_DELETE} 行，剩余下轮继续"
+      break
+    fi
+  done
+  BATCH_RESULT=$deleted
 }
 
 # 失败时把目录的真实状态打出来 —— 「删除失败」四个字对排障毫无价值。
@@ -296,6 +398,12 @@ BEFORE_FILE=$(SQLQ "SELECT COUNT(*) FROM defect_image_file WHERE camera_id IN ($
 BEFORE_IMG=$(SQLQ "SELECT COUNT(*) FROM camera_images WHERE ${PATH_LIKE_OR}")
 BEFORE_FILE="${BEFORE_FILE:-0}"
 BEFORE_IMG="${BEFORE_IMG:-0}"
+# 2026-12-13 二次扩展：REAL 心跳/流水基线（第 4b 步清理后自检，防误删）
+# 心跳明细 camera_code 有索引前缀，上传流水 camera_id 存的是 camera_code（code-first）
+BEFORE_HEARTBEAT=$(SQLQ "SELECT COUNT(*) FROM fact_camera_heartbeat WHERE IFNULL(camera_code,'') IN (${PROTECTED_SQL})")
+BEFORE_UPLOADLOG=$(SQLQ "SELECT COUNT(*) FROM defect_image_upload_log WHERE IFNULL(camera_id,'') IN (${PROTECTED_SQL})")
+BEFORE_HEARTBEAT="${BEFORE_HEARTBEAT:-0}"
+BEFORE_UPLOADLOG="${BEFORE_UPLOADLOG:-0}"
 
 # ==============================================================================
 # 第 3 步：删库（先 box → file → batch → camera_images）
@@ -426,7 +534,90 @@ else
 fi
 
 # ==============================================================================
-# 第 5 步：事后自检 —— REAL 相机的数据是否被误删
+# 第 4b 步：清理 TEST 相机上报数据（★ 2026-12-13 二次扩展）
+# ==============================================================================
+# 【范围】与图片链路同一判据：保护集之外（TEST + 孤儿）才清，REAL 一行不碰。
+# 【为什么保留短窗口】心跳每 5s 写入、上传流水持续追加；保留 TEST_KEEP_HOURS
+#   避免删掉「当分钟刚写入、聚合任务正要读」的行，与 02:45 统计任务错峰。
+# 【不做统计处理】只删源表行，不动 agg_* / report_snapshot（用户明确约束）。
+# 【表与列（现场 DDL 已核对）】
+#   · fact_camera_heartbeat   （camera_code, report_time）  心跳明细，统计检测量来源
+#   · defect_image_upload_log （camera_id,  upload_time）   camera_id 存的是 camera_code
+#   · sys_exception_event     （camera_code, last_seen_at） 附加 category IN ('CAMERA','IMAGE') 双重限定
+N_HEARTBEAT=0; N_UPLOADLOG=0; N_EVENT=0
+# 包裹函数：调用 batch_delete_rows 后把全局变量结果提升到指定变量，并在主 shell 里计失败数。
+# 之所以多一层函数：fail_step 必须在主 shell 执行才能累加 FAILED（子 shell 隔离）。
+run_report_cleanup() {
+  local var_name="$1"; shift
+  batch_delete_rows "$@"
+  printf -v "$var_name" '%s' "$BATCH_RESULT"
+  # ★ 在主 shell 计失败：BATCH_ERR 是 batch_delete_rows 写在全局变量里的错误
+  if [[ -n "$BATCH_ERR" ]]; then
+    fail_step "$BATCH_ERR"
+    BATCH_ERR=""
+  fi
+}
+if [[ "$CLEAN_TEST_REPORT_DATA" == "0" ]]; then
+  log "CLEAN_TEST_REPORT_DATA=0，跳过 TEST 上报数据清理（回退到只清图片+指针）"
+else
+  run_report_cleanup N_HEARTBEAT fact_camera_heartbeat report_time "$TEST_KEEP_HOURS" \
+      "IFNULL(camera_code,'') NOT IN (${PROTECTED_SQL})" "心跳明细"
+  run_report_cleanup N_UPLOADLOG defect_image_upload_log upload_time "$TEST_KEEP_HOURS" \
+      "IFNULL(camera_id,'') NOT IN (${PROTECTED_SQL})" "上传流水"
+  run_report_cleanup N_EVENT sys_exception_event last_seen_at "$TEST_EVENT_KEEP_HOURS" \
+      "IFNULL(camera_code,'') NOT IN (${PROTECTED_SQL}) AND category IN ('CAMERA','IMAGE')" "异常事件"
+  if [[ "$DRY_RUN" == "1" ]]; then
+    log "[dry-run] 将清理 TEST 上报数据：心跳=${N_HEARTBEAT:-0} 流水=${N_UPLOADLOG:-0} 事件=${N_EVENT:-0}"
+  else
+    log "TEST 上报数据清理：心跳=${N_HEARTBEAT:-0} 流水=${N_UPLOADLOG:-0} 事件=${N_EVENT:-0}"
+  fi
+fi
+
+# ==============================================================================
+# 第 5 步：同步失效图片指针（★ 2026-12-13 P0-2 修复）
+# ==============================================================================
+# 【为什么这一步是必需的】
+# 上面三步删掉了 TEST 相机的图片文件与 defect_image_file / camera_images 行，
+# 但 camera_status 的 latest_image_path / last_upload_at 是**另一张表的列**，
+# 不会随之失效 —— 指针长期指向一个已被删除的文件。
+# 现场表现（2026-12-13 实测 35 台相机）：
+#   · 10 台 TEST 相机「采集图片」列全部破图（文件已删、指针还在）；
+#   · 这 10 台的 last_upload_at 都是「刚刚」，于是「上传时效」判定认为它们正常，
+#     而它们的 defect_image_file 实际是 0 行 —— 看板在显示一个不存在的状态；
+#   · 其中 DA8119487 的 last_upload_at 是占位哨兵 2026-01-01，永久卡在"异常"。
+# 图不在了，指针就必须同步失效：NULL 才是「没有可用图片」的正确表达。
+#
+# 【范围】只清非保护集合（= TEST 相机 + 孤儿相机）。REAL 相机一行不碰。
+# 【为什么放在删磁盘之后】先删库再删盘，最后清指针 —— 与文件头「顺序铁律」一致：
+# 若中途失败，最坏是留下指向已删文件的指针（下一轮会再清），而不是
+# 先把指针清了、图还在（那才是真的"有图看不见"）。
+if [[ "$DRY_RUN" != "1" ]]; then
+  _STALE=$(SQLQ "SELECT COUNT(*) FROM camera_status
+                   WHERE IFNULL(camera_code,'') NOT IN (${PROTECTED_SQL})
+                     AND (IFNULL(latest_image_path,'') <> '' OR last_upload_at IS NOT NULL)")
+  _STALE="${_STALE:-0}"
+  N5=0
+  if [[ "$_STALE" -gt 0 ]]; then
+    if OUT=$(SQL "UPDATE camera_status
+                     SET latest_image_path = NULL, last_upload_at = NULL, update_time = NOW()
+                   WHERE IFNULL(camera_code,'') NOT IN (${PROTECTED_SQL})
+                     AND (IFNULL(latest_image_path,'') <> '' OR last_upload_at IS NOT NULL);" 2>&1); then
+      N5="$_STALE"
+      log "已清空 ${_STALE} 台测试相机的图片指针（latest_image_path / last_upload_at → NULL）"
+    else
+      fail_step "清空测试相机图片指针失败：${OUT}"
+    fi
+  fi
+else
+  N5=$(SQLQ "SELECT COUNT(*) FROM camera_status
+               WHERE IFNULL(camera_code,'') NOT IN (${PROTECTED_SQL})
+                 AND (IFNULL(latest_image_path,'') <> '' OR last_upload_at IS NOT NULL)")
+  N5="${N5:-0}"
+  log "[dry-run] 将清空 ${N5} 台测试相机的图片指针"
+fi
+
+# ==============================================================================
+# 第 6 步：事后自检 —— REAL 相机的数据是否被误删
 # ==============================================================================
 VIOLATION=0
 if [[ "$DRY_RUN" != "1" ]]; then
@@ -440,6 +631,53 @@ if [[ "$DRY_RUN" != "1" ]]; then
     alert "HIGH" "测试相机清理自检告警：真实相机数据减少" \
           "清理前后 REAL 相机数据量对比：defect_image_file ${BEFORE_FILE}->${AFTER_FILE}，camera_images ${BEFORE_IMG}->${AFTER_IMG}。疑似真实相机被误标为 TEST，请立即核对 dim_camera.camera_type。"
   fi
+
+  # ★ 2026-12-13 二次扩展：REAL 心跳/流水不得减少。
+  # 心跳每 5s 上报、节流到 1 条/分钟，清理期间只会新增；一旦减少 = 4b 步误删了 REAL 数据。
+  if [[ "$CLEAN_TEST_REPORT_DATA" != "0" ]]; then
+    AFTER_HEARTBEAT=$(SQLQ "SELECT COUNT(*) FROM fact_camera_heartbeat WHERE IFNULL(camera_code,'') IN (${PROTECTED_SQL})")
+    AFTER_UPLOADLOG=$(SQLQ "SELECT COUNT(*) FROM defect_image_upload_log WHERE IFNULL(camera_id,'') IN (${PROTECTED_SQL})")
+    AFTER_HEARTBEAT="${AFTER_HEARTBEAT:-0}"
+    AFTER_UPLOADLOG="${AFTER_UPLOADLOG:-0}"
+    if [[ "$AFTER_HEARTBEAT" -lt "$BEFORE_HEARTBEAT" || "$AFTER_UPLOADLOG" -lt "$BEFORE_UPLOADLOG" ]]; then
+      VIOLATION=1
+      err "★ 自检告警：REAL 心跳/流水减少 hb:${BEFORE_HEARTBEAT}->${AFTER_HEARTBEAT} log:${BEFORE_UPLOADLOG}->${AFTER_UPLOADLOG} —— 4b 步疑似误删真实相机数据"
+      alert "HIGH" "测试相机清理自检告警：真实相机心跳/流水被误删" \
+            "清理前后 REAL 相机对比：fact_camera_heartbeat ${BEFORE_HEARTBEAT}->${AFTER_HEARTBEAT}，defect_image_upload_log ${BEFORE_UPLOADLOG}->${AFTER_UPLOADLOG}。4b 步保护集之外判据异常，请立即核对 dim_camera.camera_type。"
+    fi
+  fi
+fi
+
+# ==============================================================================
+# 第 6 步附加：REAL 相机的图片指针必须指向真实存在的文件
+# ==============================================================================
+# 【为什么这条也要自检】
+# 「行数没少」不等于「页面能显示」。第 6 步主自检只看 defect_image_file 计数，
+# 而看板缩略图读的是 camera_status.latest_image_path —— 这是另一张表的列。
+# 两者脱节的典型故障：行还在、文件也在，但指针被写成了别的路径（或文件被人工删了），
+# 页面就是一张裂图，而所有计数都正常，没人会发现。
+# 逐台 stat 的成本只有 19 次，换来「裂图必被报出来」，值得。
+# 只查 REAL：TEST 相机的悬空指针由第 5 步每轮清空，且中间 1 小时窗口内本就可能有图。
+if [[ "$DRY_RUN" != "1" ]]; then
+  BROKEN_PTR=0
+  BROKEN_LIST=""
+  while IFS=$'\t' read -r _code _path; do
+    [[ -z "${_code:-}" ]] && continue
+    [[ -z "${_path:-}" || "$_path" == "NULL" ]] && continue
+    _rel="${_path#/api/v1/defect-images/file/}"
+    if [[ ! -f "${IMG_ROOT}/${_rel}" ]]; then
+      BROKEN_PTR=$((BROKEN_PTR+1))
+      [[ "$BROKEN_PTR" -le 5 ]] && BROKEN_LIST="${BROKEN_LIST}${BROKEN_LIST:+,}${_code}"
+    fi
+  done < <(SQLQ "SELECT camera_code, latest_image_path FROM camera_status
+                  WHERE camera_code IN (${PROTECTED_SQL}) AND IFNULL(latest_image_path,'') <> ''")
+
+  if [[ "$BROKEN_PTR" -gt 0 ]]; then
+    VIOLATION=1
+    err "★ 自检告警：${BROKEN_PTR} 台 REAL 相机的最新图指针指向不存在的文件（看板会裂图）：${BROKEN_LIST}"
+    alert "HIGH" "相机看板裂图：真实相机图片指针失效" \
+          "有 ${BROKEN_PTR} 台 REAL 相机的 latest_image_path 指向磁盘上不存在的文件（示例：${BROKEN_LIST}），看板缩略图会显示为坏图。请检查图片是否被误删或归档任务是否搬走了仍被引用的文件。"
+  fi
 fi
 
 # ==============================================================================
@@ -447,7 +685,7 @@ fi
 # ==============================================================================
 REMAIN=$(SQLQ "SELECT COUNT(*) FROM defect_image_file")
 REMAIN="${REMAIN:-0}"
-log "box=${N1:-0} file=${N2:-0} batch=${N3:-0} camera_images=${N4:-0} diskDirs=${DISK} diskFailed=${DISK_FAILED} diskRetried=${DISK_RETRIED} remain_file=${REMAIN} protected=${PROTECTED_COUNT}"
+log "box=${N1:-0} file=${N2:-0} batch=${N3:-0} camera_images=${N4:-0} pointer=${N5:-0} diskDirs=${DISK} diskFailed=${DISK_FAILED} diskRetried=${DISK_RETRIED} remain_file=${REMAIN} protected=${PROTECTED_COUNT} heartbeat=${N_HEARTBEAT:-0} uploadLog=${N_UPLOADLOG:-0} event=${N_EVENT:-0} reportClean=${CLEAN_TEST_REPORT_DATA}"
 
 if [[ "$FAILED" -gt 0 ]]; then
   err "本轮存在 ${FAILED} 个步骤失败，退出码 2"

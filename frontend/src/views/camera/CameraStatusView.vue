@@ -156,7 +156,10 @@
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="故障信息" min-width="120" show-overflow-tooltip>
+        <!-- ★ 2026-12-13 修遗留溢出：13 列 width 合计原为 1416，而容器 1398，
+             表头 wrapper 因此出现 18px 横向滚动（表体被压缩所以看起来没事）。
+             本列内容多数是「-」，且有 show-overflow-tooltip 兜底，从它身上让出 20px 最不影响信息。 -->
+        <el-table-column label="故障信息" min-width="100" show-overflow-tooltip>
           <template #default="{ row }"><span v-if="row.errorMessage && row.errorMessage !== '-'" class="fault-text">{{ row.errorMessage }}</span><span v-else class="muted">-</span></template>
         </el-table-column>
         <!-- 采集图片：缩略图**本身**就是入口（原「查看图片」按钮已按需求删除） -->

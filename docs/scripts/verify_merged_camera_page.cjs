@@ -23,6 +23,7 @@ const BASE = process.env.BASE_URL || 'http://10.2.77.72:8091'
 
   const report = await page.evaluate(() => {
     const wrap = document.querySelector('.el-table__body-wrapper .el-scrollbar__wrap') || document.querySelector('.el-table__body-wrapper')
+    const headWrap = document.querySelector('.el-table__header-wrapper')
     const tbl = document.querySelector('.el-table__body')
     const headers = [...document.querySelectorAll('.el-table__header th')].map((th) => th.innerText.trim())
     const rows = [...document.querySelectorAll('.el-table__body tr')].slice(0, 3).map((tr) =>
@@ -38,7 +39,16 @@ const BASE = process.env.BASE_URL || 'http://10.2.77.72:8091'
     return {
       tableScrollWidth: tbl ? tbl.scrollWidth : 0,
       wrapWidth: wrap ? wrap.clientWidth : 0,
-      hasHScroll: !!(wrap && wrap.scrollWidth > wrap.clientWidth + 2),
+      // ★ 2026-12-13 修正漏检：原判定只看 body-wrapper。
+      //   el-table 的表头与表体是**两个独立 table**，容器不够时表体会被压缩到容器宽，
+      //   而表头不压 —— 于是「表体不滚、表头滚 18px」这种溢出被静默放过。
+      //   实测 13 列 width 合计 1416 > 容器 1398，body 不滚、head 滚，旧口径判绿。
+      bodyScroll: wrap ? { scroll: wrap.scrollWidth, client: wrap.clientWidth } : null,
+      headScroll: headWrap ? { scroll: headWrap.scrollWidth, client: headWrap.clientWidth } : null,
+      hasHScroll: !!(
+        (wrap && wrap.scrollWidth > wrap.clientWidth + 2) ||
+        (headWrap && headWrap.scrollWidth > headWrap.clientWidth + 2)
+      ),
       headers,
       rows,
       pills,
@@ -50,6 +60,7 @@ const BASE = process.env.BASE_URL || 'http://10.2.77.72:8091'
   console.log('行1：', (report.rows[0] || []).join(' ‖ '))
   console.log('行2：', (report.rows[1] || []).join(' ‖ '))
   console.log('横向滚动：', report.hasHScroll, `表宽=${report.tableScrollWidth} 容器=${report.wrapWidth}`)
+  console.log('  表体 scroll/client：', JSON.stringify(report.bodyScroll), ' 表头：', JSON.stringify(report.headScroll))
   console.log('资源药丸：', JSON.stringify(report.pills))
   console.log('页签：', report.tabs.join(' / '))
 
