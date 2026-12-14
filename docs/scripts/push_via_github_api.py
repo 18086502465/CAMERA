@@ -87,10 +87,14 @@ def git_raw(*args):
 
 
 def main():
+    # ★ 目标分支必须在取基线 tree 之前就定下来 —— 否则会拿 main 的 tree 当基线，
+    #   向 refactor 分支推送时把整个仓库内容替换成 main 的快照，属灾难性错误。
+    target_branch = os.environ.get('BRANCH', 'main').strip() or 'main'
     head = git('rev-parse', 'HEAD')
 
-    branch = api('GET', '/branches/main')
+    branch = api('GET', '/branches/' + target_branch)
     remote_head = branch['commit']['sha']
+    print('目标分支   :', target_branch)
     print('本地 HEAD   :', head)
     print('远端 HEAD   :', remote_head)
 
@@ -255,9 +259,11 @@ def main():
         print('本地与远端一致，无需推送')
         return
 
-    ref = api('PATCH', '/git/refs/heads/main',
+    # target_branch 在 main() 开头已确定（必须在取基线 tree 之前，
+    # 否则会拿 main 的 tree 当基线推送到别的分支）。这里只负责更新引用。
+    ref = api('PATCH', '/git/refs/heads/' + target_branch,
               {'sha': parent, 'force': False})
-    print('\nmain 已更新 ->', ref['object']['sha'])
+    print('\n%s 已更新 -> %s' % (target_branch, ref['object']['sha']))
     print('推送完成（共 %d 个提交）' % len(commits))
 
 
