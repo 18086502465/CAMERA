@@ -172,7 +172,7 @@ chown -R "${SERVICE_USER}:${SERVICE_GROUP}" "$WORK_DIR"
 # 递归 chown 纯属浪费时间；这些文件本来就归 cdsys。
 chown "${SERVICE_USER}:${SERVICE_GROUP}" \
       "$OFFSITE_BASE" "$OFFSITE_BASE/db" "$OFFSITE_BASE/db/full" "$OFFSITE_BASE/db/binlog" "$OFFSITE_BASE/images" 2>/dev/null || true
-chmod 0755 "$OFFSITE_BASE" 2>/dev/null || true
+chmod 0700 "$OFFSITE_BASE" 2>/dev/null || true
 # 工作目录需可写；安装目录只需可读
 chmod -R u+rwX,g+rX,o+rX "$INSTALL_DIR"
 chmod -R u+rwX,g+rwX "$WORK_DIR"
@@ -649,9 +649,24 @@ if [[ -f "${SOURCE_DIR}/systemd/camera-detection-backup.service" && \
   # backup-database.sh 会校验「副本与源不同设备」，同盘则 WARN 并跳过。
   mkdir -p "${OFFSITE_BASE}/db/full" "${OFFSITE_BASE}/db/binlog" "${OFFSITE_BASE}/images"
   chown -R "${SERVICE_USER}:${SERVICE_GROUP}" "${OFFSITE_BASE}" 2>/dev/null || true
-  chmod 750 "$(dirname "${OFFSITE_BASE}")" 2>/dev/null || true
   chmod 700 "${OFFSITE_BASE}" 2>/dev/null || true
-  ok "跨盘副本目录：${OFFSITE_BASE}（$(df --output=source "${OFFSITE_BASE}" 2>/dev/null | tail -1)）"
+  # ★ 2026-12-14 现场实测修复，原代码为 `chmod 750 "$(dirname "${OFFSITE_BASE}")"`：
+  #   那个 dirname 是 /var/backups —— Ubuntu 默认 755 root:root 的系统目录
+  #   （dpkg/apt 的备份都放这）。改成 750 后，服务账号 cdsys 不在 root 组，
+  #   **连这一层目录都穿越不过**，于是 OFFSITE_BASE 里的副本一个字节也写不进去：
+  #   备份脚本每晚先报「无法创建跨盘副本目录」→ 再报「本次只有本盘备份，不抗单盘故障」
+  #   → 写 HIGH 告警。表面装成功，实际跨盘保护完全失效（2026-12-14 在 188 上复现）。
+  #   机密性由 OFFSITE_BASE 自身 700 保证就够；父目录只需要「可穿越」（o+x）。
+  _offsite_parent="$(dirname "${OFFSITE_BASE}")"
+  chmod o+x "$_offsite_parent" 2>/dev/null || true
+  # 权限类缺陷最怕「装的时候是 root、跑的时候是 cdsys」——这里当场以服务账号实测写入，
+  # 不通过就直接中断，别等第二天凌晨才发现备份是空的。
+  if ! su -s /bin/sh -c "mkdir -p '${OFFSITE_BASE}/db/full' && : > '${OFFSITE_BASE}/db/full/.write_probe' && rm -f '${OFFSITE_BASE}/db/full/.write_probe'" "${SERVICE_USER}" 2>/dev/null; then
+    die "跨盘副本目录不可写：${OFFSITE_BASE}（服务账号 ${SERVICE_USER}）。
+  后果：跨盘副本无法生成，等于只有本盘备份，磁盘故障时数据全失。
+  检查：${_offsite_parent} 是否对 others 可穿越（o+x）、${OFFSITE_BASE} 属主是否为 ${SERVICE_USER}。"
+  fi
+  ok "跨盘副本目录：${OFFSITE_BASE}（$(df --output=source "${OFFSITE_BASE}" 2>/dev/null | tail -1)，${SERVICE_USER} 已验证可写）"
 
   # 口令与备份参数写进 /etc/default/camera-detection（640 root）
   # unit 里不写口令 —— unit 文件是全局可读的
