@@ -525,13 +525,18 @@ ok "交付文档检查通过（无 CRLF、无 NUL）"
 # 2026-12-14 评审实证：README.md 的「默认账号」表格写过现场管理员口令，
 # 而本脚本会把 README.md 复制进 dist/docs/ 下发到客户机 —— 客户拿到包即拿到口令。
 # 已改为只写口令来源；这里加门禁防复发，覆盖「会下发到客户机」的全部文本。
-# 注意排除：「= ${VAR}」这类引用不算泄露；offline.env.example 只允许占位符。
+# 注意排除：「= $VAR」「= ${VAR}」这类引用不算泄露；offline.env.example 只允许占位符。
+# ★ 2026-12-14 修正（首次实跑即误报）：排除规则原为 '"?\$\{'，只认花括号写法，
+#   于是 deploy.sh 的 `MYSQL_PASSWORD="$DB_PASSWORD"`、install.sh 的
+#   `JWT_SECRET="$EXISTING_JWT_SECRET"` 被判成明文口令，构建卡在最后一步。
+#   而这两处恰恰是**正确写法**（变量间接引用）。改为 \$
+#   后同时覆盖 $VAR 与 ${VAR}、$(...) 三种引用形式；真正的字面量仍会被拦。
 SECRET_HITS=""
 for f in "${STAGE_DIR}/docs/"*.md "${STAGE_DIR}/scripts/"*.sh \
          "${STAGE_DIR}/scripts/"*.py "${STAGE_DIR}/config/"*.yml \
          "${STAGE_DIR}/config/"*.env "${STAGE_DIR}/config/"*.example; do
   [[ -f "$f" ]] || continue
-  _hit=$(grep -nE "CCshenda889|Pass@1234|admin123|(MYSQL_PASSWORD|ADMIN_PASSWORD|JWT_SECRET|LICENSE_SECRET|SUDO_PASSWORD)[[:space:]]*=[[:space:]]*[\"']?[A-Za-z0-9@#\$%^&*_-]{4,}" "$f" 2>/dev/null | grep -vE '=[[:space:]]*"?\$\{|=[[:space:]]*"?<|=[[:space:]]*""|=[[:space:]]*$' | head -3 || true)
+  _hit=$(grep -nE "CCshenda889|Pass@1234|admin123|(MYSQL_PASSWORD|ADMIN_PASSWORD|JWT_SECRET|LICENSE_SECRET|SUDO_PASSWORD)[[:space:]]*=[[:space:]]*[\"']?[A-Za-z0-9@#\$%^&*_-]{4,}" "$f" 2>/dev/null | grep -vE '=[[:space:]]*"?\$[A-Za-z_{(]|=[[:space:]]*"?<|=[[:space:]]*""|=[[:space:]]*$' | head -3 || true)
   [[ -n "$_hit" ]] && SECRET_HITS="${SECRET_HITS}
   $(basename "$f"): ${_hit}"
 done
