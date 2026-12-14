@@ -49,8 +49,9 @@ npm run preview        # 预览 dist 产物
 ```
 
 前端门禁由三件事构成，缺一不可：`npm test`（node --test）、`npm run lint`（eslint）、`npm run build`。
-`frontend/tests/` 现有 **7** 个 `.mjs`：业务纯函数（`daily-report` / `http-error` / `camera-identity` /
-`inflight-dedup` / `page-tabs` / `page-tab-admin`）+ **色值守护**（`no-hardcoded-color`，6 条断言）。
+`frontend/tests/` 现有 **9** 个 `.mjs`：业务纯函数（`daily-report` / `http-error` / `camera-identity` /
+`inflight-dedup` / `page-tabs` / `page-tab-admin` / `task-heartbeat-coverage` / `upload-cadence`）
++ **色值守护**（`no-hardcoded-color`，6 条断言）。数量只写区间趋势，别写死 —— 每轮重构都会动它。
 
 lint 里有两条 error 级硬门禁，别当风格问题：
 - `no-restricted-syntax`：`views/`、`components/` 的脚本块**禁止 hex 字面量**，一律用 `@/styles/chart-palette`；
@@ -182,13 +183,13 @@ com.wms
 
 每域分层：`api/`（Controller + DTO/VO）→ `app/`（应用服务、事件、跨域端口）→ `domain/model/`（被动实体）→ `infra/`（`mapper/` MyBatis-Plus + `repository/` JdbcTemplate + `task/`）。层不齐是既有状态：`defect` 没有 `domain/`，`system` 没有 `app/` —— 别为了"整齐"新建空层。
 
-规模参考（**2026-12-12 23:00 实测**）：**236** 个 Java 文件、**37** 个 Controller、**73** 个测试类 / **525** 个
+规模参考（**2026-12-14 实测**）：约 **240+** 个 Java 文件、**38** 个 Controller、**76** 个测试类 / **550+** 个
 `@Test` 注解（以 `mvn -B test` 实跑汇总为准，注解计数会因 `@Nested`/继承略有出入）；端点数以
 `docs/接口文档.md` 的生成结果为准，不在文档里硬编码。
 
-> 文档里若见 190 文件 / 30 Controller / 47 测试类 / 352 用例（2026-12-02）、178 文件 / 256 用例
-> （2026-11-18）、151 文件 / 134 端点 / 79 用例（DDD 定稿时）、228 文件 / 528 用例（2026-12-12 上午），
-> 都是旧值。**规模类数字只写区间趋势，别写死到个位** —— 每轮重构都会动它。
+> 文档里若见 236 文件 / 37 Controller / 73 测试类 / 525 用例（2026-12-12）、190 文件 / 30 Controller /
+> 47 测试类 / 352 用例（2026-12-02）、178 文件 / 256 用例（2026-11-18）、151 文件 / 134 端点 / 79 用例
+> （DDD 定稿时），都是旧值。**规模类数字只写区间趋势，别写死到个位** —— 每轮重构都会动它。
 
 ### ArchUnit 四条铁律（`com.wms.arch.ArchitectureTest`）
 
@@ -359,8 +360,9 @@ regenerate(ADMIN) / export。失败落 `DAILY_REPORT_FAILED` 告警，成功自�
 422 `AUTH_DEVICE_UNAUTHORIZED`，令牌不匹配返回 403。修复说明见该类 46–83 行注释。
 
 > ⚠️ **修复不等于风险消失**：默认 `camera.token.strict=false`，未在 `cfg_camera_token` 配令牌的相机
-> 仍会被放行并只记 WARN —— 现场该表目前为空，**等于鉴权对未配令牌的相机不生效**。
-> 「没报错」不等于「鉴权已生效」，交付前须确认 `cfg_camera_token` 已按相机逐台配置。
+> 仍会被放行并只记 WARN。★ **令牌严格模式已于 2026-12-11 用户拍板「当前忽略、不再提示」** ——
+> 现场 `cfg_camera_token` 为 0 行、39 台相机按兼容模式放行、心跳令牌 WARN 每相机 10 分钟一条，
+> **均属预期状态，勿再列为待办或优化项**。代码层鉴权已修复，不要再按旧记忆推动"逐台配令牌"。
 > 新增管理端点必须同改三处：`SecurityConfig` 路径规则、Controller `@PreAuthorize`、`verify.sh` 回归项。
 
 ### 告警体系（2026-12-08 起）
@@ -370,7 +372,7 @@ regenerate(ADMIN) / export。失败落 `DAILY_REPORT_FAILED` 告警，成功自�
 - **铁律**：新增告警先问「被监控对象不说话时谁来报」。判定依赖对象自身上报的（心跳、上传），必须配服务端独立巡检；告警写库吞 `DataAccessException` 只记 WARN，必须另落本地文件/journal。
 - **阈值真源**：`sys_alert_rule`（`09_alert_rules.sql` 初始化），yml 里的旧值仅兜底。现场改阈值走异常中心规则面板，不改代码。静默期事件照常入库，`is_silenced=1`，列表显示「静默中」。
 - **已接 P0**：心跳离线（5 分钟，扫 `camera_status`）、数据断流（同时段基线 10%，样本 < 30 不判）、未建档设备（1 小时被拒 3 次）、令牌缺失（每日汇总）。失败率巡检阈值也已改为读规则表。
-- 新增 SQL 补丁必须同步 `build-release.sh` 的 `REQUIRED_SQL`（**2026-12-12 实测：01→19 共 19 份**，`sql/deploy/` 下实际文件数也是 19；此前文档写的"01→12 共 12 份"已过时）；新增配置键必须同步 `installer/templates/application.yml`。
+- 新增 SQL 补丁必须同步 `build-release.sh` 的 `REQUIRED_SQL`（**2026-12-14 实测：01→21 共 21 份**，`sql/deploy/` 下实际文件数也是 21；此前文档写的"01→12 共 12 份""01→19 共 19 份"均已过时）；新增配置键必须同步 `installer/templates/application.yml`。
 
 ## 前端架构
 
@@ -384,9 +386,10 @@ regenerate(ADMIN) / export。失败落 `DAILY_REPORT_FAILED` 告警，成功自�
 | 样式真源 | `styles/tokens.css` + `styles/chart-palette.js` | CSS 变量 / ECharts 常量的唯一来源 | — |
 | HTTP | `src/api/*.js` | 只拼路径与参数，不写业务判断 | — |
 
-`composables/` 现有 4 个，全部来自日报页拆分（`DailyReportView.vue` 1074 → 567 行，模板与逻辑一行未改）：
+`composables/` 现有 5 个：4 个来自日报页拆分（`DailyReportView.vue` 1074 → 567 行，模板与逻辑一行未改）——
 `useDailyReport`（285，范围/月历/当日维度/取数）、`useDailyReportCells`（95，KPI/分档/环比派生）、
-`useDailyReportActions`（89，补算 + 导出，写操作单独放）、`useDailyReportFilters`（88，筛选候选 + 心跳趋势）。
+`useDailyReportActions`（89，补算 + 导出，写操作单独放）、`useDailyReportFilters`（88，筛选候选 + 心跳趋势）；
+另 1 个 `usePageTitle.js`（统一页标题）。数量只写区间趋势，别写死。
 
 **拆不拆 composable 的判定标准：能不能脱离组件单独写单测。** 里面一旦出现 `ref<HTMLElement>` 或
 `el.value.xxx`，说明它依赖 DOM，该留在视图里。拆分时最容易犯的错是把某个函数只搬进 composable 内部作用域、
@@ -411,10 +414,12 @@ regenerate(ADMIN) / export。失败落 `DAILY_REPORT_FAILED` 告警，成功自�
 是给老链接兜底的，**不代表对应页面可用**：它们指向的历史页面 `.vue`（`FactoryList`/`LineList`/`WorkstationList`/
 `CompanyList`/`BrandList`/`UserList`/`DefectTypeList`/`HolidayConfig`）**已全部删除**，别照桩去找文件、更别恢复。
 
-2026-12-12 实测：`views/` 下 **23** 个 `.vue`，路由引用 **20** 个；剩下 3 个里 2 个是 `ConfigView` 的子组件
-（`system/config/ConfigImportDialog.vue`、`system/config/PageTabConfig.vue`），**真孤立页面只剩
-`system/OperationLog.vue` 1 个**。上一版文档记的 6 个孤立页面（`DefectTrend`/`LineDashboard`/
-`ProductShiftYield`/`StatsOverview`/`SystemSettings`/`OperationLog`）已按规范 N4 清掉 5 个。
+2026-12-14 实测：`views/` 下约 **30** 个 `.vue`，路由引用约 **20** 个；非路由引用的主要是
+报表中心的 8 个 tab 子组件（`views/report/tabs/*.vue`，由 `views/report/ReportCenterView.vue` 内嵌）、
+`ConfigView` 的 2 个子组件（`system/config/ConfigImportDialog.vue`、`system/config/PageTabConfig.vue`），
+以及**唯一真孤立页面 `system/OperationLog.vue`**。上一版文档记的 6 个孤立页面（`DefectTrend`/
+`LineDashboard`/`ProductShiftYield`/`StatsOverview`/`SystemSettings`/`OperationLog`）已按规范 N4 清掉 5 个。
+数量只写区间趋势，别写死 —— 每轮重构都会动它。
 
 `vite.config.js` 里 element-plus 的 alias **必须精确匹配到 `node_modules/element-plus/lib/index.js`**（CJS 完整入口），配合 `optimizeDeps.include`；配错则 `ElMessage` / `ElMessageBox` 解析成 `undefined`，构建不报错、运行全站弹窗静默失效（表现为"点删除没反应"）。`elementPlusGuard()` 插件就是把这个坑提前到构建期。
 
@@ -437,6 +442,8 @@ regenerate(ADMIN) / export。失败落 `DAILY_REPORT_FAILED` 告警，成功自�
 | 授权相关 | `shared/license/`（签发与校验）+ `system/api/LicenseController` + 前端 `system/LicenseView.vue`；授权**文件**路径必须落在 `${app.home}/data/` 下且应用用户可写 |
 | 统计页 / 看板 | `analytics/api/LineAnalyticsController` + `analytics/infra/repository/LineAnalyticsQueryRepository` + 前端 `views/stats/LineAnalyticsView.vue`；**9 个数据块**（KPI/趋势/排行/工位/相机/透视/严重度/热力图/班次）同源，改一处要确认其余没串源。查询编排已下沉 `analytics/app/LineAnalyticsQueryService`（Controller 2354 → 1027 行），改 SQL 先看 Service |
 | 统计对比 Tab | `analytics/api/StatsCompareController`（参数校验 + 多指标投影）+ `analytics/infra/repository/StatsCompareRepository`（时间桶生成、`maxBuckets` 粒度上限、聚合表快照）+ 前端 `views/stats/StatsCompareView.vue`。三条口径别搞反：**合并 = 按对象叠加求和**、**单独 = 同轴并排不叠加**、**比率类永不叠加**（合并比率的正确算法是 Σ分子÷Σ分母，归汇总卡，图上叠不出来）。时间维度的六个按钮永不置灰，点哪个就把区间重置成它的默认跨度（见 `DEFAULT_SPAN`），跨度过 400 天由 `normalizeRange()` 自愈 |
+| 报表中心（2026-12-12） | 后端 `analytics/report/`（`ReportCenterController` + `ReportCenterRepository` + `ReportSnapshotRepository` + `ReportSnapshotTask`），DDL 见 `20_report_center.sql`（4 张表 + 「已锁快照不可变」BEFORE UPDATE 触发器）；前端 `views/report/ReportCenterView.vue` + `views/report/tabs/` 下 8 个 tab（`overview/daily/monthly/line/station/defect/compare/gov`）。**锁版快照不可改**，改报表口径只影响新生成的快照；页签显隐走 `21_report_center_tab.sql`（`is_visible=0`，不删行） |
+| 页面页签显隐（2026-12-11） | 表 `sys_page_tab`（`14_page_tab.sql`，另 `18_stats_compare_tab.sql` / `21_report_center_tab.sql` 插入新页签），后端 `system/api/PageTabController`（`GET /api/v1/system/page-tabs`、`PUT /{tabKey}` 仅 ADMIN）+ `system/infra/repository/PageTabRepository`（启动期挂 `SchemaInitializer`）；前端 `utils/page-tabs.js`（图标白名单）/ `api/page-tab.js` / `utils/page-tab-admin.js` / `views/system/config/PageTabConfig.vue` + `stores/user.js`。**改库后须重新登录才生效**（登录时拉一次并缓存到 `localStorage`）；隐藏用 `is_visible=0` 别 DELETE（重启按种子补回）；`icon_key` 只认白名单，绝不拼进 HTML（存储型 XSS）。表空回退前端 `DEFAULT_PAGE_TABS`（现 7 个：产线总览/相机在线/图片记录/报表中心/异常告警/系统运行/授权管理），全隐藏才是真空；后端 `seed()` 种子也是 7 个但构成不同，两侧刻意解耦。详见速查 §32 / 运维手册 §11 |
 
 ## 改代码前必须知道的纪律
 
@@ -524,7 +531,7 @@ Element Plus 的 value 绑定与 password 类型输入静默失效）。
 | `docs/交付件体系与端到端交付流程.md` | 立项、发版、验收时：阶段门禁 S0～S8、RACI、命令序列、DoD、10 个模板 |
 | `docs/待拍板事项澄清与推荐方案.md` | **决策单**（12 项待拍板）：证据 / 选项 / 推荐 / 执行批次。要拍板或理解"为什么这样设计"时看它 |
 | `docs/需求PRD.md` | **全项目需求总纲**：功能需求 10 域 130 条、数据口径与指标公式、非功能指标、**需求→实现→验证追溯矩阵**、明确不做与遗留待办。想知道"这系统要什么、做到哪一步"看它 |
-| `docs/踩坑速查.md` | **改任何东西之前**；**28 节**真实事故与根因（逐节累加，编号只增不改；§27 = H1–H4 高危修复四坑，§28 = 逻辑删产线撞唯一键复活） |
+| `docs/踩坑速查.md` | **改任何东西之前**；**39 节**真实事故与根因（逐节累加，编号只增不改；§27 = H1–H4 高危修复四坑，§28 = 逻辑删产线撞唯一键复活；§29–§39 覆盖告警自检自报、加载慢排查、页签配置化、告警解除唯一键、统计对比、心跳裁剪、字段双语义等近期事故） |
 | `docs/架构说明.md` | 分层规则、依赖铁律、关键机制（本文件 §后端架构 的精简版来源） |
 | `docs/部署与运维手册.md` | 安装、增量/全量升级、备份恢复、故障排查 |
 | `docs/相机设备接口协议.md` | 改设备端接口 / 鉴权；§8.3 记着三个缺口，**其中缺口 1（图片上传鉴权）已于 2026-12-12 核实为已修复**，缺口 2/3 仍在 |
