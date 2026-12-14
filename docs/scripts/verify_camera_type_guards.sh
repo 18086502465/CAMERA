@@ -45,6 +45,21 @@ echo "基线：defect_image_file 全部=${BASE_ALL}，真实相机=${BASE_REAL}"
 cleanup_test_data() {
   SQL "DELETE FROM defect_image_file WHERE camera_id='${TEST_CODE}';"
   SQL "DELETE FROM defect_image_box b JOIN defect_image_file f ON f.image_id=b.image_id WHERE f.camera_id='${TEST_CODE}';"
+  # 2026-12-13 二次扩展：清理造出的上报数据
+  SQL "DELETE FROM fact_camera_heartbeat WHERE camera_code='${TEST_CODE}';"
+  SQL "DELETE FROM defect_image_upload_log WHERE camera_id='${TEST_CODE}';"
+  SQL "DELETE FROM sys_exception_event WHERE source_key='camera:${TEST_CODE}';"
+}
+
+# 2026-12-13 二次扩展：造 TEST 相机的上报数据（时间设为 2 天前，超出保留窗口）
+seed_report_data() {
+  SQLX "INSERT INTO fact_camera_heartbeat(camera_id, camera_code, report_time, camera_status, recognize_count, correct_count, abnormal_count)
+        VALUES(999999,'${TEST_CODE}', DATE_SUB(NOW(), INTERVAL 48 HOUR), 1, 100, 95, 5);" >/dev/null
+  SQLX "INSERT INTO defect_image_upload_log(camera_id, file_name, upload_time, status)
+        VALUES('${TEST_CODE}','zztest_upload.jpg', DATE_SUB(NOW(), INTERVAL 48 HOUR),'SUCCESS');" >/dev/null
+  SQLX "INSERT INTO sys_exception_event(category, event_type, severity, source_key, first_seen_at, last_seen_at, title, message, camera_code)
+        VALUES('CAMERA','ZZTEST_VERIFY','WARNING','camera:${TEST_CODE}', DATE_SUB(NOW(), INTERVAL 48 HOUR),
+               DATE_SUB(NOW(), INTERVAL 48 HOUR),'ZZTEST 验证事件','验证用','${TEST_CODE}');" >/dev/null
 }
 restore() {
   SQL "UPDATE dim_camera SET camera_type='REAL' WHERE camera_code IN ('DA8119489','DA4733319');"
@@ -121,6 +136,62 @@ RC=$?
 AFTER=$(SQL "SELECT COUNT(*) FROM defect_image_file")
 if [[ "$RC" == "4" ]]; then ok "退出码 4（超阈值而中止）"; else bad "退出码 $RC —— 期望 4"; fi
 if [[ "$AFTER" == "$BEFORE" ]]; then ok "数据未被删除（${BEFORE}）"; else bad "数据发生变化：${BEFORE} → ${AFTER}"; fi
+cleanup_test_data
+echo
+
+echo "--- 2026-12-13 二次扩展：TEST 上报数据被清理 + 统计表不变 ---"
+# 基线：REAL 心跳/流水行数、agg 表总行数（验证「不做统计处理」）
+AGG_BEFORE=$(SQL "SELECT COUNT(*) FROM agg_stats_quality_30m;")
+REAL_HB_BEFORE=$(SQL "SELECT COUNT(*) FROM fact_camera_heartbeat WHERE IFNULL(camera_code,'') IN ('DA8119489','DA4733319');")
+REAL_LOG_BEFORE=$(SQL "SELECT COUNT(*) FROM defect_image_upload_log WHERE IFNULL(camera_id,'') IN ('DA8119489','DA4733319');")
+cleanup_test_data
+seed_report_data
+SEEDED_HB=$(SQL "SELECT COUNT(*) FROM fact_camera_heartbeat WHERE camera_code='${TEST_CODE}';")
+SEEDED_LOG=$(SQL "SELECT COUNT(*) FROM defect_image_upload_log WHERE camera_id='${TEST_CODE}';")
+SEEDED_EV=$(SQL "SELECT COUNT(*) FROM sys_exception_event WHERE source_key='camera:${TEST_CODE}';")
+if [[ "$SEEDED_HB" == "1" && "$SEEDED_LOG" == "1" && "$SEEDED_EV" == "1" ]]; then
+  ok "已造 TEST 上报数据：心跳=${SEEDED_HB} 流水=${SEEDED_LOG} 事件=${SEEDED_EV}"
+else
+  bad "造数据失败：心跳=${SEEDED_HB} 流水=${SEEDED_LOG} 事件=${SEEDED_EV}"
+fi
+TEST_KEEP_HOURS=1 TEST_EVENT_KEEP_HOURS=24 "$SCRIPT"
+RC=$?
+AFTER_HB=$(SQL "SELECT COUNT(*) FROM fact_camera_heartbeat WHERE camera_code='${TEST_CODE}';")
+AFTER_LOG=$(SQL "SELECT COUNT(*) FROM defect_image_upload_log WHERE camera_id='${TEST_CODE}';")
+AFTER_EV=$(SQL "SELECT COUNT(*) FROM sys_exception_event WHERE source_key='camera:${TEST_CODE}';")
+REAL_HB_AFTER=$(SQL "SELECT COUNT(*) FROM fact_camera_heartbeat WHERE IFNULL(camera_code,'') IN ('DA8119489','DA4733319');")
+REAL_LOG_AFTER=$(SQL "SELECT COUNT(*) FROM defect_image_upload_log WHERE IFNULL(camera_id,'') IN ('DA8119489','DA4733319');")
+AGG_AFTER=$(SQL "SELECT COUNT(*) FROM agg_stats_quality_30m;")
+if [[ "$RC" == "0" ]]; then ok "退出码 0（正常执行）"; else bad "退出码 $RC —— 期望 0"; fi
+if [[ "$AFTER_HB" == "0" && "$AFTER_LOG" == "0" && "$AFTER_EV" == "0" ]]; then
+  ok "TEST 上报数据已清理：心跳=${AFTER_HB} 流水=${AFTER_LOG} 事件=${AFTER_EV}"
+else
+  bad "TEST 上报数据未清理干净：心跳=${AFTER_HB} 流水=${AFTER_LOG} 事件=${AFTER_EV}"
+fi
+if [[ "$REAL_HB_AFTER" -ge "$REAL_HB_BEFORE" && "$REAL_LOG_AFTER" -ge "$REAL_LOG_BEFORE" ]]; then
+  ok "REAL 心跳/流水未减少（hb ${REAL_HB_BEFORE}->${REAL_HB_AFTER}, log ${REAL_LOG_BEFORE}->${REAL_LOG_AFTER}）"
+else
+  bad "REAL 心跳/流水被误删（hb ${REAL_HB_BEFORE}->${REAL_HB_AFTER}, log ${REAL_LOG_BEFORE}->${REAL_LOG_AFTER}）"
+fi
+if [[ "$AGG_AFTER" == "$AGG_BEFORE" ]]; then
+  ok "统计聚合表未被改动（${AGG_BEFORE} → ${AGG_AFTER}，符合「不做统计处理」）"
+else
+  bad "统计聚合表发生变化（${AGG_BEFORE} → ${AGG_AFTER}）—— 违反「不做统计处理」约束"
+fi
+cleanup_test_data
+echo
+
+echo "--- 总开关：CLEAN_TEST_REPORT_DATA=0 回退到只清图片 ---"
+cleanup_test_data
+seed_report_data
+CLEAN_TEST_REPORT_DATA=0 "$SCRIPT"
+RC=$?
+KEEP_HB=$(SQL "SELECT COUNT(*) FROM fact_camera_heartbeat WHERE camera_code='${TEST_CODE}';")
+if [[ "$RC" == "0" && "$KEEP_HB" == "1" ]]; then
+  ok "总开关生效：关闭后 TEST 心跳保留（${KEEP_HB} 条）"
+else
+  bad "总开关失效：退出码 $RC，心跳剩 ${KEEP_HB} 条（期望 1）"
+fi
 cleanup_test_data
 echo
 
