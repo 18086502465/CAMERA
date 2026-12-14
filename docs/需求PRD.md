@@ -543,7 +543,7 @@ C（批量上报）是冻结契约、D（单图上传）是调试端点 —— *
 
 | 编号 | 遗留 | 规模 | 说明 |
 |---|---|---|---|
-| TODO-09 | 裸 `Map<String,Object>` 返回 | **56 处** | 约定「新增一律 DTO + 改哪个动哪个」；字段名与前端取值必须**逐字一致** |
+| TODO-09 | 裸 `Map<String,Object>` 返回 | **99 处**（2026-12-14 实测；旧记 56） | 约定「新增一律 DTO + 改哪个动哪个」；字段名与前端取值必须**逐字一致**。权威口径见 `规范-响应契约.md` §1，复现 `grep -rhE "ResultVO<Map" fact-product/src/main/java --include=*.java \| wc -l` |
 | TODO-10 | 前端散落硬编码色值 | **470 处** | 收敛到 `tokens.css` 的 `--color-*`（现 25 个变量）；`<script>` 里是 ECharts 配置，**画布不解析 `var()`** → 只能改 `<style>` 块 |
 | TODO-11 | 跨域直接注入 infra（Repository/Mapper） | **13 处** | ArchUnit `FROZEN_CROSS_DOMAIN` 冻结，**只许清零不许新增** |
 | TODO-12 | `fastjson 1.2.83` | 1 处依赖 | 历史 CVE，用量小，建议换 Jackson |
