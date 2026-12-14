@@ -533,10 +533,10 @@ C（批量上报）是冻结契约、D（单图上传）是调试端点 —— *
 | ~~TODO-01~~ | ~~severity 筛选只作用于排行/透视/严重度分布~~ **已闭环（11-23）** | 现场 severity 实测全为 HIGH（24,209 行），全局化无信息增益；已通过 `ignoredFilters=["severity(部分)"]` + `ignoredFilterMessage` 如实告知用户 | **维持现状**：部分生效 + 诚实上报，不再改 KPI。见 `待拍板事项澄清与推荐方案.md` #8 | 11-17 评审 → 11-23 关单 |
 | ~~TODO-02~~ | ~~`cameraRanking` / `defectRanking` 均 `LIMIT 20`~~ **已执行（11-23）** | 现场实测 37 种缺陷类型被截 17 种；快聚合路径放开全量、SQL 路径改 30、前端条形图加滚动 | 见 `待拍板事项澄清与推荐方案.md` #9 | 11-17 评审 → 11-23 处理 |
 | TODO-03 | 页面内 `productId` 筛选在图片通道不生效 | 已有「不生效」角标 + `ignoredFilters` 提示，**保留现状**（物理上无法支持） | 保持 | 11-17 评审 |
-| TODO-04 | **清理任务无心跳表** | 任务是否执行只能靠日志判断，**静默停摆无法主动告警** | 加任务心跳表 + 超时告警 | README 已知限制 |
+| ~~TODO-04~~ | ~~**清理任务无心跳表**~~ **已闭环（12-14 核查）** | 任务心跳机制已落地：`TaskHeartbeatPort`/`TaskHeartbeatRepository`/`TaskStaleWatchTask`，SQL `10_task_heartbeat.sql` | 维持现状 | 11-12 评审 → 12-14 代码实证关单 |
 | TODO-05 | 日报**推送通道**（企微/邮件）未接 | 结论仍要人登录点开（背景缺口 1 未闭环） | 待验证内容后接 | 日报 PRD D4 |
-| TODO-06 | **异常闭环**（责任人/跟进）未做 | 背景缺口 2 未闭环 | 下一期立项 | 日报 PRD §一 |
-| TODO-07 | `X-Image-Count` 预检头在 `fact-product/src/main/resources/application.yml` 注释提及但**代码未实现** | 设备端若依赖它会静默失效 | 实现或从注释移除 | 设备接口文档 §8.3 |
+| TODO-06 | **异常闭环**（责任人/跟进）未做 | 背景缺口 2 未闭环；认领端点 `acknowledge` 已落地，指派责任人+期限+闭环率统计仍未做 | 下一期立项 | 日报 PRD §一 |
+| ~~TODO-07~~ | ~~`X-Image-Count` 预检头代码未实现~~ **已实现（12-14 核查）** | `DefectImageUploadLimitConfig.java:61` 已实现请求头校验（超量前快速拒绝）；`application.yml:238` 为设备侧建议说明 | 维持现状 | 设备接口文档 §8.3 → 12-14 代码实证关单 |
 | TODO-08 | PRD 放在 `docs/archive/`（按约定 archive=历史稿非规范），但它是**在建**依据；且 PRD §8 列 4 个端点、§13.4 列 6 个（缺 `calendar`/`breakdown`） | 文档位置与内部一致性 | 移出 archive 或明确标注"在建" | 本轮发现 |
 
 ### 7.2 ⚪ 技术债（P6，不影响交付）
@@ -546,8 +546,8 @@ C（批量上报）是冻结契约、D（单图上传）是调试端点 —— *
 | TODO-09 | 裸 `Map<String,Object>` 返回 | **99 处**（2026-12-14 实测；旧记 56） | 约定「新增一律 DTO + 改哪个动哪个」；字段名与前端取值必须**逐字一致**。权威口径见 `规范-响应契约.md` §1，复现 `grep -rhE "ResultVO<Map" fact-product/src/main/java --include=*.java \| wc -l` |
 | TODO-10 | 前端散落硬编码色值 | **470 处** | 收敛到 `tokens.css` 的 `--color-*`（现 25 个变量）；`<script>` 里是 ECharts 配置，**画布不解析 `var()`** → 只能改 `<style>` 块 |
 | TODO-11 | 跨域直接注入 infra（Repository/Mapper） | **13 处** | ArchUnit `FROZEN_CROSS_DOMAIN` 冻结，**只许清零不许新增** |
-| TODO-12 | `fastjson 1.2.83` | 1 处依赖 | 历史 CVE，用量小，建议换 Jackson |
-| TODO-13 | `installer/linux/scripts/init-database.sh` 未纳入 `sql/deploy/07_daily_report.sql` | 1 步 | 全新建库不跑 07，靠应用启动期 `SchemaInitializer` 幂等补建 —— **能用**，但与「05 必须进全新库流程」的先例不一致 |
+| ~~TODO-12~~ | ~~`fastjson 1.2.83`~~ **已移除（11-06 SEC-05）** | `fact-product/pom.xml:96` 已删依赖，全仓零引用；注释保留"将来如需 JSON 统一用 Jackson" | 维持现状 | 11-12 评审 → 12-14 代码实证关单 |
+| ~~TODO-13~~ | ~~`init-database.sh` 未纳入 `07_daily_report.sql`~~ **已闭环（12-14）** | 1 步 | `init-database.sh` SCRIPTS 数组已加入 `07_daily_report:日报快照表与厂级视图`（01→05→07），07 的 `CREATE TABLE IF NOT EXISTS`/`CREATE OR REPLACE VIEW` 幂等；`SchemaInitializer.ensureTable()` 仍作兜底。verify.sh"建库脚本"文案同步 |
 
 ### 7.2.1 评审识别出的结构性技术债（P2/P3，2026-11-12 评审清单）
 
@@ -555,14 +555,14 @@ C（批量上报）是冻结契约、D（单图上传）是调试端点 —— *
 
 | 编号 | 遗留 | 位置 | 影响 |
 |---|---|---|---|
-| TODO-14 | **纯死代码**：DDD P5 搬迁后 Service 侧残留的 SQL 拼装/RowMapper（约 190 行）无任何调用方 | `defect/app/DefectImageServiceImpl.java:720-912` | 两处同步修改必然分叉；**最划算的一处清理** |
+| ~~TODO-14~~ | ~~Service 侧残留 SQL 拼装/RowMapper 约190行无调用方~~ **已清理（12-14 核查）** | `defect/app/DefectImageServiceImpl.java` 720-912 现为活跃的 `validateImageFile`/`classifyUploadFailure`/`saveFile`/`reportImageException` 等上传校验与告警逻辑；无 `RowMapper`/`buildWhere` 残留 | —（12-14 代码实证关单） |
 | TODO-15 | 三个私有方法与已拼好的 `where`/`params` 全无使用 | `analytics/api/LineAnalyticsController.java`（多处） | 同上 |
 | TODO-16 | **单类超 900 行**，Controller 同时承担建表调度、XLSX 导出、缓存、`@Scheduled` 编排 | `LineAnalyticsController`(1543 行)、`StatsController`(900)、`DefectImageRepository`(1108)、`DefectImageServiceImpl`(1106) | 改一处要通读全类 |
 | TODO-17 | **8 处空 catch**（`catch (Exception ignored) {}` 完全无日志） | `LineAnalyticsController`、`StatsController`、`InspectionUploadServiceImpl`、`InspectionUploadRepository`、`SystemSettingsRepository`、`AnalyticsAggregationRepository` | 异常被吞 → 现场看到"数据不对"却查不到原因 |
 | TODO-18 | `@Transactional` 标在 Controller 方法上（含"先查重再更新"） | `FinalConfigController` 等 10 处 | 下沉 Service；先查后改存在 TOCTOU |
-| TODO-19 | 直接 `updateById`/`insert` 请求体映射的实体，客户端可写 `last_heartbeat_at`/`total_count` | `analytics/api/CameraDashboardController` | 改 DTO 白名单字段 |
+| ~~TODO-19~~ | ~~客户端可写 `last_heartbeat_at`/`total_count`~~ **已防护（12-14 核查）** | `analytics/api/CameraDashboardController` | `stripRuntimeFields()` 白名单：写请求先把 16 个运行态字段置 null，借 `updateById` 的 `FieldStrategy.NOT_NULL` 跳过这些列 |
 | TODO-20 | 审计 IP 直接采信 `X-Forwarded-For`，与 `ClientIpResolver`「默认不信 XFF」相反 | `iam/.../OperationLogAspect` | 复用 `ClientIpResolver` |
-| TODO-21 | `SUM(ok)/SUM(total)` 两端 BIGINT → **整数除法**把 `yield_rate` 恒写 0 | `AnalyticsAggregationRepository`、`InspectionUploadRepository` | 改 `* 1.0` 或 `CAST AS DECIMAL` |
+| ~~TODO-21~~ | ~~整数除法把 `yield_rate` 恒写 0~~ **判为误判（12-14 核查）** | `AnalyticsAggregationRepository`、`InspectionUploadRepository` | MySQL `/` 对整数返回 DECIMAL（非 Java 整数除法），且目标列 `yield_rate DECIMAL(10,6)`，实测良率能正常落值；勿再按"恒0"整改 |
 | TODO-22 | 硬编码散点（班次 8/20、`companyId=1`、保留期 30/3/6 月、良率 97、`expiresIn=86400`） | 多处 | 现场调整需改代码重发版；班次逻辑与 `ShiftCalculator` 口径各写一遍 → 抽常量/配置项 |
 
 > ⚠️ 上述多数已在后续轮次部分处理（如 `fastjson` 已移除、`global.css` 死文件已处理、记忆失真已修）。
