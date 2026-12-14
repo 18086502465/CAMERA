@@ -11,9 +11,13 @@
 #   1. 库名带连字符，必须用反引号包起来：CREATE DATABASE `wms-new`
 #      —— 在 bash 里反引号是「命令替换」，必须用单引号包住整条 SQL，
 #         或写 \` 转义，否则会被当成命令执行（报 command not found）。
-#   2. 必须按 01 → 02 → 03 → 04 → 05 顺序执行，不可跳步。
+#   2. 必须按 01 → 02 → 03 → 04 → 05 → 07 顺序执行，不可跳步。
 #      05 给两张相机表加 camera_type 列（幂等），漏跑则清理脚本查不到
 #      "哪些相机不能删"，保护集恒为空 → 每小时清理直接中止并告警。
+#      07 建日报快照表 fact_daily_line_report + 厂级视图（均为 IF NOT EXISTS /
+#      CREATE OR REPLACE，幂等），漏跑则由应用启动期 SchemaInitializer 补建，
+#      但纳入建库序列后全新库一步到位（与 05 同一先例）。
+#      06/08→21 是存量库升级的幂等补丁，不在全新库建库序列内（见 build-release.sh REQUIRED_SQL）。
 #   3. 用 `mysql < file` 直接重定向导入，中文不会乱码
 #      （bash 重定向是字节流，不做编码转换；Windows PowerShell 的管道会按 GBK 重编码）。
 #   4. 02 会 DROP 并重建 21 张表 —— 只适用于空库。
@@ -36,7 +40,7 @@ while [[ $# -gt 0 ]]; do
     --password) MYSQL_PASSWORD="$2"; shift 2 ;;
     --sql-dir) SQL_DIR="$2"; shift 2 ;;
     --force) FORCE_REINIT=true; shift ;;
-    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
     *) echo "未知参数：$1" >&2; exit 1 ;;
   esac
 done
@@ -75,7 +79,7 @@ if [[ "$EXISTING_TABLES" -gt 0 ]]; then
   if [[ "$FORCE_REINIT" != "true" ]]; then
     die "数据库 ${DATABASE} 已有 ${EXISTING_TABLES} 张业务表。
   02_final_schema_p0.sql 会 DROP 并重建 21 张表，继续执行将丢数据。
-  确认要清空重建请加 --force；只是想升级存量库请用增量补丁（05/06）。"
+  确认要清空重建请加 --force；只是想升级存量库请用增量补丁（06→21）。"
   fi
   log "⚠ --force 已指定：将 DROP 重建 ${DATABASE} 中的 ${EXISTING_TABLES} 张业务表"
 fi
@@ -87,6 +91,7 @@ SCRIPTS=(
   "03_system_settings:系统设置"
   "04_align_entity_columns:实体类列对齐"
   "05_camera_type_migration:相机类型隔离（REAL/TEST）"
+  "07_daily_report:日报快照表与厂级视图"
 )
 
 for entry in "${SCRIPTS[@]}"; do

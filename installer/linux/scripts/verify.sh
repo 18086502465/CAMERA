@@ -127,11 +127,12 @@ echo "${C_HEAD}[2] 程序文件${C_OFF}"
   && check "参数配置" true "/etc/default/camera-detection" \
   || check "参数配置" false "缺失"
 
-# 现场 dist/sql 必需 6 份：01→05 建库 + 06 幂等索引补丁。
-# ★ 2026-11-23 修正：07_daily_report.sql 由应用启动 SchemaInitializer 幂等建表
-#   （见 CODEBUDDY.md / DailyReportRepository.ensureTable），**不纳入 init-database.sh，
-#   也不随现场 dist/sql 下发**。此前按源码 sql/deploy 的 7 份校验现场，导致 44/45 假红。
-#   源码构建侧（build-release.sh REQUIRED_SQL）仍校验 7 份——那是打包真源，两处口径不同是有意的。
+# 现场 dist/sql 最低必需 6 份：01→05 建库 + 06 幂等索引补丁。
+# ★ 2026-11-23 修正：此前按源码 sql/deploy 的份数校验现场导致 44/45 假红，
+#   改为只校验「最低必需集」——只查这些文件在不在，不数总数（现场 build-release.sh
+#   会把 21 份全打进 dist/sql，多出来的幂等补丁不影响本项）。
+# ★ 2026-12-14：07_daily_report.sql 已纳入 init-database.sh 全新库序列（01→05→07），
+#   但现场存量库靠应用启动 SchemaInitializer 幂等补建，故 07 不列为现场「必需」项。
 required_sql="01_init_schema_nodb.sql 02_final_schema_p0.sql 03_system_settings.sql 04_align_entity_columns.sql 05_camera_type_migration.sql 06_index_tuning.sql"
 missing_sql=""
 for _f in $required_sql; do
@@ -139,7 +140,7 @@ for _f in $required_sql; do
 done
 sql_count=$(find "${INSTALL_DIR}/sql" -name "*.sql" 2>/dev/null | wc -l | tr -d ' ')
 if [[ -z "$missing_sql" ]]; then
-  check "建库脚本" true "${sql_count} 个（01→06 齐全；07 日报快照由应用启动建）"
+  check "建库脚本" true "${sql_count} 个（最低必需 01→06 齐全；07 已入全新库序列，存量库由应用启动补建）"
 else
   check "建库脚本" false "缺少:${missing_sql}（现场应有 01→06 共 6 个，找到 ${sql_count} 个）"
 fi
@@ -357,6 +358,45 @@ elif [[ -d "$CRON_DIR" ]]; then
   else
     check "cron 脚本路径" true "老布局：脚本路径存在且可执行（不校验统一布局）"
   fi
+fi
+
+# --- 3b-3. cron 调度完整性（2026-12-14，M3 现场对账）------------------------
+# 背景：历史事故「只改 install.sh 的 cron 模板、没重写现场已存在的 /etc/cron.d/*」，
+#       导致模板改了现场没变而全绿漏判（见 3b-2 注释）。3b-2 查的是"脚本路径是否
+#       指向统一布局"，本项补查"关键调度任务是否都在、调度点是否正确"——
+#       只报确定性的缺失（文件不存在 / 调度行缺失 / 明确指向废弃 /data），
+#       不比对随现场布局变化的路径值，避免误报。
+# ★ 三个 cron 由 install.sh 生成；老布局机器缺 cleanup-test-camera-images 属正常，
+#   故该项只要求前两个"清理+磁盘巡检"必备，TEST 清理若存在则校验调度点。
+CRON_SCHED_ISSUES=""
+# 1) 缺陷图片清理：应存在且含 "30 3 * * *"（每日 03:30）
+CLEAN_CRON="${CRON_FILE:-/etc/cron.d/cleanup-defect-images}"
+if [[ ! -f "$CLEAN_CRON" ]]; then
+  CRON_SCHED_ISSUES="${CRON_SCHED_ISSUES} cleanup-defect-images(缺失)"
+elif ! grep -qE '^[[:space:]]*30[[:space:]]+3[[:space:]]+\*[[:space:]]+\*[[:space:]]+\*' "$CLEAN_CRON" 2>/dev/null; then
+  CRON_SCHED_ISSUES="${CRON_SCHED_ISSUES} cleanup-defect-images(缺03:30调度)"
+fi
+# 2) 磁盘巡检：应存在且含 "*/30"（每 30 分钟）；废弃 /data 是已知事故点
+DISK_CRON="${CRON_DIR:-/etc/cron.d}/check-disk-usage"
+if [[ ! -f "$DISK_CRON" ]]; then
+  CRON_SCHED_ISSUES="${CRON_SCHED_ISSUES} check-disk-usage(缺失)"
+elif grep -qE 'CAPACITY_MOUNT=/data([^a-zA-Z0-9_]|$)' "$DISK_CRON" 2>/dev/null \
+     && ! grep -qE 'CAPACITY_MOUNT=/main' "$DISK_CRON" 2>/dev/null; then
+  CRON_SCHED_ISSUES="${CRON_SCHED_ISSUES} check-disk-usage(仍指向废弃/data)"
+elif ! grep -qE '^\*/30[[:space:]]' "$DISK_CRON" 2>/dev/null; then
+  CRON_SCHED_ISSUES="${CRON_SCHED_ISSUES} check-disk-usage(缺30分调度)"
+fi
+# 3) TEST 相机清理（统一布局才有）：若存在应含 "15 *"（每小时 :15）
+TEST_CRON="${CRON_DIR:-/etc/cron.d}/cleanup-test-camera-images"
+if [[ -f "$TEST_CRON" ]] \
+   && ! grep -qE '^[[:space:]]*15[[:space:]]+\*[[:space:]]' "$TEST_CRON" 2>/dev/null; then
+  CRON_SCHED_ISSUES="${CRON_SCHED_ISSUES} cleanup-test-camera-images(缺:15调度)"
+fi
+
+if [[ -n "$CRON_SCHED_ISSUES" ]]; then
+  check "cron 调度完整性" false "模板与现场漂移:${CRON_SCHED_ISSUES} —— 改 install.sh 后须同步重写现场 /etc/cron.d/*"
+else
+  check "cron 调度完整性" true "清理(03:30)/磁盘(*/30)/TEST(:15 若存在) 调度行齐全"
 fi
 
 # --- 3c. 备份新鲜度（v3 P0-4）------------------------------------------------

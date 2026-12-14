@@ -1,9 +1,10 @@
 -- =====================================================================
 -- 07_daily_report.sql —— 产线统计日报快照表（2026-11-17 新增）
 -- 幂等补丁：只对存量库追加。
--- ★ 本表目前**未纳入** init-database.sh 的建库序列（该脚本仍停在 01→05）；
---   全新建库时由应用启动期 SchemaInitializer → DailyReportRepository.ensureTable()
---   幂等补建，功能不受影响（不要照抄本注释里的"01→07"）。
+-- ★ 本补丁已于 2026-12-14 纳入 init-database.sh 全新库建库序列（01→05→07），
+--   全新库一步到位建出 fact_daily_line_report + 厂级视图；本文件 CREATE 均为幂等
+--   （IF NOT EXISTS / CREATE OR REPLACE），存量库重复执行亦安全。应用启动期
+--   SchemaInitializer → DailyReportRepository.ensureTable() 仍作兜底补建。
 --
 -- 口径（与 PRD docs/archive/PRD-产线统计日报-20261117.md 一致）：
 --   * 只统计 REAL 相机（camera_type='REAL' AND is_deleted=0），TEST 不进日报；
