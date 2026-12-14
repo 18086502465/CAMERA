@@ -128,7 +128,16 @@ mkdir -p "${BASE}" \
          "${DATA_BASE}/license" \
          "${DATA_BASE}/backup/db/full" "${DATA_BASE}/backup/db/binlog" "${DATA_BASE}/backup/db/logs" \
          "${LOG_BASE}" "${RUN_BASE}" "${BASE}/tmp" "${BASE}/backup"
-ok "布局：dist(程序) / data(数据) / logs / run / tmp / backup"
+# ★ 跨盘副本目录必须由安装脚本建（2026-12-14 评审修复）。
+#   此前这里没有 OFFSITE_BASE：变量定义了却从没创建过，于是全新机器上
+#   ① backup-database.sh 的 `if [[ -d $OFFSITE_DIR ]]` 整段静默跳过，
+#      "抗单盘故障"的副本从来不存在，日志里一个字都不提；
+#   ② systemd 备份 unit 的 ReadWritePaths=/var/backups/camera-detection 要求目录存在，
+#      缺失时 unit 直接启动失败 → 连本盘备份都不跑。
+#   现场之所以一直正常，是因为 2026-11-07 手工建过。/var 在系统盘，与 /main 分盘，
+#   这才是副本能抗盘故障的前提。
+mkdir -p "${OFFSITE_BASE}/db/full" "${OFFSITE_BASE}/db/binlog" "${OFFSITE_BASE}/images"
+ok "布局：dist(程序) / data(数据) / logs / run / tmp / backup / 跨盘副本(${OFFSITE_BASE})"
 
 # --- 3. 同步程序文件 --------------------------------------------------------
 log "同步程序文件"
@@ -159,6 +168,11 @@ fi
 
 chown -R "${SERVICE_USER}:${SERVICE_GROUP}" "$INSTALL_DIR"
 chown -R "${SERVICE_USER}:${SERVICE_GROUP}" "$WORK_DIR"
+# 跨盘副本目录：只改目录本身，不用 -R —— 存量现场的副本下已有数万张图片，
+# 递归 chown 纯属浪费时间；这些文件本来就归 cdsys。
+chown "${SERVICE_USER}:${SERVICE_GROUP}" \
+      "$OFFSITE_BASE" "$OFFSITE_BASE/db" "$OFFSITE_BASE/db/full" "$OFFSITE_BASE/db/binlog" "$OFFSITE_BASE/images" 2>/dev/null || true
+chmod 0755 "$OFFSITE_BASE" 2>/dev/null || true
 # 工作目录需可写；安装目录只需可读
 chmod -R u+rwX,g+rX,o+rX "$INSTALL_DIR"
 chmod -R u+rwX,g+rwX "$WORK_DIR"

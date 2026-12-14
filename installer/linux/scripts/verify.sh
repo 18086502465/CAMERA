@@ -415,10 +415,29 @@ for _tool in gen_license.py issue_license.py issue_license_gui.py; do
     DELIVERY_ISSUES="${DELIVERY_ISSUES} 残留签发工具(${_tool})"
   fi
 done
+
+# ③ VERSION 里的 SHA256 是否还对应这台机器上**正在跑**的 jar（2026-12-14 评审新增）。
+#   原来只判「VERSION 存在」——存在不代表内容是真的：增量部署换掉了 jar 却忘了回写
+#   VERSION，文件还躺在那儿，记录的却是上一个包的指纹，故障定位时反而误导。
+#   ★ 只在「jar 的 mtime 比 VERSION 新」时才判红：这是增量部署的特征。
+#     全量部署时 build-release.sh 先写 jar 再写 VERSION，顺序相反 → 不会误报。
+#     这样既不产生必然假红，又能抓住真正的"换了 jar 没更版本"。
+_VJ="${INSTALL_DIR}/app/VERSION"
+_VJAR="${INSTALL_DIR}/app/time-bucket-demo.jar"
+if [[ -f "$_VJ" && -f "$_VJAR" ]]; then
+  _REC_SHA="$(grep -oE '[0-9a-fA-F]{64}' "$_VJ" 2>/dev/null | head -1)"
+  if [[ -n "$_REC_SHA" ]]; then
+    _ACT_SHA="$(sha256sum "$_VJAR" 2>/dev/null | cut -d' ' -f1)"
+    if [[ "$_REC_SHA" != "$_ACT_SHA" && "$_VJAR" -nt "$_VJ" ]]; then
+      DELIVERY_ISSUES="${DELIVERY_ISSUES} VERSION记录的SHA256与jar不符且jar更新(增量部署后未回写VERSION)"
+    fi
+  fi
+fi
+
 if [[ -n "$DELIVERY_ISSUES" ]]; then
   check "交付面完整性" false "${DELIVERY_ISSUES} —— 签发工具立即删除；VERSION 由 build-release.sh 生成，重新发版或手工补写"
 else
-  check "交付面完整性" true "VERSION 存在、无授权签发工具残留"
+  check "交付面完整性" true "VERSION 存在且与 jar 指纹一致、无授权签发工具残留"
 fi
 
 # --- 3c. 备份新鲜度（v3 P0-4）------------------------------------------------

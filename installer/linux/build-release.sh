@@ -463,12 +463,16 @@ chmod 0644 "${STAGE_DIR}/systemd/"*.service "${STAGE_DIR}/systemd/"*.timer 2>/de
 #   脚本(.sh/.py)、systemd 单元(.service/.timer)、配置(config/*.yml)。
 #   2026-12-14 补：此前只查 .sh 与 .service，config/application.yml 与 .py 漏检——
 #   而 application.yml 会直接被 Spring 读取，值尾随 \r 属隐性故障。
+# ★ 检测方式：用 tr 去掉 \r 后比字节数，**不用 `grep -qU $'\r'`**。
+#   原因：`$'\r'` 依赖 ANSI-C quoting，在 sh/dash 或被层层引号包裹时可能展开为空，
+#   于是 `grep -q ''` 变成"匹配任意行"——门禁要么恒真要么恒假，属静默失效。
+#   tr 的方式是纯 coreutils，任何 POSIX shell 下行为一致。
 CRLF_FILES=""
 for f in "${STAGE_DIR}/scripts/"*.sh "${STAGE_DIR}/scripts/"*.py \
          "${STAGE_DIR}/config/"*.yml "${STAGE_DIR}/config/"*.env \
          "${STAGE_DIR}/systemd/"*.service "${STAGE_DIR}/systemd/"*.timer; do
   [[ -f "$f" ]] || continue
-  if grep -qU $'\r' "$f" 2>/dev/null; then
+  if [[ "$(tr -d '\r' < "$f" | wc -c)" -ne "$(wc -c < "$f")" ]]; then
     CRLF_FILES="${CRLF_FILES} $(basename "$f")"
   fi
 done
@@ -479,10 +483,63 @@ fi
 ok "脚本行尾检查通过（全部 LF）"
 
 # 文档：现场运维需要的手册随包发出（docs/archive 是历史评审稿，不进发布包）
+#
+# ⚠️ 待拍板（2026-12-14 评审）：`服务器授权设计.md` 是否继续下发。
+#   支持下发（2026-11-21 决策 C-8）：客户能自行核对到期日与相机数上限，减少扯皮。
+#   主张不下发：该文公开 `.lic` 构造（base64url(payload)+"."+base64url(hmacSha256)）
+#     与完整载荷字段表，并明写「不防逆向，反编译就能自行签发」——等于把绕过思路
+#     连同最后一道门槛交给客户，与 LIC-08「签发工具绝不进包」的尺度不一致。
+#   当前**维持原决策**（继续下发）；改动前先确认。
 for d in "部署与运维手册.md" "服务器文件布局.md" "使用说明.md" "踩坑速查.md" "配置项清单.md" "服务器授权设计.md"; do
   [[ -f "${ROOT_DIR}/docs/$d" ]] && cp "${ROOT_DIR}/docs/$d" "${STAGE_DIR}/docs/" || true
 done
 cp "${ROOT_DIR}/README.md" "${STAGE_DIR}/docs/" 2>/dev/null || true
+
+# --- ⑦c 交付物文本纯净度 + 明文口令门禁（2026-12-14 评审新增）----------------
+# 背景：本轮评审在**已下发到现场**的 dist/docs 里查出两类问题，都是脚本检查盲区：
+#  ① docs/配置项清单.md、docs/服务器文件布局.md 整文件 CRLF（274/314 个 CR）——
+#     上面的行尾检查只覆盖 scripts/systemd/config，docs 完全没查，于是运维在
+#     Linux 上 less 看到满屏 ^M、grep 行尾锚定全部失效。
+#  ② docs/部署与运维手册.md 含一个**真实 NUL 字节**（示例命令写了控制字符而不是
+#     字面量），整个 md 被 grep 判为 binary → 全文件内容检索失效。
+# 这两类都属「肉眼看不出来、现场才发现」，必须在打包时拦住。
+DOC_DIRTY=""
+for f in "${STAGE_DIR}/docs/"*.md; do
+  [[ -f "$f" ]] || continue
+  _size=$(wc -c < "$f")
+  _noseed=$(tr -d '\0' < "$f" | wc -c)
+  if [[ "$_size" -ne "$_noseed" ]]; then
+    DOC_DIRTY="${DOC_DIRTY} $(basename "$f")(含NUL字节)"
+  fi
+  if [[ "$(tr -d '\r' < "$f" | wc -c)" -ne "$_size" ]]; then
+    DOC_DIRTY="${DOC_DIRTY} $(basename "$f")(CRLF)"
+  fi
+done
+if [[ -n "$DOC_DIRTY" ]]; then
+  die "交付文档不干净：${DOC_DIRTY}
+     修复：CRLF 用 sed -i 's/\r\$//'；NUL 用 tr -d '\\0'（示例命令请写字面量 \\0 而不是真实控制符）"
+fi
+ok "交付文档检查通过（无 CRLF、无 NUL）"
+
+# --- ⑦d 明文口令门禁 --------------------------------------------------------
+# 2026-12-14 评审实证：README.md 的「默认账号」表格写过现场管理员口令，
+# 而本脚本会把 README.md 复制进 dist/docs/ 下发到客户机 —— 客户拿到包即拿到口令。
+# 已改为只写口令来源；这里加门禁防复发，覆盖「会下发到客户机」的全部文本。
+# 注意排除：「= ${VAR}」这类引用不算泄露；offline.env.example 只允许占位符。
+SECRET_HITS=""
+for f in "${STAGE_DIR}/docs/"*.md "${STAGE_DIR}/scripts/"*.sh \
+         "${STAGE_DIR}/scripts/"*.py "${STAGE_DIR}/config/"*.yml \
+         "${STAGE_DIR}/config/"*.env "${STAGE_DIR}/config/"*.example; do
+  [[ -f "$f" ]] || continue
+  _hit=$(grep -nE "CCshenda889|Pass@1234|admin123|(MYSQL_PASSWORD|ADMIN_PASSWORD|JWT_SECRET|LICENSE_SECRET|SUDO_PASSWORD)[[:space:]]*=[[:space:]]*[\"']?[A-Za-z0-9@#\$%^&*_-]{4,}" "$f" 2>/dev/null | grep -vE '=[[:space:]]*"?\$\{|=[[:space:]]*"?<|=[[:space:]]*""|=[[:space:]]*$' | head -3 || true)
+  [[ -n "$_hit" ]] && SECRET_HITS="${SECRET_HITS}
+  $(basename "$f"): ${_hit}"
+done
+if [[ -n "$SECRET_HITS" ]]; then
+  die "交付物含明文口令，禁止打包：${SECRET_HITS}
+     处理：文档里只写「口令见 /etc/default/camera-detection」；脚本里用 \${VAR} 引用。"
+fi
+ok "交付物明文口令门禁通过"
 
 # 目录结构与 Windows 版一致（安装脚本会创建，这里预置空目录）
 mkdir -p "${STAGE_DIR}/data/uploads/images" "${STAGE_DIR}/data/uploads/defect-images" "${STAGE_DIR}/logs"

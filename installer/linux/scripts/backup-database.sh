@@ -521,6 +521,24 @@ fi
 #   3. 副本侧自己做保留期清理，避免只增不减；
 #   4. 与源同设备时直接跳过同步并告警（同盘副本无意义）。
 #   仍然只是「跨盘」，不是「异机」：抗单盘故障，不抗整机/机房故障。
+# ★ 2026-12-14 评审修复：目录不存在时必须**自建**，不能静默跳过。
+#   原实现是 `if [[ -d "$OFFSITE_DIR" ]]`——目录不在就整段跳过，连一行日志都没有。
+#   而 install.sh 定义了 OFFSITE_BASE 却从没 mkdir 过它，于是全新部署的机器上
+#   跨盘副本**永远不会产生**，运维却以为"主备份 + 跨盘副本"都在。
+#   更糟的是 systemd unit 里有 `ReadWritePaths=/var/backups/camera-detection`，
+#   该目录缺失时 unit 直接起不来（备份任务整个不执行）。
+#   现在：自建 + 失败时 HIGH 告警（这是"本该有却没有"的保护，必须响）。
+OFFSITE_UNAVAILABLE=0
+if [[ ! -d "$OFFSITE_DIR" ]]; then
+  if mkdir -p "${OFFSITE_DIR}/full" "${OFFSITE_DIR}/binlog" 2>/dev/null; then
+    log "已创建跨盘副本目录 ${OFFSITE_DIR}"
+  else
+    OFFSITE_UNAVAILABLE=1
+    log "ERROR: 无法创建跨盘副本目录 ${OFFSITE_DIR} —— 本次只有本盘备份，不抗单盘故障"
+    alert "HIGH" "跨盘备份副本不可用" \
+          "无法创建 ${OFFSITE_DIR}（可能未挂载或权限不足）。当前只剩数据盘上的主备份，磁盘故障时会全部丢失。请检查该路径是否为独立挂载点且对运行账号可写。"
+  fi
+fi
 if [[ -d "$OFFSITE_DIR" ]]; then
   if same_device "$FULL_DIR" "$OFFSITE_DIR"; then
     log "WARN: 副本目录与备份源在同一文件系统（$(df --output=source "$OFFSITE_DIR" 2>/dev/null | tail -1)）—— 跳过本次同步，不抗单盘故障"
