@@ -339,7 +339,7 @@ C（批量上报）是冻结契约、D（单图上传）是调试端点 —— *
 | IAM-03 | 白名单精确 | 精确到方法+路径，**禁 `/**` 兜底**（历史上匿名就能改生产库）。新增端点同改 `SecurityConfig` / `@PreAuthorize` / `installer/linux/scripts/verify.sh` 三处 |
 | IAM-04 | 新前端路由进 SPA 白名单 | 漏了 → 刷新拿 401 JSON 而不是 index.html |
 | IAM-05 | 操作日志 | 记录写操作，保留 6 个月 |
-| IAM-06 | 默认账号 | `admin`（全新库 `123456` / 现场已改 `admin123`），投产前必须改 |
+| IAM-06 | 默认账号 | 账号 `admin`，口令由部署时生成并写入 `/etc/default/camera-detection` 的 `ADMIN_PASSWORD`（不入文档、不入仓库），投产前必须改 |
 
 
 ---

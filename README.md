@@ -139,12 +139,17 @@ sudo -S env VERIFY_PASSWORD='<管理员口令>' MYSQL_PASSWORD='<库口令>' \
 
 ## 默认账号
 
-| 账号 | 口令 |
+| 账号 | 口令来源 |
 |---|---|
-| `admin` | `123456`（全新部署库）/ `admin123`（现场机已改） |
+| `admin` | 由部署时生成，记录在服务器 `/etc/default/camera-detection`（640 root:root）的 `ADMIN_PASSWORD` |
 
-> ⚠️ 正式投产前必须修改管理员口令。当前口令记录在
-> `/etc/default/camera-detection`（权限 640 root），不入仓库。
+> ⚠️ 本文件随交付包下发到客户机，**任何口令都不得写在这里**。
+> 需要口令时在服务器上执行：`sudo grep ADMIN_PASSWORD /etc/default/camera-detection`。
+> 正式投产前必须修改管理员口令；改了也要同步该文件，否则 `verify.sh` 登录自检会失败。
+>
+> 历史教训（2026-12-14 评审）：此处曾明写现场口令，随 `build-release.sh` 复制进
+> `dist/docs/README.md`，等于把管理员口令交付给客户。现已改为只写来源，并在
+> `build-release.sh` 增加交付物明文口令扫描门禁，防止复发。
 
 ## 许可
 

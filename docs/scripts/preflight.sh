@@ -55,14 +55,19 @@ fi
 # 凭据泄漏扫描（只报命中文件名，不打印值）
 # ⚠️ 必须排除「定义扫描模式本身」的工具文件，否则 preflight.sh / sanitize_secrets.py / ci.yml
 #    因含有模式字面量而命中自己 —— 2026-11-23 首跑实测踩到。
+# ★ 2026-12-14 评审补：原先只扫 CCshenda889 / Pass@1234 两条 SSH/系统口令，
+#   漏掉了应用侧的管理员口令。结果 README 里明写着现场 admin 口令却一路通过，
+#   还随 build-release.sh 复制进了客户交付包 dist/docs/README.md。
+#   应用口令同属凭据，一并纳入；同时补 build-release.sh 作为交付前最后一道。
 head_line "①b 凭据扫描"
-CRED_HITS="$(git grep -l -E 'CCshenda889|Pass@1234' -- \
+CRED_HITS="$(git grep -l -E 'CCshenda889|Pass@1234|admin123' -- \
   ':(exclude)docs/scripts/preflight.sh' \
   ':(exclude)docs/scripts/sanitize_secrets.py' \
+  ':(exclude)installer/linux/build-release.sh' \
   ':(exclude).github/workflows/ci.yml' 2>/dev/null || true)"
 if [[ -n "$CRED_HITS" ]]; then
   printf '%s\n' "$CRED_HITS" | sed 's/^/       /'
-  bad "发现疑似真实凭据，推送前必须清除"
+  bad "发现疑似真实凭据，推送前必须清除（文档里只写口令来源，不写值）"
 else
   ok "未发现已知凭据字面量"
 fi

@@ -20,7 +20,14 @@ import urllib.request
 import urllib.error
 
 BASE = 'http://127.0.0.1:8091'
-ADMIN = os.environ.get('ADMIN_PASSWORD', 'admin123')
+# ★ 2026-12-14 评审：此处原本是 `os.environ.get('ADMIN_PASSWORD', '<现场口令>')`
+#   —— 拿真实口令当默认值，等于把口令写进仓库，也让"忘了设环境变量"变成静默成功。
+#   现在缺变量就明确报错，不留兜底。
+ADMIN = os.environ.get('ADMIN_PASSWORD')
+if not ADMIN:
+    raise SystemExit('缺少环境变量 ADMIN_PASSWORD —— 用法：'
+                     'ADMIN_PASSWORD="$(sudo grep ^ADMIN_PASSWORD /etc/default/camera-detection | cut -d= -f2-)" '
+                     'python docs/scripts/api_snapshot.py')
 
 # 只读 GET 端点（含必要查询参数）。文件类端点单独记录元信息。
 ENDPOINTS = [
