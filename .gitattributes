@@ -10,6 +10,7 @@
 # ==============================================================================
 
 # ---- 必须保持 LF 的脚本（部署到 Linux 执行）----
+.gitattributes  text eol=lf
 *.sh            text eol=lf
 *.bash          text eol=lf
 *.py            text eol=lf
@@ -32,7 +33,12 @@
 *.json          text
 *.html          text
 *.css           text
-*.md            text
+# ★ 文档同样下发到 Linux 现场（dist/docs/*.md 由安装包携带）。
+#   2026-12-14 评审实测：配置项清单.md / 服务器文件布局.md / 使用说明.md
+#   在工作区就是 CRLF（274/314/60 个 CR），运维在 Linux 上 less 看到满屏 ^M、
+#   grep 行尾锚定全部失效。此前 `*.md text` 表示"按平台自动"，
+#   在 Windows 上检出即 CRLF —— 改为强制 LF。
+*.md            text eol=lf
 *.properties    text
 *.conf          text
 *.txt           text
