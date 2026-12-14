@@ -253,7 +253,15 @@ DEFAULT_CONFIG_TMP="$(mktemp)"
 #   为什么放在第 4 节而不是第 8c 节：
 #   第 8c 节只在「已安装过数据库」分支里执行，
 #   而第 4 节是**每次安装必经**的主路径 —— 密钥必须在主路径就绪。
-if grep -qE '^JWT_SECRET=' "$DEFAULT_CONFIG" 2>/dev/null; then
+# ★ 2026-12-14 修复（重装/升级路径的阻断性缺陷）：
+#   原逻辑在「已存在」分支只打了一行日志，**没有把值读进 JWT_SECRET**。
+#   全新安装走 else 分支能赋值，所以现场首次安装正常；但一旦覆盖安装
+#   （升级、迁移、重跑 install.sh），JWT_SECRET 始终是未定义状态，
+#   紧接着的 heredoc 引用它 → `set -u` 直接抛「未绑定的变量」，
+#   安装中断在写 /etc/default 之前。现改为先读出既有值，读不到才生成。
+EXISTING_JWT_SECRET="$(read_cfg_value JWT_SECRET)"
+if [[ -n "$EXISTING_JWT_SECRET" ]]; then
+  JWT_SECRET="$EXISTING_JWT_SECRET"
   log "保留已存在的 JWT_SECRET（不使现场已签发的令牌失效）"
 else
   JWT_SECRET="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
@@ -319,7 +327,11 @@ IMAGE_TRASH=${IMAGE_TRASH}
 MYSQL_DATA_DIR=${MYSQL_DATA_DIR}
 OFFSITE_BASE=${OFFSITE_BASE}
 
-# 应用主目录：决定日志与上传图片的落盘位置（${app.home}/logs、${app.home}/data/uploads）
+# 应用主目录：决定日志与上传图片的落盘位置（\${app.home}/logs、\${app.home}/data/uploads）
+# ★ 2026-12-14 修复：本段是**不加引号**的 heredoc，正文里的美元花括号会被 shell 展开。
+#   参数名带点（app.home）在 bash 里是非法标识符 → 直接抛 bad substitution，
+#   heredoc 写入失败 → /etc/default 根本没生成 → install.sh 在全新机器上必然中断。
+#   凡是「看起来像变量但不是本脚本变量」的写法，必须写成反斜杠加美元花括号。
 APP_HOME=${WORK_DIR}
 
 # Java 运行时（留空则依次尝试 内置 jre → JAVA_HOME → PATH）
