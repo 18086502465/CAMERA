@@ -216,9 +216,9 @@ fail_step() {
 #   batch_delete_rows <表> <时间列> <保留小时> <where 后缀> <日志名>
 #   · where 后缀必须包含基于 PROTECTED_SQL 的「保护集之外」判据；
 #   · 每批 TEST_BATCH 行、单轮单表上限 TEST_MAX_DELETE，积压多轮收敛；
-#   · 先 SELECT ... LIMIT 1 判活，再 DELETE ... LIMIT —— MySQL DELETE 不支持
-#     在子查询里引用同一张表（ERROR 1093），故拆成两步；
-#   · 删除 0 行立即中止该表本轮，避免死循环（与时间窗口滑动竞争）；
+#   · DELETE 与 SELECT ROW_COUNT() 放在同一条 -e：以**实际删除行数**驱动循环，
+#     避免「删前 COUNT>0 但 DELETE 影响 0 行」造成死循环；
+#   · ROW_COUNT()=0 立即收尾；单轮达 TEST_MAX_DELETE 上限后留给下轮；
 #   · DRY_RUN 时只统计不删。
 # ★ 不能用 `N=$(batch_delete_rows ...)` 捕获返回值：函数在子 shell 执行，
 #   其中的 fail_step() 对 FAILED/FAIL_DETAIL 的修改传不回主 shell —— 删除失败会被静默吞掉。
@@ -232,19 +232,22 @@ batch_delete_rows() {
   local deleted=0 n out
   BATCH_RESULT=0
   BATCH_ERR=""
-  while :; do
-    n=$(SQLQ "SELECT COUNT(*) FROM (SELECT 1 FROM ${table} WHERE ${where} LIMIT ${TEST_BATCH}) t")
+  if [[ "$DRY_RUN" == "1" ]]; then
+    # dry-run 只数总量，不做循环（否则会无限统计同一批）
+    n=$(SQLQ "SELECT COUNT(*) FROM ${table} WHERE ${where}")
     case "${n:-}" in ''|*[!0-9]*) n=0 ;; esac
-    [[ "$n" -eq 0 ]] && break
-    if [[ "$DRY_RUN" == "1" ]]; then
-      # dry-run 只数总量，不做循环（否则会无限统计同一批）
-      local total
-      total=$(SQLQ "SELECT COUNT(*) FROM ${table} WHERE ${where}")
-      case "${total:-}" in ''|*[!0-9]*) total=0 ;; esac
-      BATCH_RESULT=$total
-      return 0
-    fi
-    if out=$(SQL "DELETE FROM ${table} WHERE ${where} LIMIT ${TEST_BATCH};" 2>&1); then
+    BATCH_RESULT=$n
+    return 0
+  fi
+  while :; do
+    # ★ DELETE 与 ROW_COUNT() 放在同一条 -e 里：用**实际删除行数**驱动循环。
+    #   不能用「删前 COUNT」驱动 —— 若 DELETE 成功但影响 0 行（权限/触发器/并发），
+    #   删前 COUNT 恒 >0 就会死循环。ROW_COUNT() 为 0 立即收尾。
+    if out=$(SQL "DELETE FROM ${table} WHERE ${where} LIMIT ${TEST_BATCH}; SELECT ROW_COUNT();" 2>&1); then
+      # ROW_COUNT() 是最后一行输出；可能有 warning 行，取最后一行数字
+      n=$(printf '%s\n' "$out" | grep -Eo '[0-9]+' | tail -1)
+      case "${n:-}" in ''|*[!0-9]*) n=0 ;; esac
+      if [[ "$n" -eq 0 ]]; then break; fi
       deleted=$((deleted + n))
     else
       BATCH_ERR="清理 ${label} 失败：${out}"
