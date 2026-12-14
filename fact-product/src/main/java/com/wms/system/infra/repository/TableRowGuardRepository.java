@@ -144,15 +144,45 @@ public class TableRowGuardRepository {
             return 0;
         }
         String colList = String.join(", ", cols);
-        List<Object> args = new ArrayList<>(params);
+
+        // ★ 2026-12-14 修复（P0，长期静默失败）：
+        //   SQL 的占位符顺序是「INSERT 的 bak_time, bak_reason」在前、「WHERE 的 ?」在后
+        //   （见下方 INSERT ... SELECT colList, ?, ? FROM ... WHERE ...），
+        //   所以 args 必须按同一顺序拼装：[bak_time, reason] + whereParams。
+        //
+        //   原实现写成 `new ArrayList<>(params)` 再 add —— 即 whereParams 在最前，
+        //   于是 WHERE `report_time < ?` 收到的是中文字符串「超保留期 31 天」，
+        //   MySQL 报 "Incorrect datetime value" → 事务回滚 → 备份与裁剪全部不执行。
+        //   而 CREATE TABLE 是 DDL（隐式提交、不可回滚），结果每天留下一张 0 行空表，
+        //   日志里只有一行 ERROR，从 12-11 上线起从未成功备份过（现场 bak_* 表全 0 行）。
+        //   无 WHERE 时 params 为空，新旧写法等价 —— 这正是原有测试没拦住它的原因。
+        List<Object> args = new ArrayList<>(params == null ? 0 : params.size() + 2);
         args.add(Timestamp.valueOf(LocalDateTime.now()));
         args.add(reason);
+        if (params != null) {
+            args.addAll(params);
+        }
 
         return jdbcTemplate.update(
                 "INSERT INTO " + backupTable + " (" + colList + ", bak_time, bak_reason)"
                         + " SELECT " + colList + ", ?, ? FROM " + sourceTable
                         + (whereClause == null || whereClause.isEmpty() ? "" : " WHERE " + whereClause),
                 args.toArray());
+    }
+
+    /**
+     * 按条件统计行数（备份前「有没有东西要备」的判定）。
+     *
+     * <p>2026-12-14 新增：{@code backupThenDelete} 在 0 行时<b>不应该</b>创建备份表 ——
+     * 否则每天都会累积一张 0 行 {@code bak_*} 表（DDL 不可回滚，删不掉也裁不掉）。
+     */
+    public long countWhere(String sourceTable, String whereClause, List<Object> params) {
+        assertSafeTable(sourceTable);
+        Long n = jdbcTemplate.queryForObject(
+                "SELECT COUNT(1) FROM " + sourceTable
+                        + (whereClause == null || whereClause.isEmpty() ? "" : " WHERE " + whereClause),
+                Long.class, params == null ? new Object[0] : params.toArray());
+        return n == null ? 0L : n;
     }
 
     /** 按条件删除（调用方必须先备份） */

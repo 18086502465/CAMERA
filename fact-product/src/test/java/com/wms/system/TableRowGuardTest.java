@@ -3,9 +3,14 @@ package com.wms.system;
 import com.wms.system.infra.repository.TableRowGuardRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -182,5 +187,67 @@ class TableRowGuardTest {
                 }
             }, "应拒绝: " + pair[0] + " / " + pair[1]);
         }
+    }
+
+    // ==================== ⑥ 备份参数顺序（2026-12-14 静默失败回归） ====================
+
+    /**
+     * 捕获型 JdbcTemplate：只截获 {@code update(sql, args)} 与列查询，
+     * 不连库、不用 Mockito（可变参数捕获在不同 Mockito 版本行为不一致）。
+     */
+    private static class CapturingJdbc extends JdbcTemplate {
+        String sql;
+        Object[] args;
+
+        @Override
+        public int update(String sql, Object... args) {
+            this.sql = sql;
+            this.args = args;
+            return 1;
+        }
+
+        @Override
+        public <T> List<T> queryForList(String sql, Class<T> elementType, Object... args) {
+            List<T> cols = new ArrayList<>();
+            cols.add(elementType.cast("id"));
+            cols.add(elementType.cast("report_time"));
+            return cols;
+        }
+    }
+
+    @Test
+    @DisplayName("backupRows 参数顺序：[bak_time, reason] 在前、WHERE 参数在后")
+    void backupRowsKeepsSqlPlaceholderOrder() {
+        CapturingJdbc jdbc = new CapturingJdbc();
+        TableRowGuardRepository repo = new TableRowGuardRepository(jdbc);
+
+        Timestamp cutoff = Timestamp.valueOf(LocalDateTime.of(2026, 11, 13, 3, 10));
+        repo.backupRows("fact_camera_heartbeat", "bak_fact_camera_heartbeat_202612140310",
+                "report_time < ?", Collections.singletonList(cutoff), "超保留期 31 天");
+
+        assertNotNull(jdbc.args, "应执行一次 INSERT ... SELECT");
+        assertEquals(3, jdbc.args.length, "两个元数据占位符 + 一个 WHERE 占位符");
+
+        // SQL 的占位符顺序：INSERT 列的 bak_time, bak_reason 先出现，WHERE 的 ? 最后
+        assertTrue(jdbc.sql.indexOf("bak_reason") < jdbc.sql.indexOf("WHERE"),
+                "SQL 里 bak_reason 占位符必须在 WHERE 之前，否则参数顺序假设不成立");
+
+        assertTrue(jdbc.args[0] instanceof Timestamp, "第 1 个参数是 bak_time");
+        assertEquals("超保留期 31 天", jdbc.args[1], "第 2 个参数是 bak_reason");
+        assertEquals(cutoff, jdbc.args[2], "第 3 个参数才是 WHERE 的 cutoff（原实现把它放到了第 1 个）");
+    }
+
+    @Test
+    @DisplayName("无 WHERE 时参数顺序不变（历史行为不能回退）")
+    void backupRowsWithoutWhere() {
+        CapturingJdbc jdbc = new CapturingJdbc();
+        TableRowGuardRepository repo = new TableRowGuardRepository(jdbc);
+
+        repo.backupRows("fact_camera_heartbeat", "bak_fact_camera_heartbeat_202612140310",
+                null, Collections.emptyList(), "手工全量备份");
+
+        assertEquals(2, jdbc.args.length, "无 WHERE 时只有 bak_time 与 bak_reason");
+        assertTrue(jdbc.args[0] instanceof Timestamp);
+        assertEquals("手工全量备份", jdbc.args[1]);
     }
 }

@@ -212,9 +212,25 @@ public class TableRowGuardTask {
     private int backupThenDelete(String table, String timeCol, String where,
                                  List<Object> params, boolean backupEnabled, String reason) {
         return transactionTemplate.execute(status -> {
+            // ★ 2026-12-14：先判「有没有东西要删」，0 行直接返回。
+            //   原因：ensureBackupTable 是 DDL（CREATE TABLE，隐式提交、不可回滚），
+            //   在没有超期数据的日子里也会建出一张 0 行 bak_* 表，且 backup_retain_days
+            //   （90/180 天）之前不会被清理 —— 实测现场每天 3 张、上线 4 天已积累 9 张空表。
+            //   空表既没有恢复价值，又让「备份表数量」这个观测指标失真。
+            long pending = guardRepository.countWhere(table, where, params);
+            if (pending <= 0) {
+                log.info("[行数守卫] {} 无需处理：待删 0 行（原因：{}）", table, reason);
+                return 0;
+            }
             if (backupEnabled) {
                 String backup = guardRepository.ensureBackupTable(table, LocalDateTime.now());
                 int backed = guardRepository.backupRows(table, backup, where, params, reason);
+                if (backed != pending) {
+                    // 两次查询之间可能有并发写入；备份与删除用同一个 WHERE，不会漏删，
+                    // 只是「备份行数」与「删除行数」可能差几行，记下来便于对账。
+                    log.warn("[行数守卫] {} 备份 {} 行与待删 {} 行不一致（并发写入），以实际备份为准",
+                            table, backed, pending);
+                }
                 log.info("[行数守卫] {} 备份 {} 行到 {}（原因：{}）", table, backed, backup, reason);
             }
             int deleted = guardRepository.deleteRows(table, where, params);
