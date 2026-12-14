@@ -25,8 +25,10 @@
 *.vue           text
 *.java          text
 *.xml           text
-*.yml           text
-*.yaml          text
+# 配置文件同样会下发到 Linux 现场（config/application.yml 直接被 Spring 读取），
+# 强制 LF：CRLF 虽多数场景可解析，但 env 展开、值尾随 \r 都会变成隐性故障。
+*.yml           text eol=lf
+*.yaml          text eol=lf
 *.json          text
 *.html          text
 *.css           text

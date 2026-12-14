@@ -308,16 +308,34 @@ mkdir -p "${STAGE_DIR}/app" "${STAGE_DIR}/config" "${STAGE_DIR}/sql" \
 
 install -m 0644 "$JAR" "${STAGE_DIR}/app/"
 
+# 版本标识：现场 `service.sh version` 读取 ${APP_DIR}/VERSION（APP_DIR=/main/app/dist/app）。
+# 没有这个文件时现场只能靠 jar 时间戳猜版本，回答不了"这台机器装的是哪个 commit"，
+# 出问题定位时第一步就卡住。构建时一次性写死，运维无需维护。
+GIT_COMMIT="$(git -C "${ROOT_DIR}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+GIT_BRANCH="$(git -C "${ROOT_DIR}" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
+BUILD_TIME="$(date '+%Y-%m-%d %H:%M:%S %z')"
+JAR_SHA="$(sha256sum "$JAR" | awk '{print $1}')"
+cat > "${STAGE_DIR}/app/VERSION" <<EOF
+版本号    : ${VERSION}
+包类型    : 全量包（system）
+构建时间  : ${BUILD_TIME}
+Git 分支  : ${GIT_BRANCH}
+Git 提交  : ${GIT_COMMIT}
+JAR 文件  : $(basename "$JAR")
+JAR SHA256: ${JAR_SHA}
+EOF
+ok "已写入 app/VERSION（${VERSION} / ${GIT_COMMIT}）"
+
 # 外部配置模板：装到服务器后按现场参数修改
 install -m 0644 "${ROOT_DIR}/installer/templates/application.yml" "${STAGE_DIR}/config/"
 # 离线部署口令模板：交付人员复制为 offline.env 并填真实口令后，deploy.sh 会自动读取。
 # 只发 .example（占位符），真实口令文件 offline.env 被 .gitignore 排除且不进包。
 install -m 0644 "${ROOT_DIR}/installer/templates/offline.env.example" "${STAGE_DIR}/config/"
 
-# 建库脚本：01→05 是 init-database.sh 的顺序导入段；06/07 是幂等补丁
-# （06 索引调优、07 日报快照表，07 亦由 SchemaInitializer 启动补建）。
-# 历史上这里只校验「≥4」，而文档出现 4/5/7 三种口径，新增/漏拷 SQL 都发现不了。
-# 2026-11-22 改为按显式清单逐个校验，发布包必须 7 份齐全。
+# 建库脚本：01→21 全部纳入 init-database.sh 的全新库顺序导入段（每段幂等）。
+# 01→02 建表；03→05 设置/列/相机类型；06 索引；07 日报；08→12 异常告警中心；
+# 13/19 性能索引；14→15 页签/异常唯一键；16→17 统计预聚合；18/21 页签；20 报表中心。
+# 历史上这里只校验「≥4」，文档出现 4/5/7/21 多种口径；2026-12-14 扩为 01→21 全量。
 REQUIRED_SQL=(
   01_init_schema_nodb.sql
   02_final_schema_p0.sql
@@ -327,7 +345,7 @@ REQUIRED_SQL=(
   06_index_tuning.sql
   07_daily_report.sql
   # 2026-12-08 异常告警中心：sys_exception_event + defect_image_upload_log。
-  # 幂等 CREATE TABLE IF NOT EXISTS，可安全重复执行；01→05 仍只用全新建库流程。
+  # 幂等 CREATE TABLE IF NOT EXISTS，可安全重复执行；08 亦纳入全新库 01→21 序列。
   08_exception_event.sql
   # 2026-12-08 P0 告警：sys_alert_rule + is_silenced 列 + 初始化规则（幂等）。
   09_alert_rules.sql
@@ -365,11 +383,11 @@ REQUIRED_SQL=(
 log "⑥ 复制建库脚本"
 install -m 0644 "${BACKEND_DIR}/src/main/resources/sql/deploy/"*.sql "${STAGE_DIR}/sql/"
 for _sql in "${REQUIRED_SQL[@]}"; do
-  [[ -f "${STAGE_DIR}/sql/${_sql}" ]] || die "建库脚本缺少 ${_sql}（应为 ${#REQUIRED_SQL[@]} 份，01→05 建库 + 06→21 幂等补丁）"
+  [[ -f "${STAGE_DIR}/sql/${_sql}" ]] || die "建库脚本缺少 ${_sql}（应为 ${#REQUIRED_SQL[@]} 份，01→21 全量建库序列）"
 done
 SQL_COUNT=$(find "${STAGE_DIR}/sql" -name "*.sql" | wc -l | tr -d ' ')
 [[ "$SQL_COUNT" -eq "${#REQUIRED_SQL[@]}" ]] || die "建库脚本应为 ${#REQUIRED_SQL[@]} 个，实际 ${SQL_COUNT} 个"
-ok "建库脚本 ${SQL_COUNT} 个（01→05 建库 + 06→21 补丁）"
+ok "建库脚本 ${SQL_COUNT} 个（01→21 全量建库序列）"
 
 log "⑦ 复制 Linux 部署脚本与 systemd unit"
 install -m 0755 "${LINUX_DIR}/scripts/"*.sh "${STAGE_DIR}/scripts/"
@@ -383,9 +401,18 @@ fi
 if compgen -G "${LINUX_DIR}/scripts/*.py" > /dev/null; then
   install -m 0755 "${LINUX_DIR}/scripts/"*.py "${STAGE_DIR}/scripts/"
 fi
-# check_config_parity.py 是**构建期**守卫，服务器上用不到（现场只有 config/application.yml 一份），
-# 不进发布包，免得运维误以为是运维脚本。
-rm -f "${STAGE_DIR}/scripts/check_config_parity.py"
+# ★ 交付包只保留「现场运行 + 现场运维」必需的脚本。以下类别不下发：
+#   (1) 一次性历史迁移 / 数据修复：现场早已执行完毕，新机用不到，留着只会让运维困惑；
+#   (2) 构建期守卫：依赖源码树或构建机输入，服务器上没有输入源，跑了只会报错。
+#   注意 migrate-to-main-app.sh **保留**——老布局机器升级时 deploy.sh 会提示执行它。
+rm -f "${STAGE_DIR}/scripts/prune_legacy_chunks.py" \
+      "${STAGE_DIR}/scripts/recover_legacy_chunks.py" \
+      "${STAGE_DIR}/scripts/cleanup-deleted-camera-status.sh"
+# check_config_parity.py / check_offline_parity.py 是**构建期**守卫（对账源码两份配置、
+# 对账 deploy.sh 与 fetch-offline-deps.sh 的依赖清单）；现场只有一份 config/application.yml，
+# 无对账对象，不进发布包，免得运维误以为是运维脚本。
+rm -f "${STAGE_DIR}/scripts/check_config_parity.py" \
+      "${STAGE_DIR}/scripts/check_offline_parity.py"
 # LIC-08（2026-11-21）：授权签发/工具类脚本绝不进客户交付包。
 # 背景：gen_license.py 内置默认密钥推导常量，客户拿到就能给自己签任意授权；
 # 正式的签发工具只存在于厂商侧 installer/license-tool/（本仓库不随包分发）。
@@ -432,8 +459,15 @@ chmod 0644 "${STAGE_DIR}/systemd/"*.service "${STAGE_DIR}/systemd/"*.timer 2>/de
 #   "set: pipefail\r: invalid option name"（set -euo pipefail 那行解析失败），
 #   且 shebang 会变成 "bad interpreter: /usr/bin/env bash\r"。
 # 这里直接检查并失败，避免把坏包发到服务器上才发现。
+# ★ 检查范围必须覆盖**所有下发到 Linux 的文本**：
+#   脚本(.sh/.py)、systemd 单元(.service/.timer)、配置(config/*.yml)。
+#   2026-12-14 补：此前只查 .sh 与 .service，config/application.yml 与 .py 漏检——
+#   而 application.yml 会直接被 Spring 读取，值尾随 \r 属隐性故障。
 CRLF_FILES=""
-for f in "${STAGE_DIR}/scripts/"*.sh "${STAGE_DIR}/systemd/"*.service; do
+for f in "${STAGE_DIR}/scripts/"*.sh "${STAGE_DIR}/scripts/"*.py \
+         "${STAGE_DIR}/config/"*.yml "${STAGE_DIR}/config/"*.env \
+         "${STAGE_DIR}/systemd/"*.service "${STAGE_DIR}/systemd/"*.timer; do
+  [[ -f "$f" ]] || continue
   if grep -qU $'\r' "$f" 2>/dev/null; then
     CRLF_FILES="${CRLF_FILES} $(basename "$f")"
   fi

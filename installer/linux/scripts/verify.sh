@@ -127,12 +127,12 @@ echo "${C_HEAD}[2] 程序文件${C_OFF}"
   && check "参数配置" true "/etc/default/camera-detection" \
   || check "参数配置" false "缺失"
 
-# 现场 dist/sql 最低必需 6 份：01→05 建库 + 06 幂等索引补丁。
+# 现场 dist/sql 最低必需 6 份：01→05 建库 + 06 幂等索引补丁（全新部署应含 01→21 全量）。
 # ★ 2026-11-23 修正：此前按源码 sql/deploy 的份数校验现场导致 44/45 假红，
-#   改为只校验「最低必需集」——只查这些文件在不在，不数总数（现场 build-release.sh
+#   改为只校验「最低必需集」——只查这些文件在不在，不数总数（build-release.sh
 #   会把 21 份全打进 dist/sql，多出来的幂等补丁不影响本项）。
-# ★ 2026-12-14：07_daily_report.sql 已纳入 init-database.sh 全新库序列（01→05→07），
-#   但现场存量库靠应用启动 SchemaInitializer 幂等补建，故 07 不列为现场「必需」项。
+# ★ 2026-12-14：init-database.sh 已改为 01→21 全量建库（06→21 幂等）；现场自检仍只要求
+#   最低 01→06（存量现场可能尚未补 07→21，不强制以免假红；全新部署应为 21 份）。
 required_sql="01_init_schema_nodb.sql 02_final_schema_p0.sql 03_system_settings.sql 04_align_entity_columns.sql 05_camera_type_migration.sql 06_index_tuning.sql"
 missing_sql=""
 for _f in $required_sql; do
@@ -140,9 +140,9 @@ for _f in $required_sql; do
 done
 sql_count=$(find "${INSTALL_DIR}/sql" -name "*.sql" 2>/dev/null | wc -l | tr -d ' ')
 if [[ -z "$missing_sql" ]]; then
-  check "建库脚本" true "${sql_count} 个（最低必需 01→06 齐全；07 已入全新库序列，存量库由应用启动补建）"
+  check "建库脚本" true "${sql_count} 个（最低必需 01→06 齐全；全新部署应为 01→21 全量）"
 else
-  check "建库脚本" false "缺少:${missing_sql}（现场应有 01→06 共 6 个，找到 ${sql_count} 个）"
+  check "建库脚本" false "缺少:${missing_sql}（现场最低应有 01→06，找到 ${sql_count} 个）"
 fi
 
 # --- 3. 工作目录 -------------------------------------------------------------
@@ -397,6 +397,28 @@ if [[ -n "$CRON_SCHED_ISSUES" ]]; then
   check "cron 调度完整性" false "模板与现场漂移:${CRON_SCHED_ISSUES} —— 改 install.sh 后须同步重写现场 /etc/cron.d/*"
 else
   check "cron 调度完整性" true "清理(03:30)/磁盘(*/30)/TEST(:15 若存在) 调度行齐全"
+fi
+
+# --- 3b-4. 交付面完整性（2026-12-14）----------------------------------------
+# 查两件"现场部署物是否就是交付包该有的样子"的事：
+#  ① VERSION 文件：没有它现场回答不了"这台机器装的是哪个 commit"，故障定位第一步就卡住。
+#     由 build-release.sh 在打包时写入 ${APP_DIR}/VERSION，service.sh version 直接读取。
+#  ② 授权签发工具残留：LIC-08 已在 build-release.sh 排除 gen_license.py / issue_license*.py，
+#     但**历史包**曾把它们装到现场。客户机器留着签发工具 = 客户能自行签发任意授权，
+#     授权体系形同虚设。本项把它变成每次验收都能看见的红灯，而不是靠人记得去删。
+DELIVERY_ISSUES=""
+if [[ ! -f "${INSTALL_DIR}/app/VERSION" ]]; then
+  DELIVERY_ISSUES="${DELIVERY_ISSUES} 缺app/VERSION(无法确认部署版本)"
+fi
+for _tool in gen_license.py issue_license.py issue_license_gui.py; do
+  if [[ -f "${INSTALL_DIR}/scripts/${_tool}" ]]; then
+    DELIVERY_ISSUES="${DELIVERY_ISSUES} 残留签发工具(${_tool})"
+  fi
+done
+if [[ -n "$DELIVERY_ISSUES" ]]; then
+  check "交付面完整性" false "${DELIVERY_ISSUES} —— 签发工具立即删除；VERSION 由 build-release.sh 生成，重新发版或手工补写"
+else
+  check "交付面完整性" true "VERSION 存在、无授权签发工具残留"
 fi
 
 # --- 3c. 备份新鲜度（v3 P0-4）------------------------------------------------

@@ -133,6 +133,11 @@ ok "布局：dist(程序) / data(数据) / logs / run / tmp / backup"
 # --- 3. 同步程序文件 --------------------------------------------------------
 log "同步程序文件"
 install -m 0644 "${SOURCE_DIR}/app/time-bucket-demo.jar" "${INSTALL_DIR}/app/"
+# 版本标识：service.sh 的 version 子命令读 ${INSTALL_DIR}/app/VERSION。
+# build-release.sh 打包时写入；缺了它现场只能靠 jar 时间戳猜版本。
+if [[ -f "${SOURCE_DIR}/app/VERSION" ]]; then
+  install -m 0644 "${SOURCE_DIR}/app/VERSION" "${INSTALL_DIR}/app/"
+fi
 
 # 外部配置：已存在则保留现场改动（首次安装才复制模板）
 if [[ -f "${SOURCE_DIR}/config/application.yml" && ! -f "${INSTALL_DIR}/config/application.yml" ]]; then
@@ -144,6 +149,10 @@ fi
 
 install -m 0644 "${SOURCE_DIR}"/sql/*.sql "${INSTALL_DIR}/sql/" 2>/dev/null || log "无可安装的 sql 文件"
 install -m 0755 "${SOURCE_DIR}"/scripts/*.sh "${INSTALL_DIR}/scripts/" 2>/dev/null || log "无可安装的脚本"
+# ★ .py 必须一并安装：deploy_jar.sh 的增量模式（*.zip）依赖同目录的 jar_manifest.py
+#   合成 classes 段。2026-12-14 前这里只装 *.sh，导致全新机器装完没有 jar_manifest.py，
+#   增量部署上线即报「缺少合成工具」——而存量现场因历史手工拷贝过该文件，问题被掩盖。
+install -m 0755 "${SOURCE_DIR}"/scripts/*.py "${INSTALL_DIR}/scripts/" 2>/dev/null || true
 if [[ -d "${SOURCE_DIR}/docs" ]]; then
   cp -r "${SOURCE_DIR}/docs/." "${INSTALL_DIR}/docs/" 2>/dev/null || true
 fi
@@ -407,7 +416,7 @@ else
     # 缺数据库只是「服务暂时起不来」，不是「安装没做完」。
     echo "数据库 '${DB_NAME:-wms-new}' 尚未创建，应用暂时无法启动。" >&2
     echo "这是部署顺序问题，不是故障。安装继续，装完后请按顺序执行：" >&2
-    echo "    ${INSTALL_DIR}/scripts/init-database.sh   # 建库（5 段脚本，脚本会自动按序导入）" >&2
+    echo "    ${INSTALL_DIR}/scripts/init-database.sh   # 建库（01→21 全量脚本，自动按序导入）" >&2
     echo "    systemctl restart ${SERVICE_NAME}          # 再启动" >&2
     DB_PENDING=1
   else
@@ -590,9 +599,9 @@ if [[ -f "${SOURCE_DIR}/scripts/check-disk-usage.sh" ]]; then
   cat > /etc/cron.d/check-disk-usage <<EOF
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
-*/30 * * * * root MOUNTS="/ ${BASE_MOUNT}" CAPACITY_MOUNT="${BASE_MOUNT}" ${INSTALL_DIR}/scripts/check-disk-usage.sh >> ${LOG_BASE}/disk-alert.log 2>&1
+*/30 * * * * root MOUNTS="/ /var ${BASE_MOUNT}" CAPACITY_MOUNT="${BASE_MOUNT}" ${INSTALL_DIR}/scripts/check-disk-usage.sh >> ${LOG_BASE}/disk-alert.log 2>&1
 EOF
-  ok "已加入磁盘水位巡检（每 30 分钟，监控 / 与 ${BASE_MOUNT}）"
+  ok "已加入磁盘水位巡检（每 30 分钟，监控 /、/var 与 ${BASE_MOUNT}）"
 fi
 
 # --- 8c. 数据库定时备份 ------------------------------------------------------

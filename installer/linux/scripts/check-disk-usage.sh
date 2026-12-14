@@ -56,7 +56,10 @@ ALERT_FILE="${ALERT_FILE:-/main/app/logs/disk-alert.log}"
 # ★ 2026-11-04：加入 "/" —— JAR 备份（app/*.bak-*）与发布包都落在 / 分区，
 #   而 / 只有 40G（实测备份曾涨到 1.3GB）。原先只巡检 /var 与 /data，
 #   / 被撑满时没有任何告警。
-MOUNTS="${MOUNTS:-/ /main}"
+# ★ 2026-12-12 现场补 "/var"：MySQL 数据目录落 /var/lib/mysql，/var 写满会先表现为
+#   MySQL 写失败而不是磁盘告警。现场 cron 已传 / /main /var，本默认值同步对齐，
+#   避免「不传 MOUNTS 直接跑脚本」时漏掉 /var。
+MOUNTS="${MOUNTS:-/ /main /var}"
 BACKUP_FULL_DIR="${BACKUP_FULL_DIR:-/main/app/data/backup/db/full}"
 BACKUP_MAX_AGE_H="${BACKUP_MAX_AGE_H:-26}"
 DB_NAME="${DB_NAME:-wms-new}"

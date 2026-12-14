@@ -11,13 +11,13 @@
 #   1. 库名带连字符，必须用反引号包起来：CREATE DATABASE `wms-new`
 #      —— 在 bash 里反引号是「命令替换」，必须用单引号包住整条 SQL，
 #         或写 \` 转义，否则会被当成命令执行（报 command not found）。
-#   2. 必须按 01 → 02 → 03 → 04 → 05 → 07 顺序执行，不可跳步。
-#      05 给两张相机表加 camera_type 列（幂等），漏跑则清理脚本查不到
-#      "哪些相机不能删"，保护集恒为空 → 每小时清理直接中止并告警。
-#      07 建日报快照表 fact_daily_line_report + 厂级视图（均为 IF NOT EXISTS /
-#      CREATE OR REPLACE，幂等），漏跑则由应用启动期 SchemaInitializer 补建，
-#      但纳入建库序列后全新库一步到位（与 05 同一先例）。
-#      06/08→21 是存量库升级的幂等补丁，不在全新库建库序列内（见 build-release.sh REQUIRED_SQL）。
+#   2. 必须按 01 → 02 → 03 → … → 21 全量顺序执行，不可跳步。06→21 均为幂等补丁：
+#      01→02 基础表/业务表；03 设置；04 列对齐；05 相机类型；06 索引调优；07 日报快照；
+#      08→12 异常告警中心（08 建 sys_exception_event → 09/11/15 改同表 → 12 补规则）；
+#      13 性能索引；14 页签表（14→18/21 依赖它）；15 异常唯一键；16 统计预聚合（16→17 依赖）；
+#      17 心跳小时聚合；18 对比页签；19 性能索引2；20 报表中心4表+触发器；21 报表中心页签。
+#      在空库上按序执行即可一步建出与现场一致的最新 schema，无需再依赖应用启动 SchemaInitializer 兜底。
+#      ★ 15_exception_event_uk.sql 含 DELETE 重复行：空库删 0 行安全；存量库禁用本脚本（02 会 DROP）。
 #   3. 用 `mysql < file` 直接重定向导入，中文不会乱码
 #      （bash 重定向是字节流，不做编码转换；Windows PowerShell 的管道会按 GBK 重编码）。
 #   4. 02 会 DROP 并重建 21 张表 —— 只适用于空库。
@@ -78,8 +78,9 @@ EXISTING_TABLES="${EXISTING_TABLES//[^0-9]/}"
 if [[ "$EXISTING_TABLES" -gt 0 ]]; then
   if [[ "$FORCE_REINIT" != "true" ]]; then
     die "数据库 ${DATABASE} 已有 ${EXISTING_TABLES} 张业务表。
-  02_final_schema_p0.sql 会 DROP 并重建 21 张表，继续执行将丢数据。
-  确认要清空重建请加 --force；只是想升级存量库请用增量补丁（06→21）。"
+  02_final_schema_p0.sql 会 DROP 并重建 21 张业务表，继续执行将丢数据。
+  本脚本仅用于空库/全新部署（按 01→21 全量导入，一步建出最新 schema）。
+  确认要清空重建请加 --force；存量库升级请直接用 deploy.sh 增量包，勿用本脚本。"
   fi
   log "⚠ --force 已指定：将 DROP 重建 ${DATABASE} 中的 ${EXISTING_TABLES} 张业务表"
 fi
@@ -91,7 +92,22 @@ SCRIPTS=(
   "03_system_settings:系统设置"
   "04_align_entity_columns:实体类列对齐"
   "05_camera_type_migration:相机类型隔离（REAL/TEST）"
+  "06_index_tuning:查询索引调优（幂等）"
   "07_daily_report:日报快照表与厂级视图"
+  "08_exception_event:异常事件表 sys_exception_event + 上传日志（幂等）"
+  "09_alert_rules:告警规则 sys_alert_rule + is_silenced 列（幂等，依赖08）"
+  "10_task_heartbeat:定时任务心跳表 sys_task_heartbeat（幂等）"
+  "11_event_ack:异常认领字段 acknowledged_by/at（幂等，依赖08）"
+  "12_alert_rules_p1:慢查询/TEST混入等 P1 规则（幂等，依赖09）"
+  "13_perf_index:缺陷图片排序覆盖索引（幂等）"
+  "14_page_tab:页面页签表 sys_page_tab + 内置页签（幂等）"
+  "15_exception_event_uk:异常事件唯一键迁移（幂等，空库安全，依赖08）"
+  "16_stats_rollup:统计预聚合 agg_stats_* + 行数守卫（幂等）"
+  "17_heartbeat_hour:心跳小时聚合 agg_heartbeat_hour（幂等，依赖16）"
+  "18_stats_compare_tab:统计对比页签（幂等，依赖14）"
+  "19_perf_index_2:相机汇总/明细/心跳覆盖索引（幂等）"
+  "20_report_center:报表中心4表 + 锁版触发器（幂等）"
+  "21_report_center_tab:报表中心页签（幂等，依赖14）"
 )
 
 for entry in "${SCRIPTS[@]}"; do
