@@ -146,14 +146,13 @@ sudo env VERIFY_PASSWORD='xxx' MYSQL_PASSWORD='xxx' bash /main/app/dist/scripts/
 
 `05_camera_type_migration.sql`（相机类型字段）**是全新库流程的第 5 步，不是可选补丁** ——
 缺了它，清理脚本查不到"哪些相机不能删"，保护集恒为空 → 每小时清理直接中止并告警。
-`installer/linux/scripts/init-database.sh` 已按 01→05 执行并在第 5 步做
-「camera_type 列缺失 → die」校验。`06_index_tuning.sql`（`camera_images.capture_time` 索引）
-是**存量库按需追加**的幂等补丁。
+`installer/linux/scripts/init-database.sh` 按 **01→21 全量**顺序执行，第 5 步做
+「camera_type 列缺失 → die」校验。06→21 均为幂等补丁（CREATE IF NOT EXISTS / 动态 ALTER /
+INSERT WHERE NOT EXISTS），在空库上按序执行可一步建出与现场一致的完整 schema
+（异常中心、告警规则、任务心跳、统计预聚合、报表中心、页签全含），不再依赖应用启动补建。
 
-`07_daily_report.sql`（日报快照表 `fact_daily_line_report`）同样是新表，
-由 `SchemaInitializer` 启动期幂等建（`DailyReportRepository.ensureTable()`）——
-**目前未纳入 `init-database.sh` 的 01→05 序列**（该脚本 11-17 后未更新），
-全新建库时靠应用启动补建，不影响功能，但 DDL 注释里写的「01→07」与实际不符。
+`07_daily_report.sql`（日报快照表 `fact_daily_line_report`）已纳入 01→21 序列；
+`SchemaInitializer`（`DailyReportRepository.ensureTable()` 等）仍作存量库运行期兜底。
 
 `02_final_schema_p0.sql` 会 **DROP 重建 21 张表**。生产升级绝不能跑全量流程。
 
@@ -459,7 +458,9 @@ regenerate(ADMIN) / export。失败落 `DAILY_REPORT_FAILED` 告警，成功自�
 - **SQL 按表所属域下沉**，不是按调用方分置：device 的 Service 查 `sys_system_setting`，SQL 仍放 system 域 Repository。
 - **前端产物不双份入库**：`static/` 已出库，`frontend/dist` 才是唯一产物源。需要手工同步时用 `sync_static_keep_legacy.py`（**只补不删**）；`sync_static.py` 会删旧 chunk，正是"部署后旧页面点不动"的根因。别整目录 `rm -rf static`。打包走 `build-release.sh`，它独占版本链逻辑。
 - **构建前清空 `dist/assets`**：`vite build` 默认不清理输出目录，会混入上次的旧 chunk。
-- **shell / sql / py 一律 LF**（`.gitattributes` 强制）。CRLF 传到 Linux 会报 `set: pipefail: invalid option name`，整条部署链直接失败。
+- **shell / sql / py / yml 一律 LF**（`.gitattributes` 强制；`*.sh/*.py/*.sql/*.service/*.timer/*.yml` 均 `eol=lf`）。CRLF 传到 Linux 会报 `set: pipefail: invalid option name`，整条部署链直接失败。
+  ★ **CRLF 是"隐形"的**：index 存 LF、工作区被编辑器改成 CRLF 时，git 归一化后认为"无改动"，`git status` 不报。所以不能靠 git 状态判断，要显式查：`python -c "print(b'\r\n' in open('x.sh','rb').read())"`，或直接跑 `build-release.sh`——它打包前会扫 `scripts/*.sh|*.py`、`config/*.yml`、`systemd/*`，命中即 `die`。2026-12-14 实测 `cleanup-test-cameras.sh` / `build-release.sh` / `templates/application.yml` 三个全是 CRLF。
+- **`dist/app/VERSION` 是版本真源**：`build-release.sh` 打包时写入（版本号/构建时间/分支/commit/jar sha256），`install.sh` 装 jar 时一并装到 `/main/app/dist/app/VERSION`，`service.sh version` 直接读取。**没有它现场回答不了"装的是哪个 commit"**——`verify.sh` 3b-4 会报"缺 app/VERSION"。
 - **配置与密钥分离**：唯一密钥源 `/etc/default/camera-detection`（640 root），systemd `EnvironmentFile` 注入。占位符写成 `${MYSQL_PASSWORD}`，**绝不能带空默认值** —— 带空默认值是"服务 active 但业务全错"，无默认值才会启动即报 `Could not resolve placeholder`。生产还须显式覆盖 `mybatis-plus.configuration.log-impl=Slf4jImpl` 与 `logging.level.com.wms.mapper=INFO`。
 - **统一布局的唯一根是 `/main/app`**（2026-11-11 现场迁移）：`dist`（程序）/`data`（mysql、images、uploads、backup）/`logs`/`run`/`tmp`/`backup` 分列其下。
   `/main` 是**数据盘挂载点**（500G xfs），fstab 用 UUID 且**绝不加 nofail**，两个 systemd unit 带 `RequiresMountsFor=/main`。

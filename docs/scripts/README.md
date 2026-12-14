@@ -23,15 +23,15 @@
 | `installer/linux/scripts/jar_manifest.py` | 轻量增量发版核心（构建端/部署端共用）：`make-update` 产 2.1MB update 包、`merge` 与线上 fat jar 在线合成（lib 指纹不一致 exit 2 强制走全量）。⚠️ **真源在 installer，本目录无副本** |
 | `upload_jar_b64.py` | 上传大文件到服务器的**唯一可行通道**（base64 分块 + 普通命令通道；scp/SFTP/管道直传均不可用）。Git Bash 需 `MSYS_NO_PATHCONV=1` |
 | `push_via_github_api.py` | GitHub Git Data API 推送（原生 `git push` 被代理拦截 502 时的备选；支持多提交链；>40MB blob 复用远端 sha）。令牌从 `GITHUB_TOKEN` 读取 |
-| `preflight.sh` | **发版前只读预检（S5 入口）**：不构建/不上传/不改库，只报四件事——代码状态（分支/HEAD/未提交数）、构建输入（SQL 7 份清单 + 两份 yml key 对账）、上次门禁结果（surefire 统计 + dist 新旧）、现有产物与部署目标。发现工作树不干净、凭据字面量、缺 SQL、key 不一致即退出码 1。用法 `bash docs/scripts/preflight.sh`，输出可重定向存档随发布记录归档 |
+| `preflight.sh` | **发版前只读预检（S5 入口）**：不构建/不上传/不改库，只报四件事——代码状态（分支/HEAD/未提交数）、构建输入（SQL 21 份清单 + 两份 yml key 对账）、上次门禁结果（surefire 统计 + dist 新旧）、现有产物与部署目标。发现工作树不干净、凭据字面量、缺 SQL、key 不一致即退出码 1。用法 `bash docs/scripts/preflight.sh`，输出可重定向存档随发布记录归档 |
 
 ## 二、运维工具
 
 | 脚本 | 用途 |
 |---|---|
 | `installer/linux/scripts/cleanup-test-cameras.sh` | **测试相机数据每小时增量清理**（装机到 `/main/app/dist/scripts/cleanup-test-cameras.sh` + `/etc/cron.d/cleanup-test-camera-images`，`15 * * * *`）。2026-11-12 由 `cleanup-zk54-incremental.sh` 改名 —— 原名像一次性脚本，实际是**在跑的通用任务**。★ 按数据库字段 `camera_type` 判定：REAL=真实相机（**不清理**）/ TEST=测试相机（清理）。保护集合 = `dim_camera` 的 REAL ∪ `camera_status` 的 REAL ∪ `PROTECTED_CODES`（任一表标 REAL 即保护）。三道防线：保护集合为空即中止(3)、单轮待删超阈值即中止(4)、清理后自检 REAL 数据是否减少。删目录「先 `mv` 到中转区再 `rm -rf`」防 `ENOTEMPTY`。口令自读 `/etc/default/camera-detection`，**不写进 cron**。日志文件仍叫 `cleanup_zk54.log`（logrotate 按路径配置，改名会让新日志脱离轮转） |
-| `installer/linux/scripts/recover_legacy_chunks.py` | **从历史 JAR 备份恢复旧版前端 chunk**（部署后旧页面才能继续用）。增量写 JAR；**必须在部署完成后执行并重启服务**；绝不能 `jar cf` 重打包（丢 JarLauncher）。⚠️ 真源在 installer |
-| `installer/linux/scripts/prune_legacy_chunks.py` | 按 `.versions` 清单淘汰过旧静态版本（默认保留 3 版）。⚠️ 真源在 installer |
+| `installer/linux/scripts/recover_legacy_chunks.py` | **从历史 JAR 备份恢复旧版前端 chunk**（部署后旧页面才能继续用）。增量写 JAR；**必须在部署完成后执行并重启服务**；绝不能 `jar cf` 重打包（丢 JarLauncher）。⚠️ 真源在 installer。**不进交付包**（一次性修复工具，2026-12-14 起 `build-release.sh` 排除） |
+| `installer/linux/scripts/prune_legacy_chunks.py` | 按 `.versions` 清单淘汰过旧静态版本（默认保留 3 版）。⚠️ 真源在 installer。**不进交付包**（同上） |
 | `sanitize_secrets.py` | 全仓库明文口令扫描/脱敏（CI 的口令扫描规则同源） |
 | `sync_static_keep_legacy.py` | 把 `frontend/dist` 同步到后端 `static/` —— **只补不删**（保留历史 chunk 防旧标签页失效）。⚠️ 唯一入口；旧的 `sync_static.py` 会删旧 chunk（「旧页面点不动」根因），已退役到 `docs/archive/scripts-retired/`。路径按脚本位置推导，换机器无需改代码 |
 | `git_slim.sh` | **仓库瘦身**：删除已出库构建产物的历史（`dist-release` 383MB + `static` 44MB），重写提交历史。默认 dry-run 只报数字；`--apply` 才执行，且自动 bundle 备份 + 打 `backup/pre-slim-*` 标签，**不自动强推**。要求工作区干净（有未提交改动直接退出码 3） |
@@ -118,7 +118,7 @@ evaluate 内 value setter 会被 v-model 同步回去（用真实键盘事件）
 | 脚本 | 触发 | 作用 |
 |---|---|---|
 | `install.sh` | 手工（root） | 全新安装：建用户、装 JAR、写 systemd、装 cron/timer、装 logrotate |
-| `init-database.sh` | 手工 | 按序执行 `sql/deploy/01→05` 建库；06/07 是幂等补丁（06 索引、07 日报快照，07 也由应用启动补建），发布包必须 7 份齐全 |
+| `init-database.sh` | 手工 | 按序执行 `sql/deploy/01→21` 全量建库（06→21 均为幂等补丁），发布包必须 21 份齐全 |
 | `run.sh` | systemd `ExecStart` | 启动入口，`source /etc/default/camera-detection` 组装 JVM 参数 |
 | `service.sh` | 手工 | `start/stop/restart/status/logs/version/health/config-check/rollback/cleanup` |
 | `verify.sh` | 手工（**必须 root + 正确口令**） | 45 项自检（统一布局；未迁移老布局 35 项）：环境、配置、目录、保留期口径、cron 无明文口令、**cron 脚本路径（必须是 `${INSTALL_DIR}/scripts/`，防旧副本）**、备份新鲜度、**binlog 副本新鲜度**、图片副本无 TEST 相机、服务、鉴权、上报链路、授权可用性。加 `--delivery` 进入交付模式（LIC-10）：常规口径不变，额外断言授权状态=VALID、载荷字段齐全、机器码匹配本机、过期策略来源=license 且非试用，并写 `${WORK_DIR}/data/license/licenseSelfCheck.json`（不含密钥/完整机器码）。常规模式容忍 MISSING/TRIAL；交付模式一律判红 |

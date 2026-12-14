@@ -456,7 +456,7 @@ C（批量上报）是冻结契约、D（单图上传）是调试端点 —— *
 | 浏览器 | Chrome / Edge |
 | 交付链 | **只维护 Linux**；Windows 安装链 2026-11-13 已移除 |
 | 数据库升级 | 增量补丁幂等可重跑；**`sql/deploy/02_final_schema_p0.sql` 会 DROP 重建 21 张表，生产升级绝不跑全量** |
-| 新建库 | `sql/deploy/` 01→05（**05 必须进全新库流程**）；`07` 目前靠启动期 `SchemaInitializer` 幂等补建 |
+| 新建库 | `sql/deploy/` 01→21 全量（**05 必须进全新库流程**）；06→21 均为幂等补丁，`init-database.sh` 一步建全，`SchemaInitializer` 仍作存量库兜底 |
 | CI | 4 个 job 必须全绿：后端构建+测试（JDK 8）/ 前端 build / 静态检查 / 产物一致性 |
 
 
@@ -547,7 +547,7 @@ C（批量上报）是冻结契约、D（单图上传）是调试端点 —— *
 | TODO-10 | 前端散落硬编码色值 | **470 处** | 收敛到 `tokens.css` 的 `--color-*`（现 25 个变量）；`<script>` 里是 ECharts 配置，**画布不解析 `var()`** → 只能改 `<style>` 块 |
 | TODO-11 | 跨域直接注入 infra（Repository/Mapper） | **13 处** | ArchUnit `FROZEN_CROSS_DOMAIN` 冻结，**只许清零不许新增** |
 | ~~TODO-12~~ | ~~`fastjson 1.2.83`~~ **已移除（11-06 SEC-05）** | `fact-product/pom.xml:96` 已删依赖，全仓零引用；注释保留"将来如需 JSON 统一用 Jackson" | 维持现状 | 11-12 评审 → 12-14 代码实证关单 |
-| ~~TODO-13~~ | ~~`init-database.sh` 未纳入 `07_daily_report.sql`~~ **已闭环（12-14）** | 1 步 | `init-database.sh` SCRIPTS 数组已加入 `07_daily_report:日报快照表与厂级视图`（01→05→07），07 的 `CREATE TABLE IF NOT EXISTS`/`CREATE OR REPLACE VIEW` 幂等；`SchemaInitializer.ensureTable()` 仍作兜底。verify.sh"建库脚本"文案同步 |
+| ~~TODO-13~~ | ~~`init-database.sh` 未纳入 `07_daily_report.sql`~~ **已闭环并扩展（12-14）** | 1 步 | `init-database.sh` SCRIPTS 数组已扩为 **01→21 全量**（06→21 均幂等）；全新库一步建出异常中心/告警规则/任务心跳/统计预聚合/报表中心/页签，不再依赖 `SchemaInitializer` 兜底。`build-release`/`preflight`/`verify` 口径同步 |
 
 ### 7.2.1 评审识别出的结构性技术债（P2/P3，2026-11-12 评审清单）
 

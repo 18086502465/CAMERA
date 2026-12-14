@@ -6,7 +6,7 @@
 #
 # 只读：不构建、不上传、不部署、不改库、不改配置。只回答四个问题：
 #   ① 当前代码处于什么状态（分支/提交/未提交变更）
-#   ② 构建输入齐不齐（SQL 7 份清单、两份 application.yml key 对账）
+#   ② 构建输入齐不齐（SQL 21 份清单、两份 application.yml key 对账）
 #   ③ 本地门禁上一次跑没跑、过没过（后端 surefire / 前端 dist）
 #   ④ 现有产物是什么、部署会替换哪个文件
 #
@@ -69,16 +69,22 @@ fi
 
 # --- ② 构建输入 -------------------------------------------------------------
 head_line "② 构建输入"
-EXPECTED_SQL=(01_init_schema_nodb.sql 02_final_schema_p0.sql 03_system_settings.sql
-              04_align_entity_columns.sql 05_camera_type_migration.sql
-              06_index_tuning.sql 07_daily_report.sql)
+EXPECTED_SQL=(
+  01_init_schema_nodb.sql 02_final_schema_p0.sql 03_system_settings.sql
+  04_align_entity_columns.sql 05_camera_type_migration.sql 06_index_tuning.sql
+  07_daily_report.sql 08_exception_event.sql 09_alert_rules.sql
+  10_task_heartbeat.sql 11_event_ack.sql 12_alert_rules_p1.sql
+  13_perf_index.sql 14_page_tab.sql 15_exception_event_uk.sql
+  16_stats_rollup.sql 17_heartbeat_hour.sql 18_stats_compare_tab.sql
+  19_perf_index_2.sql 20_report_center.sql 21_report_center_tab.sql
+)
 SQL_DIR="${BACKEND_DIR}/src/main/resources/sql/deploy"
 MISSING_SQL=()
 for f in "${EXPECTED_SQL[@]}"; do
   [[ -f "${SQL_DIR}/${f}" ]] || MISSING_SQL+=("$f")
 done
 if [[ ${#MISSING_SQL[@]} -eq 0 ]]; then
-  ok "建库脚本 7 份齐全（01→05 建库，06/07 幂等补丁）"
+  ok "建库脚本 ${#EXPECTED_SQL[@]} 份齐全（01→21 全量序列）"
 else
   bad "建库脚本缺失：${MISSING_SQL[*]}"
 fi
