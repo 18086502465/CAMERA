@@ -748,9 +748,15 @@ if [[ -n "$TOKEN" ]]; then
   # 统计对比页签与查询接口（2026-12-11 新增）
   # 页签行缺失 → 页面上根本没有入口，用户以为「功能没做」；
   # 接口不可用 → 点了页签白屏。两件事都要查。
+  # ★ 2026-12-14 修正口径：报表中心上线后（21_report_center_tab.sql）**有意隐藏**
+  #   line-analytics / daily-report / stats-compare 三个旧页签（is_visible=0），
+  #   由 report-center 统一承载。而本检查读的是「可见页签」接口，隐藏行根本不会返回，
+  #   原判据（stats-compare 必须可见）必然假红。改为：stats-compare 与 report-center
+  #   有一即可——即「统计对比能力仍有入口」。
   SC_TAB=$(printf '%s' "$PT_JSON" | grep -c '"stats-compare"' || true)
-  check "统计对比页签已配置" "$([[ "${SC_TAB:-0}" -gt 0 ]] && echo true || echo false)" \
-        "sys_page_tab 中 stats-compare 行数=${SC_TAB:-0}（应为 1，执行 18_stats_compare_tab.sql）"
+  RC_TAB=$(printf '%s' "$PT_JSON" | grep -c '"report-center"' || true)
+  check "统计对比页签已配置" "$([[ "${SC_TAB:-0}" -gt 0 || "${RC_TAB:-0}" -gt 0 ]] && echo true || echo false)" \
+        "可见页签中 stats-compare=${SC_TAB:-0} / report-center=${RC_TAB:-0}（报表中心上线后旧页签有意隐藏，二者有其一即可）"
   SC_ANON=$(http_code "${BASE_URL}/api/v1/analytics/stats-compare/metadata")
   check "统计对比接口（匿名应被拒）" "$([[ "$SC_ANON" == "403" || "$SC_ANON" == "401" ]] && echo true || echo false)" \
         "匿名 HTTP ${SC_ANON}（期望 401/403）"
@@ -1010,12 +1016,15 @@ if [[ "$WRITE_PROBE" == "true" ]]; then
     "${BASE_URL}/api/v1/camera/inspection/batch-upload")
   check "未映射编码拒绝" "$([[ "$UNMAPPED_CODE" == "422" ]] && echo true || echo false)" "HTTP ${UNMAPPED_CODE}（期望 422）"
 else
-  # 只读探测：故意用不存在的相机 code + 非法 body，端点若存活会返回 4xx（而非 000/404/500）。
+  # 存活探测：用不存在的相机 code 打心跳，只要不是 000/404/5xx 就说明端点活着。
+  # ★ 2026-12-14 修正判据：原只认 4xx，但**未建档设备返回 200 是设计行为**——
+  #   "未建档设备 1h 3 次"告警正是「先收下数据再判定」，若这里要求 4xx，
+  #   等于要求系统拒收未知设备，与告警设计直接矛盾，只会每次验收假红。
   PROBE_CODE=$(http_code -X POST -H "Content-Type: application/json" \
     -H "X-Device-Id: ${DEV_CAMERA_CODE}" -H "Authorization: Bearer dev-token" \
     -d '{"cameraStatus":1}' "${BASE_URL}/api/v1/camera/status/heartbeat")
-  check "心跳端点可达（只读探测）" "$([[ "$PROBE_CODE" =~ ^4[0-9][0-9]$ ]] && echo true || echo false)" \
-        "HTTP ${PROBE_CODE}（期望 4xx=端点存活且不写库）"
+  check "心跳端点可达（只读探测）" "$([[ "$PROBE_CODE" =~ ^(200|4[0-9][0-9])$ ]] && echo true || echo false)" \
+        "HTTP ${PROBE_CODE}（200=未建档设备也收 / 4xx=被拒，均说明端点存活）"
   PROBE_BU=$(http_code -X POST -H "Content-Type: application/json" \
     -H "X-Device-Id: ${DEV_CAMERA_CODE}" -H "Authorization: Bearer dev-token" \
     -d '{}' "${BASE_URL}/api/v1/camera/inspection/batch-upload")
