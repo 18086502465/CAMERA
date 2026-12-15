@@ -38,8 +38,11 @@ public class LicenseCheckTask {
     /** 上次记录的状态，用于抑制重复日志与重复告警。 */
     private volatile String lastLogged;
 
-    /** 上次是否问题态——用于识别「恢复」并关闭告警（null=首次巡检）。 */
-    private volatile Boolean lastLoggedProblem;
+    /**
+     * 上次是否需要运维关注（问题态 <b>或</b> 即将到期 EXPIRING）—— 用于识别「恢复」并关闭告警
+     * （null=首次巡检）。2026-12-15：EXPIRING 也进告警（WARNING 级），到期前 30 天开始提醒。
+     */
+    private volatile Boolean lastLoggedAttention;
 
     /** 每小时 05 分执行（错开 02:00 数据清理与 03:30 图片清理）。 */
     @Scheduled(cron = "0 5 * * * ?")
@@ -53,23 +56,24 @@ public class LicenseCheckTask {
             if (now.equals(lastLogged)) {
                 return;
             }
-            boolean wasProblem = Boolean.TRUE.equals(lastLoggedProblem);
-            boolean isProblem = s.getStatus().isProblem();
+            boolean wasAttention = Boolean.TRUE.equals(lastLoggedAttention);
+            boolean attention = s.getStatus().needsAttention();
             lastLogged = now;
-            lastLoggedProblem = isProblem;
-            if (isProblem) {
+            lastLoggedAttention = attention;
+            if (s.getStatus().isProblem()) {
                 log.warn("授权巡检: status={}, message={}, daysLeft={}, writeBlocked={}",
                         s.getStatus(), s.getMessage(), s.getDaysLeft(), s.isWriteBlocked());
             } else {
                 log.info("授权巡检: status={}, message={}, daysLeft={}",
                         s.getStatus(), s.getMessage(), s.getDaysLeft());
             }
-            // LIC-12：只在「首次进入问题态」或「从问题态恢复」时发事件。
-            // 问题态之间切换（INVALID→EXPIRED）也刷新一次告警内容。
-            if (isProblem || wasProblem) {
+            // LIC-12：只在「首次进入需关注态」或「从需关注态恢复」时发事件。
+            // 需关注态之间切换（EXPIRING→EXPIRED、INVALID→EXPIRED）也刷新一次告警内容。
+            // 2026-12-15：EXPIRING 纳入需关注态（监听器按状态给 WARNING 级），恢复条件不变。
+            if (attention || wasAttention) {
                 eventPublisher.publishEvent(new LicenseAlertEvent(
                         s.getStatus().name(), s.getMessage(), s.getExpireAt(),
-                        s.getDaysLeft(), !isProblem));
+                        s.getDaysLeft(), !attention));
             }
         } catch (Exception e) {
             // 巡检自身绝不能影响业务

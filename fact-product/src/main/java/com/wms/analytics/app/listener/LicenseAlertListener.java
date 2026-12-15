@@ -61,18 +61,27 @@ public class LicenseAlertListener {
 
             String status = event.getStatus() == null ? "UNKNOWN" : event.getStatus();
             String statusLabel = statusLabel(status);
-            String title = "服务器授权异常：" + statusLabel;
+            // 2026-12-15：EXPIRING（剩余 ≤ warn-days，默认 30 天）也进告警，但只算「提醒」——
+            // 旧表 WARNING、新表 WARNING；问题态维持 HIGH。
+            boolean expiring = "EXPIRING".equals(status);
+            String level = expiring ? "WARNING" : "HIGH";
+            String title = expiring ? "服务器授权即将到期" : "服务器授权异常：" + statusLabel;
             // 关键信息（状态/到期日/处置）放前 500 字 —— alert_message varchar(2000)，
             // Repository 会自动截断，但现场约定关键信息必须在前 500 字内可见。
             StringBuilder message = new StringBuilder()
-                    .append("服务器").append(statusLabel)
-                    .append("，到期日 ").append(event.getExpireAt() == null ? "未知" : event.getExpireAt())
+                    .append(expiring ? "服务器授权即将到期，到期日 " : "服务器" + statusLabel + "，到期日 ")
+                    .append(event.getExpireAt() == null ? "未知" : event.getExpireAt())
                     .append("，剩余 ").append(event.getDaysLeft() == null ? "未知" : event.getDaysLeft()).append(" 天。")
-                    .append(truncate(event.getMessage(), 300))
-                    .append("。请到「服务器授权」页核对授权文件和机器码，到期请联系供应商续期。");
+                    .append(truncate(event.getMessage(), 300));
+            if (expiring) {
+                message.append("。到期后管理页面将锁定（设备上报是否暂停由过期策略决定），请尽快联系供应商续期。");
+            } else {
+                message.append("。请到「服务器授权」页核对授权文件和机器码，到期请联系供应商续期。");
+            }
 
-            anomalyAlertRepository.insertCameraAlert(0, 0, ALERT_TYPE, "HIGH", title, message.toString());
-            reportNewTable(event, status, title, message.toString());
+            anomalyAlertRepository.insertCameraAlert(0, 0, ALERT_TYPE, level, title, message.toString());
+            reportNewTable(event, status, title, message.toString(),
+                    expiring ? ExceptionSeverity.WARNING : ExceptionSeverity.HIGH);
         } catch (Exception e) {
             // 告警本身失败不能掩盖原始巡检日志（已在 LicenseCheckTask 落盘）
             log.warn("写入 {} 告警失败: {}", ALERT_TYPE, e.getMessage());
@@ -86,7 +95,8 @@ public class LicenseAlertListener {
      * {@code fact_anomaly_alert} → 新中心的 SERVER 域永远看不到授权到期。
      * 这里补一次写入；端口内部吞异常，写失败只记 WARN，绝不影响旧表主流程。
      */
-    private void reportNewTable(LicenseAlertEvent event, String status, String title, String message) {
+    private void reportNewTable(LicenseAlertEvent event, String status, String title, String message,
+                                ExceptionSeverity severity) {
         if (exceptionEventPort == null) {
             return;
         }
@@ -98,7 +108,7 @@ public class LicenseAlertListener {
             exceptionEventPort.report(
                     ExceptionCategory.SERVER,
                     ALERT_TYPE,
-                    ExceptionSeverity.HIGH,
+                    severity,
                     SOURCE_KEY,
                     title,
                     message,

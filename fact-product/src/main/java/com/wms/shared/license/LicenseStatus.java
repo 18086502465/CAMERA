@@ -51,6 +51,17 @@ public enum LicenseStatus {
                 || this == NOT_YET || this == EXPIRED;
     }
 
+    /**
+     * 是否需要运维关注（2026-12-15 补）：问题态 <b>或</b> 即将到期（EXPIRING）。
+     *
+     * <p>与 {@link #isProblem()} 刻意分开：EXPIRING 仍属可用（{@code usable=true}、不锁页面、
+     * 不拦设备），但剩余 ≤ {@code license.warn-days}（默认 30 天）必须进告警库提前催续期，
+     * 否则「到期后才第一次被告知」。
+     */
+    public boolean needsAttention() {
+        return isProblem() || this == EXPIRING;
+    }
+
     /** 是否可以正常提供业务功能。 */
     public boolean isUsable() {
         return this == DISABLED || this == TRIAL || this == VALID || this == EXPIRING;

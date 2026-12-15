@@ -350,6 +350,145 @@ class CameraTypeContractTest {
         verify(cameraStatusMapper, never()).updateById(any());
     }
 
+    // ---------------- 配额只统计 REAL（2026-12-15） ----------------
+
+    @Test
+    @DisplayName("create: 显式 REAL 达上限 → 拒绝且不落库（配额按 countDimRealCameras 判定）")
+    void createRealRejectedWhenQuotaExceeded() throws Exception {
+        stubRelation();
+        when(cameraStatusMapper.selectOne(any())).thenReturn(null);
+        when(cameraDirectory.countDimCameraByCode(anyString())).thenReturn(0);
+        when(cameraDirectory.countDimRealCameras()).thenReturn(3);
+        when(licenseService.checkCameraQuota(3))
+                .thenReturn("已达授权上限 3 台相机（当前 3 台），请升级授权后再新增");
+
+        mvc().perform(post("/api/cameras")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(om.writeValueAsString(cameraBody("ZZREAL-OVER", "REAL"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(500));
+
+        verify(cameraStatusMapper, never()).insert(any());
+        verify(licenseService).checkCameraQuota(3);
+    }
+
+    @Test
+    @DisplayName("create: 默认 TEST 不占配额 → 不查 REAL 台数、不调用配额校验")
+    void createTestSkipsQuota() throws Exception {
+        stubRelation();
+        when(cameraStatusMapper.selectOne(any())).thenReturn(null);
+        when(cameraDirectory.countDimCameraByCode(anyString())).thenReturn(0);
+
+        mvc().perform(post("/api/cameras")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(om.writeValueAsString(cameraBody("ZZTEST-QUOTA", null))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
+
+        verify(cameraDirectory, never()).countDimRealCameras();
+        verify(licenseService, never()).checkCameraQuota(anyInt());
+    }
+
+    // ---------------- 编辑：配额只统计 REAL（2026-12-15） ----------------
+
+    private CameraStatus existingCamera(String type, int active) {
+        CameraStatus existing = new CameraStatus();
+        existing.setId(9L);
+        existing.setCameraCode("DA8119489");
+        existing.setCameraName("CV1_Cam1");
+        existing.setLineId(3);
+        existing.setWorkstationId(14);
+        existing.setIsActive(active);
+        existing.setCameraType(type);
+        return existing;
+    }
+
+    @Test
+    @DisplayName("update: TEST→REAL 超配额 → 拒绝，不落库")
+    void updatePromoteToRealRejectedWhenQuotaExceeded() throws Exception {
+        when(cameraStatusMapper.selectById(9L)).thenReturn(existingCamera("TEST", 1));
+
+        stubRelation();
+        when(cameraStatusMapper.selectOne(any())).thenReturn(null);
+        when(cameraDirectory.countDimCameraByCodeExcept(anyString(), anyLong())).thenReturn(0);
+        when(cameraDirectory.countDimRealCameras()).thenReturn(3);
+        when(licenseService.checkCameraQuota(3))
+                .thenReturn("已达授权上限 3 台相机（当前 3 台），请升级授权后再新增");
+
+        mvc().perform(put("/api/cameras/9")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(om.writeValueAsString(cameraBody("DA8119489", "REAL"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(500));
+
+        verify(cameraStatusMapper, never()).updateById(any());
+        verify(cameraDirectory, never()).upsertDimCamera(any(), anyInt(), anyInt(), anyInt(),
+                anyString(), anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("update: TEST→REAL 未超配额 → 通过并写入 REAL")
+    void updatePromoteToRealAllowedUnderQuota() throws Exception {
+        when(cameraStatusMapper.selectById(9L)).thenReturn(existingCamera("TEST", 1));
+
+        stubRelation();
+        when(cameraStatusMapper.selectOne(any())).thenReturn(null);
+        when(cameraDirectory.countDimCameraByCodeExcept(anyString(), anyLong())).thenReturn(0);
+        when(cameraDirectory.countDimRealCameras()).thenReturn(1);
+
+        mvc().perform(put("/api/cameras/9")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(om.writeValueAsString(cameraBody("DA8119489", "REAL"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
+
+        ArgumentCaptor<CameraStatus> captor = ArgumentCaptor.forClass(CameraStatus.class);
+        verify(cameraStatusMapper).updateById(captor.capture());
+        assertEquals("REAL", captor.getValue().getCameraType());
+        verify(cameraDirectory).upsertDimCamera(any(), anyInt(), anyInt(), anyInt(),
+                eq("DA8119489"), anyString(), eq("REAL"));
+    }
+
+    @Test
+    @DisplayName("update: 已是启用中的 REAL（仅改名）→ 不重复校验配额")
+    void updateExistingRealSkipsQuota() throws Exception {
+        when(cameraStatusMapper.selectById(9L)).thenReturn(existingCamera("REAL", 1));
+
+        stubRelation();
+        when(cameraStatusMapper.selectOne(any())).thenReturn(null);
+        when(cameraDirectory.countDimCameraByCodeExcept(anyString(), anyLong())).thenReturn(0);
+
+        mvc().perform(put("/api/cameras/9")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(om.writeValueAsString(cameraBody("DA8119489", null))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
+
+        verify(licenseService, never()).checkCameraQuota(anyInt());
+        verify(cameraDirectory, never()).countDimRealCameras();
+    }
+
+    @Test
+    @DisplayName("update: 复活已删除的 REAL 相机（is_active=0）→ 重新占用配额，需校验")
+    void updateRevivingDeletedRealChecksQuota() throws Exception {
+        when(cameraStatusMapper.selectById(9L)).thenReturn(existingCamera("REAL", 0));
+
+        stubRelation();
+        when(cameraStatusMapper.selectOne(any())).thenReturn(null);
+        when(cameraDirectory.countDimCameraByCodeExcept(anyString(), anyLong())).thenReturn(0);
+        when(cameraDirectory.countDimRealCameras()).thenReturn(3);
+        when(licenseService.checkCameraQuota(3))
+                .thenReturn("已达授权上限 3 台相机（当前 3 台），请升级授权后再新增");
+
+        mvc().perform(put("/api/cameras/9")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(om.writeValueAsString(cameraBody("DA8119489", null))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(500));
+
+        verify(cameraStatusMapper, never()).updateById(any());
+    }
+
     // ---------------- 实体默认值 ----------------
 
     @Test

@@ -68,6 +68,44 @@ class LicenseAlertTest {
     }
 
     @Test
+    @DisplayName("EXPIRING（剩余≤30天）→ 落 WARNING 级「即将到期」告警，标题/正文含到期日与续期建议")
+    void expiringRaisesWarningAlert() {
+        listener.onLicenseAlert(new LicenseAlertEvent(
+                "EXPIRING", "授权将于 2026-12-31 到期，剩余 16 天", "2026-12-31", 16L, false));
+
+        ArgumentCaptor<String> type = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> level = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> title = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> msg = ArgumentCaptor.forClass(String.class);
+        verify(anomalyAlertRepository).insertCameraAlert(eq(0), eq(0), type.capture(), level.capture(),
+                title.capture(), msg.capture());
+
+        assertEquals("LICENSE_EXPIRED", type.getValue(), "沿用同一告警类型，恢复时才能按同一键关闭");
+        assertEquals("WARNING", level.getValue(), "即将到期是提醒级，不是 HIGH");
+        assertEquals("服务器授权即将到期", title.getValue());
+        assertTrue(msg.getValue().contains("2026-12-31"), "正文应含到期日：" + msg.getValue());
+        assertTrue(msg.getValue().contains("16"), "正文应含剩余天数：" + msg.getValue());
+        assertTrue(msg.getValue().contains("续期"), "正文应给出处置建议：" + msg.getValue());
+    }
+
+    @Test
+    @DisplayName("EXPIRING 双写新表 → severity=WARNING，detail.status=EXPIRING")
+    void expiringAlsoReportsWarningToNewTable() {
+        listener.onLicenseAlert(new LicenseAlertEvent(
+                "EXPIRING", "授权将于 2026-12-31 到期，剩余 16 天", "2026-12-31", 16L, false));
+
+        ArgumentCaptor<ExceptionSeverity> sev = ArgumentCaptor.forClass(ExceptionSeverity.class);
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> detail = ArgumentCaptor.forClass(Map.class);
+        verify(exceptionEventPort).report(any(), eq("LICENSE_EXPIRED"), sev.capture(),
+                eq(LicenseAlertListener.SOURCE_KEY), anyString(), anyString(), detail.capture(),
+                anyString(), isNull(), isNull());
+
+        assertEquals(ExceptionSeverity.WARNING, sev.getValue());
+        assertEquals("EXPIRING", detail.getValue().get("status"));
+    }
+
+    @Test
     @DisplayName("恢复 → 关闭既有告警，不新增")
     void recoveredResolvesExistingAlert() {
         when(anomalyAlertRepository.findUnresolvedAlertId(0, 0, "LICENSE_EXPIRED")).thenReturn(42L);

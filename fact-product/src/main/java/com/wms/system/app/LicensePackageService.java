@@ -165,7 +165,7 @@ public class LicensePackageService {
         txt.append("机器码        ").append(machineCode).append('\n');
         txt.append("指纹来源      ").append(source == null ? "未知" : source).append('\n');
         txt.append("主机名        ").append(hostname == null ? "-" : hostname).append('\n');
-        txt.append("现场相机数    ").append(cameraCount == null ? "未知" : cameraCount + " 台").append('\n');
+        txt.append("现场真实相机数 ").append(cameraCount == null ? "未知" : cameraCount + " 台（REAL，不含 TEST）").append('\n');
         txt.append("生成时间      ").append(generatedAt).append('\n');
         if (view.licenseId != null) {
             txt.append("当前授权      ").append(view.licenseId).append("（")
@@ -404,7 +404,7 @@ public class LicensePackageService {
                 && entry.payload.getMaxCameras() >= 0 && current > entry.payload.getMaxCameras()
                 && !ackQuota) {
             throw new LicensePackageException("LIC-QUOTA-001",
-                    "授权相机上限 " + entry.payload.getMaxCameras() + " 台，低于现场实际 "
+                    "授权相机上限 " + entry.payload.getMaxCameras() + " 台，低于现场 REAL 相机 "
                             + current + " 台；请勾选「确认按该上限运行」后再导入，或联系商务扩容");
         }
 

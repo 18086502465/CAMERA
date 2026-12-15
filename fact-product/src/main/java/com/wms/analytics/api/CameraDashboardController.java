@@ -7,6 +7,7 @@ import com.wms.masterdata.domain.model.DimWorkstation;
 import com.wms.device.infra.mapper.CameraStatusMapper;
 import com.wms.device.app.ICameraStatusService;
 import com.wms.device.app.CameraDirectory;
+import com.wms.device.app.CameraQuotaGuard;
 import com.wms.masterdata.app.IDimProductionLineService;
 import com.wms.masterdata.app.IDimWorkstationService;
 import com.wms.shared.common.PageParams;
@@ -468,12 +469,6 @@ public class CameraDashboardController {
         if (cameraDirectory.countDimCameraByCode(camera.getCameraCode()) > 0) {
             return ResultVO.fail("设备编号已存在");
         }
-        // 授权相机数配额（2026-11-12）。放在「编号已存在」之后：重号是更明确的原因，
-        // 先报配额会让用户以为「加不了」而实际只是编号冲突。复活同样占用配额，不能跳过。
-        String quotaError = licenseService.checkCameraQuota(cameraDirectory.countDimCameras());
-        if (quotaError != null) {
-            return ResultVO.fail(quotaError);
-        }
         if (camera.getStatus() == null || camera.getStatus().trim().isEmpty()) camera.setStatus("RUNNING");
         if (camera.getIsActive() == null) camera.setIsActive(1);
         // ★ 2026-11-05 新增：相机类型（REAL=真实产线相机，不参与定时清理；TEST=测试相机，参与清理）。
@@ -483,21 +478,34 @@ public class CameraDashboardController {
         if (typeError != null) {
             return ResultVO.fail(typeError);
         }
-        java.time.LocalDateTime now = java.time.LocalDateTime.now();
-        camera.setUpdateTime(now);
-        if (revivingDeleted) {
-            camera.setId(exists.getId());
-            camera.setIsActive(1);
-            camera.setCreateTime(exists.getCreateTime());
-            cameraStatusMapper.updateById(camera);
+        // ★ 授权相机数配额（2026-12-15 改口径）：只统计 REAL 真实相机，TEST 测试相机不占额度；
+        //   且配额检查 + 写库必须在同一把 JVM 锁内（CameraQuotaGuard，锁持有到事务提交后），
+        //   否则两个并发请求读到同一个 N 都放行 → 实际建成 N+2 台。放在「编号已存在」之后：
+        //   重号是更明确的原因，先报配额会让用户以为「加不了」而实际只是编号冲突。
+        final boolean reviving = revivingDeleted;
+        final java.time.LocalDateTime now = java.time.LocalDateTime.now();
+        return CameraQuotaGuard.withLock(() -> {
+            if (CAMERA_TYPE_REAL.equals(camera.getCameraType())) {
+                String quotaError = licenseService.checkCameraQuota(cameraDirectory.countDimRealCameras());
+                if (quotaError != null) {
+                    return ResultVO.fail(quotaError);
+                }
+            }
+            camera.setUpdateTime(now);
+            if (reviving) {
+                camera.setId(exists.getId());
+                camera.setIsActive(1);
+                camera.setCreateTime(exists.getCreateTime());
+                cameraStatusMapper.updateById(camera);
+                syncDimCamera(camera);
+                return ResultVO.success("创建成功");
+            }
+            camera.setId(null);
+            camera.setCreateTime(now);
+            cameraStatusMapper.insert(camera);
             syncDimCamera(camera);
             return ResultVO.success("创建成功");
-        }
-        camera.setId(null);
-        camera.setCreateTime(now);
-        cameraStatusMapper.insert(camera);
-        syncDimCamera(camera);
-        return ResultVO.success("创建成功");
+        });
     }
 
     @PutMapping("/{id}")
@@ -547,10 +555,25 @@ public class CameraDashboardController {
         if (typeError != null) {
             return ResultVO.fail(typeError);
         }
-        camera.setUpdateTime(java.time.LocalDateTime.now());
-        cameraStatusMapper.updateById(camera);
-        syncDimCamera(camera);
-        return ResultVO.success("更新成功");
+        // ★ 2026-12-15：配额只看 REAL。只有「本次会新增一个占用配额的 REAL 名额」时才校验：
+        //   ① TEST → REAL；② 复活已删除（is_active=0）的 REAL 相机（删除时 dim_camera 软删，
+        //   档案计数不含它，重新启用等于新增一台 REAL）。已是启用中的 REAL 相机改名称等不重复校验。
+        final boolean existingCountedAsReal = existing.getIsActive() != null && existing.getIsActive() == 1
+                && CAMERA_TYPE_REAL.equals(existing.getCameraType());
+        final boolean needsQuotaCheck = CAMERA_TYPE_REAL.equals(camera.getCameraType()) && !existingCountedAsReal;
+        final java.time.LocalDateTime now = java.time.LocalDateTime.now();
+        return CameraQuotaGuard.withLock(() -> {
+            if (needsQuotaCheck) {
+                String quotaError = licenseService.checkCameraQuota(cameraDirectory.countDimRealCameras());
+                if (quotaError != null) {
+                    return ResultVO.fail(quotaError);
+                }
+            }
+            camera.setUpdateTime(now);
+            cameraStatusMapper.updateById(camera);
+            syncDimCamera(camera);
+            return ResultVO.success("更新成功");
+        });
     }
 
     @GetMapping("/{id}/dependencies")

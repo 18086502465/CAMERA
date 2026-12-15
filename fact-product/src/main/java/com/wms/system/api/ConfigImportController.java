@@ -68,6 +68,14 @@ public class ConfigImportController {
     /** v3 H-3：Excel 解析在事务外，只有落库阶段用事务 */
     @Autowired private TransactionRunner txRunner;
 
+    /**
+     * 授权配额提示（2026-12-15）：配置导入新建的相机按约定默认 TEST，不占授权额度，
+     * 因此导入本身不拦；但用户若打算把它们改为 REAL，需要提前知道当前 REAL 与上限。
+     * 两个依赖都允许缺失（单测 / 精简环境），缺失时跳过提示。
+     */
+    @Autowired(required = false) private com.wms.system.app.LicenseService licenseService;
+    @Autowired(required = false) private com.wms.shared.license.CameraCountProvider cameraCountProvider;
+
     @GetMapping("/template")
     public void downloadTemplate(HttpServletResponse response) throws Exception {
         Workbook workbook = new XSSFWorkbook();
@@ -202,11 +210,49 @@ public class ConfigImportController {
         // Controller 不再依赖 org.springframework.transaction.support（铁律④）。
         final String writeMode = normalizedMode;
         txRunner.execute(() -> applyParsedRows(parsedRows, writeMode, result));
+        addQuotaWarningIfNeeded(result);
 
         if (result.getFailedRows() > 0) {
             return ResultVO.fail("导入完成，但存在失败行", result);
         }
         return ResultVO.success(result, "导入成功");
+    }
+
+    /**
+     * 配置导入的授权配额提示（2026-12-15，仅 warning 不拦导入）。
+     *
+     * <p>配置导入新建的相机在 {@code dim_camera} 一律按 TEST 建档（见
+     * {@code ConfigImportRepository.upsertDimCamera}），而授权相机上限只统计 REAL 相机 ——
+     * 导入不会突破配额。但现场常把导入进来的相机再逐个改成 REAL，所以这里提前把
+     * 「当前 REAL / 上限 / 本次新建」说清楚，避免改类型时才第一次碰到拒绝。
+     */
+    private void addQuotaWarningIfNeeded(ConfigImportResultDTO result) {
+        if (result.getCameraCreated() <= 0 || licenseService == null || cameraCountProvider == null) {
+            return;
+        }
+        try {
+            com.wms.shared.license.LicenseState s = licenseService.getState();
+            Integer max = s.getMaxCameras();
+            if (max == null || max < 0 || !s.getStatus().isUsable()) {
+                return; // 不限台数 / 授权不可用：问题在授权本身，不在这里提示
+            }
+            Integer real = cameraCountProvider.currentCameraCount();
+            if (real == null) {
+                return;
+            }
+            int created = result.getCameraCreated();
+            String head = "本次新建 " + created + " 台相机（默认 TEST，不占授权相机额度；当前 REAL "
+                    + real + " 台 / 授权上限 " + max + " 台）。";
+            if (real >= max) {
+                result.addWarning(head + "REAL 相机已达上限，改为 REAL 会被拒绝，如需更多真实相机请先升级授权。");
+            } else if (real + created > max) {
+                result.addWarning(head + "其中最多 " + (max - real) + " 台可改为 REAL，其余改为 REAL 时会被拒绝。");
+            } else {
+                result.addWarning(head + "如需改为 REAL，请在「相机管理」编辑，改类型时按上限校验。");
+            }
+        } catch (Exception ignored) {
+            // 提示失败不影响导入结果
+        }
     }
 
     /** 逐行 upsert（在事务内执行，语义与改造前的循环体完全一致） */

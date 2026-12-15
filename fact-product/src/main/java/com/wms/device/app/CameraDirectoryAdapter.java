@@ -96,4 +96,9 @@ public class CameraDirectoryAdapter implements CameraDirectory {
     public int countDimCameras() {
         return repository.countDimCameras();
     }
+
+    @Override
+    public int countDimRealCameras() {
+        return repository.countDimRealCameras();
+    }
 }

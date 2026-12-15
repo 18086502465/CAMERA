@@ -79,4 +79,10 @@ public interface CameraDirectory {
      * 会残留历史行，拿它计数会把配额撑爆。
      */
     int countDimCameras();
+
+    /**
+     * 当前有效真实相机（REAL）数 —— <b>License 配额判定口径（2026-12-15）</b>。
+     * TEST 测试相机不占授权额度；配额校验一律走本方法。
+     */
+    int countDimRealCameras();
 }

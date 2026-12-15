@@ -31,7 +31,10 @@
             <div class="status-desc">{{ state.message }}</div>
             <div v-if="state.expiredModeSource" class="status-desc subtle">
               到期策略：<span class="mono">{{ state.expiredMode }}</span>
-              （{{ modePlain }}，{{ state.expiredModeSource === 'license' ? '由授权单指定' : '来自服务器配置' }}）
+              （{{ modePlain }}，{{ policySourceText }}）
+            </div>
+            <div v-if="state.graceDays != null" class="status-desc subtle">
+              宽限期：到期后 {{ state.graceDays }} 天（宽限期内即使 readonly / block 也不暂停设备上报）
             </div>
           </div>
         </div>
@@ -132,6 +135,7 @@
             <el-descriptions-item label="到期日期">{{ state.expireAt || '—' }}</el-descriptions-item>
             <el-descriptions-item label="相机上限">
               {{ state.maxCameras === -1 ? '不限' : (state.maxCameras ?? '—') }}
+              <span class="hint">（只统计 REAL 真实产线相机，TEST 测试相机不占额度）</span>
             </el-descriptions-item>
             <el-descriptions-item label="授权文件">
               <span class="mono small">{{ state.licenseFile }}</span>
@@ -161,7 +165,7 @@
             <el-descriptions-item label="剩余天数">{{ preview.daysLeft ?? '—' }}</el-descriptions-item>
             <el-descriptions-item label="相机上限">
               {{ preview.maxCameras === -1 ? '不限' : (preview.maxCameras ?? '—') }}
-              <span v-if="preview.currentCameras !== null" class="hint">（现场 {{ preview.currentCameras }} 台）</span>
+              <span v-if="preview.currentCameras !== null" class="hint">（现场 REAL {{ preview.currentCameras }} 台，TEST 不占额度）</span>
             </el-descriptions-item>
             <el-descriptions-item label="到期策略">{{ preview.expiredModePlain || '跟随服务器配置' }}</el-descriptions-item>
             <el-descriptions-item label="机器码比对">
@@ -180,7 +184,7 @@
             show-icon
             :closable="false"
             class="gap-small"
-            :title="`相机上限 ${preview.maxCameras} 台低于现场实际 ${preview.currentCameras} 台`"
+            :title="`相机上限 ${preview.maxCameras} 台低于现场 REAL ${preview.currentCameras} 台`"
           >
             <el-checkbox v-model="ackQuota">我确认按该上限运行（导入后超出部分无法新增相机）</el-checkbox>
           </el-alert>
@@ -246,8 +250,9 @@
         <template #header><span class="card-title">授权说明</span></template>
         <ul class="notes">
           <li>授权不可用时（未安装且试用结束、文件无效、与本机不符、尚未生效、已过期），系统会<b>锁定管理页面</b>：只能进入本页导入新授权，无法切换页面或操作其他页面；更新授权后自动恢复。</li>
-          <li>到期后<b>设备是否暂停上报</b>由「过期策略」决定：<span class="mono">warn</span> 只锁管理页面、设备照常上报；<span class="mono">readonly</span> / <span class="mono">block</span> 在宽限期结束后还会暂停设备上报。</li>
-          <li>过期策略以授权单写明的为准；授权单未写明的取服务器配置（默认 <span class="mono">warn</span>）。如需「到期停止设备上报」，请在商务沟通时明确。</li>
+          <li>到期后<b>设备是否暂停上报</b>由「过期策略」决定：<span class="mono">warn</span> 只锁管理页面、设备照常上报；<span class="mono">readonly</span> / <span class="mono">block</span> 在宽限期（{{ graceDays }} 天）结束后还会暂停设备上报。</li>
+          <li>过期策略<b>授权单优先</b>：授权单写明的以授权单为准；授权单未写明的取服务器配置 <span class="mono">license.expired-mode</span>（默认 <span class="mono">warn</span>，可在 <span class="mono">/etc/default/camera-detection</span> 修改）。如需「到期停止设备上报」，请在商务沟通时明确。</li>
+          <li>相机上限只统计 <span class="mono">REAL</span>（真实产线相机）：<span class="mono">TEST</span> 测试相机不占额度；新增相机或把 TEST 改为 REAL 时校验上限，超出会被拒绝。</li>
           <li>续期：把新的机器码包发回研发重签即可，相机数与期限按合同。</li>
           <li>换机 / 重装系统：机器码会变，需要重新走一遍四步流程。</li>
           <li>授权用于留痕与提醒，不构成防破解的技术手段。</li>
@@ -320,11 +325,20 @@ const modePlain = computed(() => {
   return '到期后锁定管理页面，设备上报不受影响'
 })
 
+// 策略来源说清楚优先级：授权单带 expiredMode 时优先于服务器配置；未带才回退服务器配置
+const policySourceText = computed(() =>
+  state.value?.expiredModeSource === 'license'
+    ? '由授权单指定，优先于服务器配置'
+    : '授权单未写明，取服务器配置 license.expired-mode')
+
+// 宽限期天数由后端下发（license.grace-days），页面不写死
+const graceDays = computed(() => state.value?.graceDays ?? 7)
+
 // 设备侧两种情形分开写：不可用但没停设备（warn，或 readonly/block 仍在宽限期） vs 已停设备
 const deviceWarnDesc = computed(() => {
   const m = state.value?.expiredMode
   if (m === 'readonly' || m === 'block') {
-    return `当前为「${m}」策略且仍在宽限期内：设备图片上传和心跳暂未拦截，宽限期结束后会被暂停。请尽快更新授权。`
+    return `当前为「${m}」策略且仍在 ${graceDays.value} 天宽限期内：设备图片上传和心跳暂未拦截，宽限期结束后会被暂停。请尽快更新授权。`
   }
   return '当前为「warn」策略：设备图片上传和心跳照常运行，数据不会丢。请尽快更新授权。'
 })
@@ -334,7 +348,7 @@ const deviceBlockDesc = computed(() => {
   if (m === 'block') {
     return '当前为「block」策略：除登录和本页外的接口都已暂停，包括设备上传和心跳。更新授权后立即恢复。'
   }
-  return '当前为「readonly」策略：宽限期已结束（或授权不可用），设备图片上传和心跳已被拒绝。更新授权后立即恢复。'
+  return `当前为「readonly」策略：${graceDays.value} 天宽限期已结束（或授权不可用），设备图片上传和心跳已被拒绝。更新授权后立即恢复。`
 })
 
 const loadStatus = async () => {

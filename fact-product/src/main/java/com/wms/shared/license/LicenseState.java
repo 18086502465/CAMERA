@@ -57,6 +57,13 @@ public class LicenseState implements Serializable {
      */
     private String expiredModeSource;
 
+    /**
+     * 当前生效的宽限天数（服务器配置 {@code license.grace-days}，默认 7）。
+     * 只读展示用：前端据此说明「宽限期内即使 readonly/block 也不停设备上报」，
+     * 不再把数字写死在页面文案里。
+     */
+    private Integer graceDays;
+
     /** 是否处于试用期（未安装授权且试用窗口未过）。 */
     private boolean trial;
 

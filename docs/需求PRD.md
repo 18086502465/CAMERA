@@ -317,8 +317,8 @@ C（批量上报）是冻结契约、D（单图上传）是调试端点 —— *
 | 编号 | 需求 | 关键规则 |
 |---|---|---|
 | LIC-01 | 授权文件位置 | `${app.home}/data/license/license.lic`，**必须应用用户 `cdsys` 可写且在 systemd `ReadWritePaths` 内** —— 放 `/etc` 会让「上传新授权」永远 Permission denied，而旧授权还在、系统照常跑 |
-| LIC-02 | 三种过期策略 | `warn`（默认，管理页面锁定、设备上报不阻断）/ `readonly`（过宽限期拒绝设备写入）/ `block`（再拒绝业务查询） |
-| LIC-03 | 状态机 | `DISABLED` / `NOT_INSTALLED` / `VALID` / `EXPIRING` / `EXPIRED`；`grace-days=7`、`warn-days=30` |
+| LIC-02 | 三种过期策略 | `warn`（默认，管理页面锁定、设备上报不阻断）/ `readonly`（过宽限期拒绝设备写入）/ `block`（再拒绝业务查询）；**授权单优先**，未写明回退服务器配置；`/api/license` 返回只读 `graceDays`，授权页按来源动态展示 |
+| LIC-03 | 状态机 | `DISABLED` / `MISSING` / `INVALID` / `MACHINE_MISMATCH` / `NOT_YET` / `TRIAL` / `VALID` / `EXPIRING` / `EXPIRED`；`grace-days=7`、`warn-days=30`；`usable = DISABLED/TRIAL/VALID/EXPIRING` |
 | LIC-04 | 机器绑定 | 指纹变化（换主板/重装/虚拟机克隆）→ 需重新签发；排障可临时 `enforce-machine=false` |
 | LIC-05 | **签名安全边界** | 对称密钥在 jar 里，反编译可提取 → **只挡"改到期日/换机器拷/过期继续用"，挡不住逆向**。不可对客户承诺"无法破解" |
 | LIC-06 | 签发两端一致 | Java 与 `installer/linux/scripts/gen_license.py` 的密钥与 base64 变体必须逐字节一致；`LicenseSignerTest.GOLDEN` 固化了真实签发文件 —— **不要为了变绿去改 GOLDEN** |
@@ -329,6 +329,8 @@ C（批量上报）是冻结契约、D（单图上传）是调试端点 —— *
 | LIC-13 | 试用 60 天（2026-11-21）✅ | 未装授权时 `TRIAL` 状态：试用起始日写 `sys_system_setting` 内部键（`license.trial.startedAt`，`is_editable=0`）防重启重置；试用上限 `license.trial-cameras`（默认 30）；试用结束回到 MISSING |
 | LIC-18 | 到期整站锁定（2026-12-15 变更，替代旧「非模态浮层」）✅ | `utils/license-lock.js` + `stores/license.js`：`usable=false`（MISSING/INVALID/MACHINE_MISMATCH/NOT_YET/EXPIRED）时路由守卫把除 `/system/license` 外的页面全部拦回授权页，`App.vue` 用 `LicenseLock.vue` 整屏锁屏替换 `router-view`（Layout 与按钮不渲染 → 不能切页、不能操作）；管理员在授权页导入新授权后自动解锁，普通用户只看到「联系管理员」+ 退出登录；接口失败 fail-open；设备上报仍按 `warn/readonly/block` 策略 |
 | LIC-19 | 四步交付流程（2026-11-21）✅ | ①`GET /api/license/machine-code-package` 出机器码包 zip（json+txt+README+MANIFEST，无敏感信息）②`POST /preview` 只读内存验签出摘要 + 5 分钟 previewToken ③`POST /import`（token+sha256 双校验、配额需 `ackQuota`、备份原子替换）④载荷 v2 新增 `expiredMode`（优先级 载荷 > 配置；`FAIL_ON_UNKNOWN_PROPERTIES=false` 保证旧 jar 向后兼容）；签发工具 `issue_license.py`（issue/inspect/ledger/keygen）+ Tkinter GUI，签名与 Java 同构由 GOLDEN 向量锁死 |
+| LIC-20 | 到期前告警（2026-12-15）✅ | `LicenseStatus.needsAttention()` = 问题态 或 `EXPIRING`（剩余 ≤ `warn-days` 30 天）；`LicenseCheckTask` 每小时 :05 仅在状态切换时发 `LicenseAlertEvent`：问题态 `LICENSE_EXPIRED/HIGH`，`EXPIRING` 为 `LICENSE_EXPIRED/WARNING`「服务器授权即将到期」，旧表 `fact_anomaly_alert` 与新表 `sys_exception_event` 双写；同状态不重复发，续期回 `VALID/TRIAL/DISABLED` 自动解除 |
+| LIC-21 | 相机配额只统计 REAL（2026-12-15）✅ | 配额口径 = `dim_camera` 未删除且 `camera_type='REAL'`（`countDimRealCameras`），`TEST` 不占额度；`create` 仅 `REAL` 校验，`update` 仅 `TEST→REAL` 与复活已删除 `REAL` 校验；`CameraQuotaGuard` JVM 级锁持有到事务提交/回滚后释放防并发超配；配置导入新建按 `TEST` 建档不拦、结果 `warnings` 提示当前 REAL/上限/新建数；机器码包 `cameraCount` 与授权包预览/导入 `currentCameras` 同口径取 REAL |
 
 ### 3.10 账号、权限与操作日志 ✅ 已实现
 

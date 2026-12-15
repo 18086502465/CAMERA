@@ -259,6 +259,30 @@ class LicenseServiceTest {
         assertEquals("config", s.getExpiredModeSource());
     }
 
+    @Test
+    void 状态应带出生效宽限期天数供前端展示() {
+        writeLicense(LocalDate.now().plusDays(365), -1, "*");
+        service.reload();
+        LicenseState s = service.getState();
+        assertEquals(Integer.valueOf(7), s.getGraceDays(), "graceDays 应与 license.grace-days 配置一致");
+        ReflectionTestUtils.setField(service, "graceDays", 15);
+        assertEquals(Integer.valueOf(15), service.getState().getGraceDays(), "改了配置应即时反映");
+    }
+
+    @Test
+    void 即将到期属于需关注但不算问题态也不阻断() {
+        writeLicense(LocalDate.now().plusDays(10), -1, "*");
+        service.reload();
+        LicenseState s = service.getState();
+        assertEquals(LicenseStatus.EXPIRING, s.getStatus());
+        assertTrue(s.getStatus().needsAttention(), "EXPIRING 应进告警提醒");
+        assertFalse(s.getStatus().isProblem(), "EXPIRING 不是问题态，不能影响 writeBlocked");
+        assertTrue(s.getStatus().isUsable(), "EXPIRING 仍可用，不得触发整站锁定");
+        assertFalse(s.isWriteBlocked());
+        assertFalse(LicenseStatus.VALID.needsAttention());
+        assertTrue(LicenseStatus.EXPIRED.needsAttention());
+    }
+
     // ==================== 辅助 ====================
 
     private void writeLicense(LocalDate expire, int maxCameras, String machine) {

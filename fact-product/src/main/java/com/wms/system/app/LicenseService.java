@@ -178,6 +178,7 @@ public class LicenseService {
         String mode = effectiveExpiredMode(current);
         s.setExpiredMode(mode);
         s.setExpiredModeSource(expiredModeSource(current));
+        s.setGraceDays(graceDays);
 
         if (staticStatus != null) {
             s.setStatus(staticStatus);

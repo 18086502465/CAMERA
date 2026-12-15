@@ -106,9 +106,22 @@ public class CameraDirectoryRepository {
                 cameraCode, cameraId);
     }
 
-    /** 有效相机档案总数（License 配额判定用，只数未删除的配置行）。 */
+    /** 有效相机档案总数（只数未删除的配置行）。 */
     public int countDimCameras() {
         return countOrZero("SELECT COUNT(*) FROM dim_camera WHERE IFNULL(is_deleted,0)=0");
+    }
+
+    /**
+     * 有效真实相机（REAL）档案数 —— <b>License 配额判定口径（2026-12-15 改）</b>。
+     *
+     * <p>只数 {@code camera_type='REAL'} 的未删除行：TEST 测试相机不占授权额度。
+     * 原口径 {@link #countDimCameras()} 把 TEST 一并算入，导致「临时测试相机 + 压测相机
+     * 把正式额度吃满，现场 REAL 相机没几台却加不了」。{@code countDimCameras()} 仍保留
+     * 给「全部相机数」类统计使用，配额一律走本方法。
+     */
+    public int countDimRealCameras() {
+        return countOrZero("SELECT COUNT(*) FROM dim_camera WHERE IFNULL(is_deleted,0)=0 "
+                + "AND UPPER(IFNULL(camera_type,'TEST'))='REAL'");
     }
 
     /**
