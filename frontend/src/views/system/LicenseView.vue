@@ -304,7 +304,14 @@ const importResult = ref('')
 const importError = ref('')
 const importErrorCode = ref('')
 
-const statusMeta = computed(() => STATUS_MAP[state.value?.status] || { type: 'info', text: state.value?.status || '未知', icon: '❔' })
+const statusMeta = computed(() => {
+  const s = state.value
+  // 试用期结束后后端给的是 MISSING + trial=true，文案不能说成「未安装」（用户装过、只是试用到期）
+  if (s?.status === 'MISSING' && s.trial) {
+    return { type: 'danger', text: '试用期已结束', icon: '⛔' }
+  }
+  return STATUS_MAP[s?.status] || { type: 'info', text: s?.status || '未知', icon: '❔' }
+})
 
 const modePlain = computed(() => {
   const m = state.value?.expiredMode

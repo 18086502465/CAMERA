@@ -8,7 +8,7 @@
  *   ③ 管理员在授权页不锁（要导入新授权），其他页面锁；
  *   ④ 普通用户在授权页也锁（他改不了授权，只能看锁屏提示找管理员）。
  */
-import { isLicenseLocked, shouldShowLockScreen } from '../src/utils/license-lock.js'
+import { isLicenseLocked, lockScreenTitle, shouldShowLockScreen } from '../src/utils/license-lock.js'
 
 let passed = 0
 let failed = 0
@@ -25,7 +25,8 @@ const MISSING = { status: 'MISSING', usable: false }
 const INVALID = { status: 'INVALID', usable: false }
 const MISMATCH = { status: 'MACHINE_MISMATCH', usable: false }
 const NOT_YET = { status: 'NOT_YET', usable: false }
-const TRIAL = { status: 'TRIAL', usable: true }
+const TRIAL = { status: 'TRIAL', usable: true, trial: true, trialDaysLeft: 59 }
+const TRIAL_OVER = { status: 'MISSING', usable: false, trial: true, trialDaysLeft: 0 }
 const VALID = { status: 'VALID', usable: true, daysLeft: 1063 }
 const EXPIRING = { status: 'EXPIRING', usable: true, daysLeft: 12 }
 
@@ -36,6 +37,7 @@ console.log('-- 锁定条件 --')
 eq('状态为 null（未加载/接口失败）不锁', isLicenseLocked(null), false)
 eq('usable=true 不锁', isLicenseLocked(VALID), false)
 eq('试用中不锁', isLicenseLocked(TRIAL), false)
+eq('试用期到期（MISSING + trial）锁定', isLicenseLocked(TRIAL_OVER), true)
 eq('即将到期（仍可用）不锁', isLicenseLocked(EXPIRING), false)
 eq('已过期锁定', isLicenseLocked(EXPIRED), true)
 eq('未安装授权锁定', isLicenseLocked(MISSING), true)
@@ -79,6 +81,16 @@ eq('普通用户在首页锁定', shouldShowLockScreen({
 eq('普通用户授权正常时不锁', shouldShowLockScreen({
   state: TRIAL, routePath: '/system/license', isPublic: false, isAdmin: false
 }), false)
+
+// ⑤ 锁屏标题（试用期结束与未安装同为 MISSING，标题要区分）
+console.log('-- 锁屏标题 --')
+eq('试用期到期标题', lockScreenTitle(TRIAL_OVER), '试用期已结束')
+eq('全新未安装标题', lockScreenTitle(MISSING), '未安装正式授权')
+eq('正式授权到期标题', lockScreenTitle(EXPIRED), '服务器授权已到期')
+eq('授权文件无效标题', lockScreenTitle(INVALID), '授权文件无效')
+eq('机器码不符标题', lockScreenTitle(MISMATCH), '授权与本机不符')
+eq('尚未生效标题', lockScreenTitle(NOT_YET), '授权尚未生效')
+eq('无状态标题兜底', lockScreenTitle(null), '服务器授权不可用')
 
 console.log(`\n结果：${passed} 通过 / ${failed} 失败`)
 process.exit(failed === 0 ? 0 : 1)

@@ -36,6 +36,7 @@
  */
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
+import { lockScreenTitle } from '../utils/license-lock'
 import { useLicenseStore } from '../stores/license'
 import { useUserStore } from '../stores/user'
 
@@ -46,14 +47,7 @@ const userStore = useUserStore()
 const info = computed(() => licenseStore.info)
 const isAdmin = computed(() => userStore.isAdmin)
 
-const TITLE_MAP = {
-  MISSING: '未安装正式授权',
-  INVALID: '授权文件无效',
-  MACHINE_MISMATCH: '授权与本机不符',
-  NOT_YET: '授权尚未生效',
-  EXPIRED: '服务器授权已到期'
-}
-const title = computed(() => TITLE_MAP[info.value?.status] || '服务器授权不可用')
+const title = computed(() => lockScreenTitle(info.value))
 
 const deviceText = computed(() => info.value?.writeBlocked
   ? '设备图片上传和心跳也已暂停，相机暂时无法上报数据。'

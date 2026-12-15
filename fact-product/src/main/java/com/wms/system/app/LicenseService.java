@@ -28,16 +28,20 @@ import java.time.temporal.ChronoUnit;
  * 相机数量上限采用「外部传入当前数量再判定」的方式（见 {@link #checkCameraQuota(int)}），
  * 避免本类反向依赖 device 域。
  *
+ * <p><b>管理页面锁定</b>（2026-12-15）：授权不可用（{@code usable=false}：MISSING / INVALID /
+ * MACHINE_MISMATCH / NOT_YET / EXPIRED，含试用期结束后的 MISSING）时，前端整站锁定，
+ * 只能进入授权页导入新授权；与下面的设备侧策略相互独立。
+ *
  * <p><b>三种过期策略</b>（{@code license.expired-mode}）：
  * <ul>
- *   <li>{@code warn}（默认）—— 只告警，永不阻断。产线不会因为授权到期停摆；</li>
+ *   <li>{@code warn}（默认）—— 设备侧永不阻断。产线不会因为授权到期停摆；</li>
  *   <li>{@code readonly} —— 过宽限期后拒绝<b>设备写入</b>（上传/心跳/batch），
  *       管理端仍可登录、可查看、可上传新授权；</li>
  *   <li>{@code block} —— 在 readonly 基础上再拒绝普通业务查询，只放行登录与授权页。</li>
  * </ul>
  *
- * <p><b>为什么默认 warn</b>：这是产线系统，一次误判就是停线。授权机制先做到
- * 「可见、可告警、可续期」，强制阻断必须由运维在装好授权后显式开启。
+ * <p><b>为什么默认 warn</b>：这是产线系统，一次误判就是停线。设备上报默认不停，
+ * 管理页面仍会锁定以推动续期。
  */
 @Service
 @Slf4j

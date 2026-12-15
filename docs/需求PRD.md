@@ -317,7 +317,7 @@ C（批量上报）是冻结契约、D（单图上传）是调试端点 —— *
 | 编号 | 需求 | 关键规则 |
 |---|---|---|
 | LIC-01 | 授权文件位置 | `${app.home}/data/license/license.lic`，**必须应用用户 `cdsys` 可写且在 systemd `ReadWritePaths` 内** —— 放 `/etc` 会让「上传新授权」永远 Permission denied，而旧授权还在、系统照常跑 |
-| LIC-02 | 三种过期策略 | `warn`（默认，只告警不阻断）/ `readonly`（过宽限期拒绝设备写入）/ `block`（再拒绝业务查询） |
+| LIC-02 | 三种过期策略 | `warn`（默认，管理页面锁定、设备上报不阻断）/ `readonly`（过宽限期拒绝设备写入）/ `block`（再拒绝业务查询） |
 | LIC-03 | 状态机 | `DISABLED` / `NOT_INSTALLED` / `VALID` / `EXPIRING` / `EXPIRED`；`grace-days=7`、`warn-days=30` |
 | LIC-04 | 机器绑定 | 指纹变化（换主板/重装/虚拟机克隆）→ 需重新签发；排障可临时 `enforce-machine=false` |
 | LIC-05 | **签名安全边界** | 对称密钥在 jar 里，反编译可提取 → **只挡"改到期日/换机器拷/过期继续用"，挡不住逆向**。不可对客户承诺"无法破解" |

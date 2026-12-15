@@ -503,15 +503,15 @@ public class LicensePackageService {
     private String modePlain(LicensePayload p) {
         String mode = effectiveMode(p);
         if (mode == null) {
-            return "跟随服务器配置（默认只提示）";
+            return "跟随服务器配置（默认到期后锁定管理页面，设备上报不受影响）";
         }
         switch (mode) {
             case "readonly":
-                return "到期后停止设备数据上报（管理端仍可导入新授权）";
+                return "到期后锁定管理页面，并停止设备数据上报";
             case "block":
-                return "到期后仅保留登录与授权页";
+                return "到期后锁定管理页面，仅保留登录与授权页";
             default:
-                return "到期后只弹提示，不影响功能";
+                return "到期后锁定管理页面，设备上报不受影响";
         }
     }
 

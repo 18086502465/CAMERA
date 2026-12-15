@@ -20,3 +20,18 @@ export function shouldShowLockScreen({ state, routePath, isPublic, isAdmin }) {
   if (routePath === '/system/license' && isAdmin) return false
   return true
 }
+
+const LOCK_TITLES = {
+  MISSING: '未安装正式授权',
+  INVALID: '授权文件无效',
+  MACHINE_MISMATCH: '授权与本机不符',
+  NOT_YET: '授权尚未生效',
+  EXPIRED: '服务器授权已到期'
+}
+
+/** 锁屏标题；试用期结束也落成 MISSING + trial=true，单独给「试用期已结束」。 */
+export function lockScreenTitle(state) {
+  if (!state) return '服务器授权不可用'
+  if (state.status === 'MISSING' && state.trial) return '试用期已结束'
+  return LOCK_TITLES[state.status] || '服务器授权不可用'
+}
