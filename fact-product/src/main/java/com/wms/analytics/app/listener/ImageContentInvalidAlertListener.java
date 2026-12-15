@@ -112,21 +112,28 @@ public class ImageContentInvalidAlertListener {
         }
         try {
             Long alertId = openAlertIds.remove(camera);
+            boolean resolvedAlert = false;
             if (alertId == null) {
                 if (!recoveryChecked.add(camera)) {
                     return;
                 }
                 int[] loc = locate(camera);
                 alertId = anomalyAlertRepository.findUnresolvedAlertId(loc[0], loc[1], ALERT_TYPE);
-                if (alertId == null) {
-                    return;
-                }
             }
-            anomalyAlertRepository.resolveCameraAlert(alertId, "AUTO_RECOVER");
+            if (alertId != null) {
+                anomalyAlertRepository.resolveCameraAlert(alertId, "AUTO_RECOVER");
+                resolvedAlert = true;
+            }
+            // 2026-12-15：即使旧表没有对应告警（监听器上线前只写了异常事件），
+            // 成功上传也把异常中心那条未解决事件标记恢复 —— 重启后每台相机只补一次。
+            int recoveredEvents = 0;
             if (exceptionEventPort != null) {
-                exceptionEventPort.markRecovered("camera:" + camera, ALERT_TYPE);
+                recoveredEvents = exceptionEventPort.markRecovered("camera:" + camera, ALERT_TYPE);
             }
-            log.info("相机 {} 已恢复正常上传，图片损坏告警自动关闭（alert_id={}）", camera, alertId);
+            if (resolvedAlert || recoveredEvents > 0) {
+                log.info("相机 {} 已恢复正常上传，图片损坏告警自动关闭（alert_id={}，事件解除 {} 条）",
+                        camera, alertId, recoveredEvents);
+            }
         } catch (Exception e) {
             log.debug("自动关闭图片损坏告警失败（下次成功上传会再试）: camera={} {}", camera, e.getMessage());
         }

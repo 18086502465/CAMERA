@@ -85,7 +85,7 @@ class ImageContentInvalidAlertTest {
     }
 
     @Test
-    @DisplayName("没有坏包告警的相机上传成功 → 只查一次兜底，不写库")
+    @DisplayName("没有坏包告警的相机上传成功 → 只查一次兜底，不写库；仅补一次异常事件恢复")
     void successWithoutAlertDoesNothing() {
         when(anomalyAlertRepository.findUnresolvedAlertId(anyInt(), anyInt(), eq("IMAGE_CONTENT_INVALID")))
                 .thenReturn(null);
@@ -95,6 +95,9 @@ class ImageContentInvalidAlertTest {
 
         verify(anomalyAlertRepository).findUnresolvedAlertId(anyInt(), anyInt(), eq("IMAGE_CONTENT_INVALID"));
         verify(anomalyAlertRepository, never()).resolveCameraAlert(any(), anyString());
+        // 监听器上线前只写了异常事件的情况：恢复也补一次（每台相机重启后只补一次）
+        verify(exceptionEventPort, org.mockito.Mockito.times(1))
+                .markRecovered("camera:DA0000001", "IMAGE_CONTENT_INVALID");
     }
 
     @Test
