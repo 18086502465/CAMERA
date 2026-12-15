@@ -415,9 +415,9 @@ public class StatsRollupTask {
     private void raiseFailureAlert(LocalDate startDate, LocalDate endDate, String reason) {
         try {
             anomalyAlertRepository.insertCameraAlert(0, 0, ALERT_TYPE, "HIGH",
-                    "统计对比聚合失败：" + startDate + " ~ " + endDate,
-                    reason + "。统计对比页面将回退到实时计算（响应变慢）；"
-                            + "可用「系统配置 → 手动触发聚合」补跑，重跑幂等。");
+                    "统计对比数据汇总失败：" + startDate + " ~ " + endDate,
+                    "汇总 " + startDate + " 到 " + endDate + " 的统计对比数据时出错：" + reason
+                            + "。统计对比页面会改为临时计算、打开变慢；可以在「系统配置」里手动重新汇总，重跑不会产生重复数据。");
         } catch (Exception e) {
             log.error("[统计聚合] 写入 {} 告警失败: {}", ALERT_TYPE, e.getMessage());
         }

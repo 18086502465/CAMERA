@@ -416,19 +416,19 @@ public class CameraStatusServiceImpl implements ICameraStatusService {
         double temperatureWarning = getDecimalSettingCached("alert.temperatureWarning", 70D);
 
         boolean cpuHigh = dto.getCpuUsage() != null && dto.getCpuUsage() > cpuWarning;
-        evaluateAlert(cameraCode, "CPU_HIGH", cpuHigh, lineId, workstationId, "WARNING", "相机CPU过高",
+        evaluateAlert(cameraCode, "CPU_HIGH", cpuHigh, lineId, workstationId, "WARNING", "相机 CPU 使用率过高",
                 subject + " CPU 使用率 " + dto.getCpuUsage() + "%，超过阈值 " + cpuWarning
-                        + "%。建议检查算法进程、设备散热和后台任务。", now);
+                        + "%，请检查这台相机的程序和散热。", now);
 
         boolean memoryHigh = dto.getMemoryUsage() != null && dto.getMemoryUsage() > memoryWarning;
-        evaluateAlert(cameraCode, "MEMORY_HIGH", memoryHigh, lineId, workstationId, "WARNING", "相机内存过高",
+        evaluateAlert(cameraCode, "MEMORY_HIGH", memoryHigh, lineId, workstationId, "WARNING", "相机内存占用过高",
                 subject + " 内存使用率 " + dto.getMemoryUsage() + "%，超过阈值 " + memoryWarning
-                        + "%。建议检查内存泄漏、缓存堆积和服务重启策略。", now);
+                        + "%，请检查这台相机是否内存持续上涨或长期没重启。", now);
 
         boolean temperatureHigh = dto.getTemperature() != null && dto.getTemperature() > temperatureWarning;
         evaluateAlert(cameraCode, "TEMPERATURE_HIGH", temperatureHigh, lineId, workstationId, "WARNING", "相机温度过高",
                 subject + " 设备温度 " + dto.getTemperature() + "℃，超过阈值 " + temperatureWarning
-                        + "℃。建议检查机柜散热、风扇和环境温度。", now);
+                        + "℃，请检查机柜散热、风扇和环境温度。", now);
     }
 
     /**
@@ -452,8 +452,8 @@ public class CameraStatusServiceImpl implements ICameraStatusService {
             String text = message;
             if (outcome.getSuppressedCount() > 0) {
                 long lastingMinutes = Math.max(1L, (now - outcome.getActiveSinceMillis()) / 60_000L);
-                text = message + "（该告警已持续约 " + lastingMinutes + " 分钟，期间抑制重复告警 "
-                        + outcome.getSuppressedCount() + " 条）";
+                text = message + "（已经持续约 " + lastingMinutes + " 分钟，期间又出现 "
+                        + outcome.getSuppressedCount() + " 次）";
             }
             CameraAlertEvent event = new CameraAlertEvent(lineId, workstationId, alertType, level, title, text);
             eventPublisher.publishEvent(event);

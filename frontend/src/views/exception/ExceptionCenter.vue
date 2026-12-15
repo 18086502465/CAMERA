@@ -4,7 +4,7 @@
     <div class="page-head">
       <div>
         <h2>{{ pageTitle }}</h2>
-        <p>统一汇聚服务器、相机、图片上报、业务数据与合规异常，支持从态势概览下钻到事件取证与处置闭环。</p>
+        <p>服务器、相机、图片上传、业务数据和账号安全的异常都汇总在这里，可以逐条查看原因并标记处理。</p>
       </div>
       <div class="head-actions">
         <el-switch
@@ -25,26 +25,26 @@
       <el-card shadow="never" class="kpi">
         <span>未解决异常</span>
         <strong>{{ numOrDash(totals.open) }}</strong>
-        <small>服务器 / 相机 / 图片 / 业务 / 合规合计</small>
+        <small>五个分类合计</small>
       </el-card>
       <el-card shadow="never" class="kpi danger">
         <span>高危未解决</span>
         <strong>{{ numOrDash(totals.highOpen) }}</strong>
-        <small>致命与高危事件，优先处置</small>
+        <small>致命和高危，优先处理</small>
       </el-card>
       <el-card shadow="never" class="kpi warning">
         <span>今日新增</span>
         <strong>{{ numOrDash(summary.todayNewTotal) }}</strong>
-        <small>自 00:00 起首次发生的事件</small>
+        <small>今天 0 点以后第一次出现</small>
       </el-card>
       <el-card shadow="never" class="kpi" :class="rateKpiClass">
         <span>图片上传失败率</span>
         <strong>{{ rateKpiText }}</strong>
-        <small>最近 {{ rateWindow.windowMinutes || 60 }} 分钟 · 失败 / 尝试</small>
+        <small>最近 {{ rateWindow.windowMinutes || 60 }} 分钟 · 失败 / 上传</small>
       </el-card>
     </div>
     <p class="kpi-note">
-      失败率 = 最近 60 分钟失败数 ÷ 尝试数；无样本显示「未接入」，不代表采集正常。
+      失败率 = 最近 60 分钟失败数 ÷ 上传数；没有上传记录时显示「未接入」，不代表正常。
     </p>
 
     <!-- ========== 分域层：五 tab + 类型分布下钻 ========== -->
@@ -97,7 +97,7 @@
         <div class="card-title">
           <div class="card-title-main">
             <span>图片上报健康度</span>
-            <small>上传链路的实时成功率与失败集中点</small>
+            <small>最近的上传成功率和失败最多的相机</small>
           </div>
           <el-radio-group v-model="trendHours" size="small" @change="loadTrend">
             <el-radio-button :value="6">6 小时</el-radio-button>
@@ -110,7 +110,7 @@
       <div class="rate-layout">
         <div class="rate-metrics">
           <div class="metric">
-            <span>尝试上传</span>
+            <span>上传数</span>
             <strong>{{ numOrDash(rateWindow.total) }}</strong>
           </div>
           <div class="metric">
@@ -122,7 +122,7 @@
             <strong :class="rateClass(rateWindow.failureRate)">{{ rateKpiText }}</strong>
           </div>
           <div class="metric">
-            <span>失败最多相机</span>
+            <span>失败最多的相机</span>
             <strong class="is-text">{{ topCameraText }}</strong>
           </div>
         </div>
@@ -138,7 +138,7 @@
       </div>
 
       <div v-if="topCameras.length" class="camera-strip">
-        <span class="camera-strip-label">失败集中相机（点击下钻）</span>
+        <span class="camera-strip-label">失败次数最多的相机（点击筛选）</span>
         <button
           v-for="c in topCameras"
           :key="c.cameraId"
@@ -158,7 +158,7 @@
         <div class="card-title">
           <div class="card-title-main">
             <span>异常事件</span>
-            <small>共 {{ total }} 条 · 最近发生时间倒序 · 同一异常按对象去重累计次数</small>
+            <small>共 {{ total }} 条 · 按最近发生时间排序 · 同一台设备同一个问题合并成一条，并记录出现次数</small>
           </div>
         </div>
       </template>
@@ -326,7 +326,7 @@
         <div class="card-title">
           <div class="card-title-main">
             <span>告警规则</span>
-            <span class="card-title-sub">阈值与静默窗口存在规则表，改数据不改代码；静默期事件照常入库</span>
+            <span class="card-title-sub">阈值和静默时段都可以在这里改，改完即时生效；静默期间仍会记录，只是不弹提醒</span>
           </div>
           <div class="rules-summary">
             <el-tag size="small">共 {{ ruleStatus.total || 0 }} 条</el-tag>
@@ -382,7 +382,7 @@
             </el-button>
           </template>
         </el-table-column>
-        <template #empty><span>暂无规则（请先执行 09_alert_rules.sql）</span></template>
+        <template #empty><span>暂无告警规则</span></template>
       </el-table>
     </el-card>
 
@@ -417,17 +417,17 @@
         </el-descriptions>
 
         <div class="detail-section">
-          <h4>事件正文</h4>
+          <h4>详情</h4>
           <div class="detail-text">{{ detailData.message }}</div>
         </div>
 
         <div v-if="detailData.suggestedAction" class="detail-section">
-          <h4>建议处理措施</h4>
+          <h4>怎么处理</h4>
           <div class="detail-advice">{{ detailData.suggestedAction }}</div>
         </div>
 
         <div v-if="detailData.refPath" class="detail-section">
-          <h4>关联样本</h4>
+          <h4>原始文件</h4>
           <div class="sample-box">
             <div class="sample-path">{{ detailData.refPath }}</div>
             <el-image
@@ -438,16 +438,16 @@
               :preview-src-list="[samplePreviewUrl]"
             />
             <div v-else class="sample-hint">
-              该格式浏览器无法直接渲染（见下方魔数探测结论），请下载后用专用工具复核。
+              浏览器打不开这种格式的图片，请下载后用图片查看工具打开。
             </div>
             <el-button size="small" type="primary" plain @click="handleDownloadSample">
-              下载原始样本
+              下载原始文件
             </el-button>
           </div>
         </div>
 
         <div v-if="detailPairs.length" class="detail-section">
-          <h4>结构化上下文</h4>
+          <h4>详细信息</h4>
           <el-descriptions :column="1" border size="small">
             <el-descriptions-item v-for="p in detailPairs" :key="p.key" :label="p.key">
               <span :class="{ 'mono-value': p.isHex }">{{ p.value }}</span>
@@ -530,7 +530,7 @@
             <span class="rule-silence-sep">–</span>
             <el-input v-model="ruleDraft.silenceEnd" placeholder="结束 HH:mm" :disabled="!ruleDraft.silenceEnabled" />
           </div>
-          <p class="rule-hint">静默期事件照常入库并标记「静默中」；结束时间早于开始时间表示跨午夜。</p>
+          <p class="rule-hint">静默期间仍会记录（显示为「静默中」），只是不弹提醒；结束时间早于开始时间表示跨零点。</p>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -711,12 +711,12 @@ const hasFilter = computed(() =>
 // 尚未接入的两个规划域要给明确说明，不能让「空白」被误读成「监控正常」
 const emptyText = computed(() => {
   if (hasFilter.value) {
-    return '当前筛选条件下没有事件，可尝试清空类型或相机筛选。'
+    return '没有符合条件的事件，可以清空筛选条件再看看。'
   }
   if (activeCategory.value === 'BUSINESS' || activeCategory.value === 'SECURITY') {
-    return '该域告警尚未接入（规划中）。已接入的服务器 / 相机 / 图片 / 失败率异常不受影响。'
+    return '这一类检查还没上线；服务器、相机、图片上传的告警不受影响。'
   }
-  return '当前分类下没有异常事件，说明该链路暂时正常。'
+  return '目前没有未处理的异常。'
 })
 
 const rateKpiText = computed(() => {

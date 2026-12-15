@@ -74,16 +74,19 @@ public class UploadFailedAlertListener {
             String reason = truncate(event.getReason(), 400);
             WindowStats stats = recordFailure(device);
 
-            String title = "设备图片上传失败：" + device;
+            String title = "图片上传中断：" + device;
             StringBuilder message = new StringBuilder()
-                    .append("设备 ").append(device).append(" 的图片上传未能完成（")
+                    .append("相机 ").append(device).append(" 上传图片时连接断了（")
                     .append(event.getErrorType()).append("）：").append(reason)
-                    .append("。该批次图片未入库，设备端应重传失败项；若持续出现，请检查设备网络与上传队列。");
-            // ★ N-02：带失败频次 —— 让运维区分「偶发 1 次」与「常态失败上百次」
-            message.append("【失败频次】最近 1 小时该设备失败 ").append(stats.recentCount)
-                    .append(" 次，自服务启动以来累计 ").append(stats.totalCount).append(" 次");
+                    .append("。这一批图片没有入库；设备通常会自动重传，如果一直传不上来，")
+                    .append("请检查这台相机的网线、交换机和上传超时设置。")
+                    // ★ N-02：带失败次数 —— 让运维区分「偶发 1 次」与「连续失败上百次」
+                    .append("最近 1 小时 ").append(stats.recentCount)
+                    .append(" 次，累计 ").append(stats.totalCount).append(" 次");
             if (stats.recentCount >= 10) {
-                message.append("（频次较高，疑似设备端持续重传或网络不稳）");
+                message.append("，次数偏多，请尽快检查这台相机的网络。");
+            } else {
+                message.append("。");
             }
 
             anomalyAlertRepository.insertCameraAlert(0, 0, ALERT_TYPE, "HIGH", title, message.toString());

@@ -96,12 +96,12 @@ public class TestCameraInProductionTask {
                     EVENT_TYPE,
                     sev,
                     SOURCE_KEY,
-                    "TEST 相机混入产线（" + rows.size() + " 台）",
-                    "近 24 小时有 " + rows.size() + " 台 camera_type=TEST 的相机仍在上报图片："
-                            + names + "。这些相机按清理策略每小时被删图，统计与清理互相打架。"
-                            + "请核实是否误标为 TEST；若确为产线在用，改为 REAL 并纳入保护集。",
+                    "测试相机还在传图：" + rows.size() + " 台",
+                    "最近 24 小时有 " + rows.size() + " 台测试相机仍然在上报图片：" + names
+                            + "。测试相机的图片每小时会被清理，统计也会把它们排除在外。"
+                            + "请在相机管理里确认这些相机是不是标错了类型。",
                     detail,
-                    "核对 dim_camera.camera_type：产线在用相机改为 REAL；纯测试相机停用上报。",
+                    "在相机管理里核对相机类型：产线在用的改成「真实」，纯测试的请停掉上报。",
                     null,
                     null);
             log.warn("[TEST相机巡检] {} 台 TEST 相机仍有产量", rows.size());

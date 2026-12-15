@@ -116,20 +116,20 @@ public class CameraHeartbeatWatchTask {
         detail.put("workstationId", s.workstationId);
 
         String name = s.cameraName == null || s.cameraName.trim().isEmpty() ? s.cameraCode : s.cameraName;
-        String msg = "相机 " + name + "(" + s.cameraCode + ") 心跳已超过 " + timeoutMinutes
-                + " 分钟未更新" + (s.lastHeartbeatAt == null ? "（从未收到心跳）" : "，最后心跳 " + s.lastHeartbeatAt)
-                + "。巡检扫 camera_status 独立判定，不依赖设备上报。";
+        String msg = "相机 " + name + "(" + s.cameraCode + ") 已经超过 " + timeoutMinutes
+                + " 分钟没有心跳" + (s.lastHeartbeatAt == null ? "（从来没有收到过）" : "（最后心跳 " + s.lastHeartbeatAt + "）")
+                + "。";
 
         exceptionEventPort.report(
                 ExceptionCategory.CAMERA,
                 EVENT_TYPE,
                 ruleService.severityOf(RULE_KEY, ExceptionSeverity.HIGH),
                 sourceKey(s.cameraCode),
-                "相机心跳离线",
+                "相机离线：" + s.cameraCode,
                 msg,
                 detail,
                 ruleService.suggestedActionOf(RULE_KEY,
-                        "检查相机供电/网线与采集程序；心跳恢复后告警自动解除。"),
+                        "检查相机电源、网线和采集程序；心跳恢复后告警会自动消失。"),
                 s.cameraCode,
                 null,
                 silenced);

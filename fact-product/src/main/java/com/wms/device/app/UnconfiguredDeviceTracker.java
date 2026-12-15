@@ -88,12 +88,12 @@ public class UnconfiguredDeviceTracker {
                 EVENT_TYPE,
                 ruleService.severityOf(RULE_KEY, ExceptionSeverity.WARNING),
                 sourceKey(deviceId),
-                "设备上报但未建档",
-                "设备 " + deviceId + " 最近 " + windowMinutes + " 分钟内被拒 " + count
-                        + " 次（dim_camera 无记录）。心跳与图片状态全部丢失，需先建档。",
+                "未登记的设备在上报：" + deviceId,
+                "设备 " + deviceId + " 最近 " + windowMinutes + " 分钟里上报了 " + count
+                        + " 次，但系统里没有这台相机的档案，心跳和图片都不会保存。请先在相机管理里登记这台设备。",
                 detail,
                 ruleService.suggestedActionOf(RULE_KEY,
-                        "在相机档案中登记该 deviceId 并建立工位映射，告警随首次成功心跳自动解除。"),
+                        "在相机档案里登记这个设备并选择所属工位；登记成功后这条提示会自动消失。"),
                 deviceId,
                 null,
                 ruleService.isSilenced(RULE_KEY));

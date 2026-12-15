@@ -108,9 +108,9 @@ class LogNoiseReductionTest {
         assertEquals("SCHEMA_INDEX_MISSING", type.getValue());
         assertEquals("HIGH", level.getValue());
         assertTrue(title.getValue().contains("uk_defect_file_camera_file_name"), title.getValue());
-        assertTrue(msg.getValue().contains("幂等"), "正文应点明这是幂等防线缺失：" + msg.getValue());
-        assertTrue(msg.getValue().contains("purge_duplicate_images.sql"),
-                "正文应给出处置手段（清理脚本）：" + msg.getValue());
+        assertTrue(msg.getValue().contains("重复上传"), "正文应说明缺少索引会导致重复图片入库：" + msg.getValue());
+        assertTrue(msg.getValue().contains("重启服务"),
+                "正文应给出处置手段（重启服务自动补建）：" + msg.getValue());
     }
 
     @Test

@@ -301,18 +301,18 @@ public class TableRowGuardTask {
         detail.put("rows", rows);
         detail.put("softLimit", softLimit);
         detail.put("hardLimit", hardLimit);
-        String msg = "表 " + table + " 当前 " + rows + " 行，已超软上限 " + softLimit
-                + " 行（硬上限 " + hardLimit + " 行）。超硬上限时本任务会自动备份并裁剪最旧数据，"
-                + "但请先确认保留期配置是否过宽 —— 裁剪会丢失明细历史。";
+        String msg = "表 " + table + " 现在有 " + rows + " 行，已超过软上限 " + softLimit
+                + " 行（硬上限 " + hardLimit + " 行）。再涨到硬上限时会自动备份并删掉最旧的数据，"
+                + "请确认保留天数是不是设得太大了。";
         exceptionEventPort.report(
                 ExceptionCategory.SERVER,
                 EVENT_SOFT,
                 rows > hardLimit ? ExceptionSeverity.HIGH : ExceptionSeverity.WARNING,
                 "table:" + table,
-                "表行数超软上限：" + table,
+                "表数据太多：" + table,
                 msg,
                 detail,
-                "检查 sys_table_row_guard 的 retain_days 是否过宽；如需保留更长历史，走归档而不是让主表撑着。",
+                "在行数守卫配置里检查这张表的保留天数；需要留更久的历史请走归档，别让主表一直涨。",
                 null, null);
     }
 
@@ -325,18 +325,17 @@ public class TableRowGuardTask {
         detail.put("rowsBefore", before);
         detail.put("rowsAfter", after);
         detail.put("deleted", deleted);
-        String msg = "表 " + table + " 已自动裁剪：" + before + " → " + after + " 行（删除 " + deleted
-                + " 行）。被删数据已备份到 bak_" + table + "_<yyyyMMddHHmm>，"
-                + "备份表按 backup_retain_days 保留后整表 DROP。";
+        String msg = "表 " + table + " 已自动清理旧数据：" + before + " → " + after + " 行（删除 " + deleted
+                + " 行）。删之前已备份到 bak_" + table + "_<时间>，备份表到期后会自动删除。";
         exceptionEventPort.report(
                 ExceptionCategory.SERVER,
                 EVENT_HARD,
                 ExceptionSeverity.WARNING,
                 "table-trim:" + table,
-                "表行数已自动裁剪：" + table,
+                "表数据已自动清理：" + table,
                 msg,
                 detail,
-                "确认裁剪是否符合预期；如需恢复，从备份表回灌。",
+                "确认清理的数据是否符合预期；需要恢复的话从备份表导回去。",
                 null, null);
     }
 

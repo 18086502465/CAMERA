@@ -62,7 +62,7 @@ class LicenseAlertTest {
 
         assertEquals("LICENSE_EXPIRED", type.getValue());
         assertEquals("HIGH", level.getValue());
-        assertTrue(title.getValue().contains("EXPIRED"), "标题应含状态：" + title.getValue());
+        assertTrue(title.getValue().contains("已过期"), "标题应含中文状态：" + title.getValue());
         assertTrue(msg.getValue().contains("2026-11-23"), "正文应含到期日：" + msg.getValue());
         assertTrue(msg.getValue().contains("续期"), "正文应给出处置建议：" + msg.getValue());
     }

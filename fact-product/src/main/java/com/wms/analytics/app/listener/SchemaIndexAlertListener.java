@@ -43,21 +43,18 @@ public class SchemaIndexAlertListener {
     @EventListener
     public void onSchemaIndexFailed(SchemaIndexFailedEvent event) {
         try {
-            String title = "数据库索引缺失：" + event.getTableName() + "." + event.getIndexName();
+            String title = "数据库缺少索引：" + event.getTableName() + "." + event.getIndexName();
             StringBuilder message = new StringBuilder()
-                    .append("启动期补建索引失败：").append(event.getTableName()).append(".")
+                    .append("数据库缺少索引 ").append(event.getTableName()).append(".")
                     .append(event.getIndexName())
-                    .append("（").append(event.isUniqueIndex() ? "唯一索引" : "普通索引").append("）。原因：")
-                    .append(truncate(event.getReason(), 300));
+                    .append("（").append(event.isUniqueIndex() ? "唯一索引" : "普通索引").append("），")
+                    .append("服务启动时自动补建失败：").append(truncate(event.getReason(), 300)).append("。");
             if (event.isUniqueIndex()) {
-                message.append("。⚠ 唯一索引缺失 = **上传幂等的最后一道防线失效**：")
-                        .append("设备端未收到响应会重传同一张图，缺失该索引会导致重复数据入库，")
-                        .append("且每条重复行会带一份重复的缺陷框 → 缺陷框统计被同步放大。")
-                        .append("处置：① 用 docs/scripts/purge_duplicate_images.sql 清理重复数据")
-                        .append("（默认只预览，确认后再删；脚本会建备份表保留 7 天）；")
-                        .append("② 重新启动服务即可自动补建索引；③ 确认 fact_anomaly_alert 中本条已解决。");
+                message.append("缺少这个唯一索引，相机重复上传的同一张图会被当成新图再存一遍，")
+                        .append("缺陷数量也会跟着翻倍。处理办法：重启服务会自动再补建一次；")
+                        .append("如果库里已有重复数据，先清理重复再重启；仍补不上请联系技术支持。");
             } else {
-                message.append("。普通索引缺失只影响查询性能，下次发版/重启会自动补建。");
+                message.append("普通索引缺失只会让查询变慢，下次重启服务会自动补建。");
             }
             anomalyAlertRepository.insertCameraAlert(0, 0, ALERT_TYPE, "HIGH", title, message.toString());
         } catch (Exception e) {

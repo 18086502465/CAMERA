@@ -90,13 +90,11 @@ public class SlowQueryWatchTask {
                         EVENT_TYPE,
                         sev,
                         SOURCE_KEY,
-                        "数据库慢查询（" + slowCount + " 条）",
-                        "当前有 " + slowCount + " 条执行超过 " + thresholdSec
-                                + " 秒的非空闲会话（总连接 " + connCount
-                                + "）。可能拖慢接口响应。用 SHOW PROCESSLIST 定位具体 SQL，"
-                                + "检查索引与执行计划；必要时开启 slow_query_log 做历史分析。",
+                        "数据库有慢查询（" + slowCount + " 条）",
+                        "数据库当前有 " + slowCount + " 条查询已经执行超过 " + thresholdSec
+                                + " 秒还没结束（当前总连接 " + connCount + " 条），可能会让页面打开变慢。",
                         detail,
-                        "SHOW FULL PROCESSLIST 定位慢 SQL；EXPLAIN 检查索引；按需开启慢查询日志。",
+                        "用 SHOW FULL PROCESSLIST 查看是哪些 SQL；对慢 SQL 检查索引和执行计划，必要时开启慢查询日志。",
                         null,
                         null);
                 log.warn("[慢查询巡检] {} 条会话超过 {} 秒", slowCount, thresholdSec);

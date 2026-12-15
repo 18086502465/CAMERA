@@ -146,22 +146,21 @@ public class TaskStaleWatchTask {
         detail.put("thresholdMinutes", thresholdMinutes);
         detail.put("lastRunAt", last == null ? null : last.toString());
 
-        String msg = "定时任务 " + taskKey + " 已超过 " + thresholdMinutes
-                + " 分钟未更新心跳（预期每 " + period + " 分钟执行一次，最后执行 "
-                + (last == null ? "从未" : last) + "）。任务可能已停摆：检查应用 @Scheduled 是否启用、"
-                + "现场 cron 模板与实例是否一致（改模板≠改现场）、系统时间与负载。";
+        String msg = "定时任务 " + taskKey + " 已经超过 " + thresholdMinutes
+                + " 分钟没有运行（正常每 " + period + " 分钟一次，上次运行："
+                + (last == null ? "从未" : last) + "）。可能任务被停掉了，或者服务器上的定时配置与最新版本不一致。";
 
         String action = (ruleService == null)
-                ? "检查任务是否被禁用、现场 cron 是否与模板一致；恢复后告警自动解除。"
+                ? "检查任务是否被禁用、服务器上的定时配置是否与预期一致；恢复后告警会自动消失。"
                 : ruleService.suggestedActionOf(RULE_KEY,
-                        "检查任务是否被禁用、现场 cron 是否与模板一致；恢复后告警自动解除。");
+                        "检查任务是否被禁用、服务器上的定时配置是否与预期一致；恢复后告警会自动消失。");
 
         exceptionEventPort.report(
                 ExceptionCategory.SERVER,
                 EVENT_TYPE,
                 severity,
                 sourceKey(taskKey),
-                "定时任务失联：" + taskKey,
+                "定时任务没在跑了：" + taskKey,
                 msg,
                 detail,
                 action,

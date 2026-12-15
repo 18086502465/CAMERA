@@ -60,16 +60,16 @@ public class LicenseAlertListener {
             }
 
             String status = event.getStatus() == null ? "UNKNOWN" : event.getStatus();
-            String title = "服务器授权异常：" + status;
+            String statusLabel = statusLabel(status);
+            String title = "服务器授权异常：" + statusLabel;
             // 关键信息（状态/到期日/处置）放前 500 字 —— alert_message varchar(2000)，
             // Repository 会自动截断，但现场约定关键信息必须在前 500 字内可见。
             StringBuilder message = new StringBuilder()
-                    .append("【状态】").append(status)
-                    .append("【到期日】").append(event.getExpireAt() == null ? "无" : event.getExpireAt())
-                    .append("【剩余天数】").append(event.getDaysLeft() == null ? "无" : event.getDaysLeft())
-                    .append("【说明】").append(truncate(event.getMessage(), 300))
-                    .append("。请到「服务器授权」页核对授权文件与机器码；到期后默认 warn 模式只告警不停线，")
-                    .append("若合同约定 readonly/block 需在服务器配置 expired-mode，续期请联系供应商重新签发授权。");
+                    .append("服务器").append(statusLabel)
+                    .append("，到期日 ").append(event.getExpireAt() == null ? "未知" : event.getExpireAt())
+                    .append("，剩余 ").append(event.getDaysLeft() == null ? "未知" : event.getDaysLeft()).append(" 天。")
+                    .append(truncate(event.getMessage(), 300))
+                    .append("。请到「服务器授权」页核对授权文件和机器码，到期请联系供应商续期。");
 
             anomalyAlertRepository.insertCameraAlert(0, 0, ALERT_TYPE, "HIGH", title, message.toString());
             reportNewTable(event, status, title, message.toString());
@@ -120,6 +120,20 @@ public class LicenseAlertListener {
             exceptionEventPort.markRecovered(SOURCE_KEY, ALERT_TYPE);
         } catch (Exception e) {
             log.warn("解除新表 {} 告警失败（不影响旧表）: {}", ALERT_TYPE, e.getMessage());
+        }
+    }
+
+    private static String statusLabel(String status) {
+        switch (status) {
+            case "EXPIRED": return "已过期";
+            case "EXPIRING": return "即将到期";
+            case "INVALID": return "授权文件无效";
+            case "MACHINE_MISMATCH": return "授权与本机不匹配";
+            case "MISSING": return "未安装授权文件";
+            case "NOT_YET": return "授权尚未生效";
+            case "TRIAL": return "试用中";
+            case "VALID": return "正常";
+            default: return status;
         }
     }
 

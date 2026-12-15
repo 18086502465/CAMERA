@@ -106,7 +106,7 @@ public class LegacyAlertProjectionTask {
                         str(row.get("alert_title")) == null ? type : str(row.get("alert_title")),
                         str(row.get("alert_message")) == null ? type : str(row.get("alert_message")),
                         null,
-                        "到「异常告警」页按类型核对处置；旧表告警解决后本条自动解除。",
+                        "到「异常告警」页按类型处理；那边处理后，这里会自动消失。",
                         null,
                         null);
                 projected++;

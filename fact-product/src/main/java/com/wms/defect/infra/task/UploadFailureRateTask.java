@@ -159,13 +159,13 @@ public class UploadFailureRateTask {
                     EVENT_TYPE,
                     severity,
                     "upload:global",
-                    "图片上传失败率超阈值",
-                    "最近 " + window + " 分钟上传 " + total + " 张，失败 " + failed + " 张，失败率 "
-                            + String.format("%.2f", rate) + "%，超过阈值 " + threshold + "%"
+                    "图片上传失败率偏高",
+                    "最近 " + window + " 分钟共上传 " + total + " 张，失败 " + failed + " 张，失败率 "
+                            + String.format("%.2f", rate) + "%，超过 " + threshold + "%"
                             + topCameraText + "。",
                     detail,
-                    "请到「异常告警中心 → 图片上报异常」查看具体失败原因与隔离样本；"
-                            + "重点排查失败率最高的相机：网络/网线、相机输出格式、上传超时设置。",
+                    "到「异常中心 → 图片上报」查看具体失败原因；"
+                            + "重点检查失败最多的那台相机的网线、输出格式和上传超时设置。",
                     null,
                     null,
                     ruleService != null && ruleService.isSilenced(RULE_KEY));

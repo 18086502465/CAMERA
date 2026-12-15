@@ -72,6 +72,8 @@ FULL_DIR="${BACKUP_DIR}/full"
 BINLOG_DIR="${BACKUP_DIR}/binlog"
 LOG_DIR="${LOG_DIR:-/main/app/logs}"
 LOG_FILE="${LOG_DIR}/backup.log"
+# 本次运行的开始时刻：resolve_stale_alerts 用它区分「本轮新写的告警」和「历史残留」
+RUN_START="${RUN_START:-$(date '+%F %H:%M:%S')}"
 # binlog 副本保留天数。与 KEEP_FULL_DAYS 对齐（默认都是 14 天）：
 # 比最早的本地全量还旧的 binlog 没有「可以往上回放」的基线快照，留着也没用。
 # 注意 MySQL 侧 binlog_expire_logs_seconds 现场是 30 天（不是无限），所以副本
@@ -103,11 +105,30 @@ alert() {
   local level="$1" title="$2" message="$3"
   # 第 4 参数可选 alert_type，默认 BACKUP_FAILED；P1-3 恢复校验沿用 BACKUP_FAILED
   # 不再新增类型，避免 Java 侧 OPS_ALERT_TYPES 联动
-  local alert_type="${4:-BACKUP_FAILED}" esc_title esc
+  local alert_type="${4:-BACKUP_FAILED}" esc_title esc existing
   esc_title=$(printf "%s" "$title" | sed "s/'/''/g")
   esc=$(printf "%s" "$message" | sed "s/'/''/g")
   if ! command -v mysql >/dev/null 2>&1; then
     log "WARN: 无法写告警（mysql 客户端不可用）：[$level] $title"
+    return
+  fi
+  # 2026-12-15：同类型 + 同标题的未恢复告警只更新不新增（原来每次失败都 INSERT，
+  # 现场 188 上「图片备份部分失败」连续 35 天攒出 35 条未恢复告警，刷满告警页）。
+  existing=$(MYSQL_PWD="$DB_PASS" mysql -h"$DB_HOST" -u"$DB_USER" -N -B -D "$DB_NAME" -e "
+      SELECT alert_id FROM fact_anomaly_alert
+       WHERE alert_type='${alert_type}' AND is_resolved=0 AND alert_title='$esc_title'
+       ORDER BY alert_id DESC LIMIT 1;" 2>/dev/null | tail -1)
+  case "${existing:-}" in ''|*[!0-9]*) existing="" ;; esac
+  if [[ -n "$existing" ]]; then
+    if MYSQL_PWD="$DB_PASS" mysql -h"$DB_HOST" -u"$DB_USER" -D "$DB_NAME" -e "
+        UPDATE fact_anomaly_alert
+           SET alert_level='$level', alert_message='$esc', message='$esc',
+               detect_time=NOW(), update_time=NOW()
+         WHERE alert_id=$existing" >/dev/null 2>&1; then
+      log "已更新告警（alert_id=$existing）：[$level] $title"
+    else
+      log "WARN: 告警更新失败（不影响备份结果）：[$level] $title"
+    fi
     return
   fi
   # MYSQL_PWD 环境变量传口令，避免口令出现在进程列表（-p"$DB_PASS" 会被 ps 看到）
@@ -120,6 +141,24 @@ alert() {
   else
     log "WARN: 告警写入失败（不影响备份结果）：[$level] $title"
   fi
+}
+
+# 解除历史告警：本次备份跑到最后（未 die）说明主流程成功，把本轮开始之前留下的
+# 未恢复 BACKUP_FAILED 关掉（本轮新写的告警 create_time >= RUN_START，不会被误关）。
+resolve_stale_alerts() {
+  local n
+  [[ -n "${DB_PASS:-}" && -n "${RUN_START:-}" ]] || return 0
+  command -v mysql >/dev/null 2>&1 || return 0
+  n=$(MYSQL_PWD="$DB_PASS" mysql -h"$DB_HOST" -u"$DB_USER" -N -B -D "$DB_NAME" -e "
+      UPDATE fact_anomaly_alert
+         SET is_resolved=1, resolved_at=NOW(), resolved_by='backup-database',
+             resolve_comment='本次备份成功，自动恢复', update_time=NOW()
+       WHERE alert_type='BACKUP_FAILED' AND is_resolved=0
+         AND create_time < '${RUN_START}';
+      SELECT ROW_COUNT();" 2>/dev/null | tail -1)
+  case "${n:-}" in ''|*[!0-9]*) return 0 ;; esac
+  [[ "$n" -gt 0 ]] && log "已自动恢复 ${n} 条历史 BACKUP_FAILED 告警"
+  return 0
 }
 
 # --- 备份可恢复性校验（2026-12-10 P1-3 / H5）------------------------------------
@@ -151,8 +190,8 @@ restore_check() {
   cleanup
   cleanup_done=0
   if ! MYSQL_PWD="$DB_PASS" mysql -h"$DB_HOST" -u"$DB_USER" -e "CREATE DATABASE \`${tmpdb}\` CHARACTER SET utf8mb4" >/dev/null 2>&1; then
-    alert "MEDIUM" "备份恢复校验失败：无法创建临时库" \
-          "恢复校验需要 CREATE DATABASE 权限（${tmpdb}）。当前账号无权限，校验跳过；备份本身正常。详见 ${LOG_FILE}。"
+    alert "MEDIUM" "备份文件没能试恢复：没有建临时库的权限" \
+          "验证备份能不能恢复时，需要临时建一个库（${tmpdb}），当前数据库账号没有建库权限，所以这次跳过校验，备份文件本身没问题。详见 ${LOG_FILE}。"
     return 0
   fi
 
@@ -179,8 +218,8 @@ restore_check() {
   trap - INT TERM
 
   if [[ "$rc" != "0" ]]; then
-    alert "HIGH" "备份恢复校验失败：全量备份不可恢复" \
-          "最新全量备份 ${archive} 恢复到临时库失败或关键表缺失/为空。备份文件虽通过 zstd 校验，但无法真正恢复 —— 请立即人工验证并重新备份。详见 ${LOG_FILE}。"
+    alert "HIGH" "备份文件试恢复失败：这份备份可能用不了" \
+          "最新的全量备份 ${archive} 恢复到临时库时失败，或者关键表缺失、为空。压缩包本身是完整的，但里面的数据恢复不出来——请尽快人工验证并重新备份。详见 ${LOG_FILE}。"
     log "ERROR: 恢复校验失败：${archive}"
     return 1
   fi
@@ -388,8 +427,8 @@ backup_images() {
 
 # --- 前置检查 ------------------------------------------------------------------
 if [[ -z "$DB_PASS" ]]; then
-  alert "HIGH" "数据库备份未执行：缺少数据库口令" \
-        "环境变量 MYSQL_PASSWORD 为空，本次备份未执行。请检查 /etc/default/camera-detection。"
+  alert "HIGH" "数据库备份没跑：读不到数据库密码" \
+        "环境变量 MYSQL_PASSWORD 是空的，本次备份没有执行。请检查 /etc/default/camera-detection 里的数据库口令配置。"
   die "未提供数据库口令（设置环境变量 MYSQL_PASSWORD）"
 fi
 mkdir -p "$FULL_DIR" "$LOG_DIR" "${BACKUP_DIR}/binlog" "${BACKUP_DIR}/images"
@@ -399,8 +438,8 @@ chmod 700 "$BACKUP_DIR" 2>/dev/null || true
 # 备份与数据可能同盘；水位过高时再写备份会把磁盘彻底写满，反而丢数据
 DISK_USE=$(df --output=pcent "$(dirname "$BACKUP_DIR")" | tail -1 | tr -d ' %')
 if [[ "$DISK_USE" -gt "$MAX_DISK_USE" ]]; then
-  alert "HIGH" "数据库备份已跳过：备份分区水位超阈值" \
-        "备份分区使用率 ${DISK_USE}% 超过阈值 ${MAX_DISK_USE}%，本次备份跳过。磁盘越满越不备份 —— 请尽快扩盘或清理空间。"
+  alert "HIGH" "数据库备份跳过了：磁盘快满了" \
+        "备份分区已经用了 ${DISK_USE}%，超过设定上限 ${MAX_DISK_USE}%，本次不备份。磁盘越满越不能写备份——请尽快扩容或清理空间。"
   log "WARN: 备份分区使用率 ${DISK_USE}% 超过阈值 ${MAX_DISK_USE}%，跳过本次备份"
   exit 1
 fi
@@ -439,16 +478,16 @@ if ! MYSQL_PWD="$DB_PASS" mysqldump -h"$DB_HOST" -P"$DB_PORT" -u"$DB_USER" \
       --default-character-set=utf8mb4 \
       "$DB_NAME" 2>/dev/null | zstd -3 -T4 -o "$OUT.tmp"; then
   rm -f "$OUT.tmp"
-  alert "HIGH" "数据库备份失败：mysqldump 执行出错" \
-        "全量备份 ${DB_NAME} 失败（mysqldump/zstd 管道错误），今日无备份。详见 ${LOG_FILE}。"
+  alert "HIGH" "数据库备份失败：导出数据时出错" \
+        "全量备份 ${DB_NAME} 失败（mysqldump/zstd 导出过程报错），今天没有备份。详见 ${LOG_FILE}。"
   die "mysqldump 执行失败"
 fi
 
 # 管道里 mysqldump 失败时 zstd 仍可能返回 0，必须单独校验文件
 if [[ ! -s "$OUT.tmp" ]]; then
   rm -f "$OUT.tmp"
-  alert "HIGH" "数据库备份失败：备份文件为空" \
-        "全量备份 ${DB_NAME} 产物为空（mysqldump 可能已失败），今日无备份。详见 ${LOG_FILE}。"
+  alert "HIGH" "数据库备份失败：导出的文件是空的" \
+        "全量备份 ${DB_NAME} 生成的文件是空的（导出可能中途失败了），今天没有备份。详见 ${LOG_FILE}。"
   die "备份文件为空（mysqldump 可能已失败）"
 fi
 mv "$OUT.tmp" "$OUT"
@@ -457,8 +496,8 @@ mv "$OUT.tmp" "$OUT"
 # zstd -t 检查压缩流完整性；sha256 供事后校验
 if ! zstd -t "$OUT" >/dev/null 2>&1; then
   rm -f "$OUT"
-  alert "HIGH" "数据库备份失败：压缩文件校验不通过" \
-        "全量备份 ${DB_NAME} 的压缩产物校验失败，已删除该文件，今日无备份。详见 ${LOG_FILE}。"
+  alert "HIGH" "数据库备份失败：备份文件已损坏" \
+        "全量备份 ${DB_NAME} 的压缩包校验没通过，已删掉这个坏文件，今天没有备份。详见 ${LOG_FILE}。"
   die "压缩文件校验失败，已删除"
 fi
 sha256sum "$OUT" > "${OUT}.sha256"
@@ -480,8 +519,8 @@ fi
 # 放在 binlog 之后：库侧的恢复能力先保住，图片是第二优先级。
 if [[ "${IMAGE_BACKUP_ENABLED:-1}" == "1" ]]; then
   if ! backup_images; then
-    alert "MEDIUM" "图片备份部分失败" \
-          "有日期目录同步失败，详见 ${LOG_FILE}。数据库备份本身正常。"
+    alert "MEDIUM" "图片备份没全部成功" \
+          "有日期目录没同步过去，详见 ${LOG_FILE}。数据库备份本身是好的。"
   fi
 fi
 
@@ -501,8 +540,8 @@ backup_license() {
   fi
 }
 if ! backup_license; then
-  alert "MEDIUM" "授权文件备份失败" \
-        "license.lic 备份失败，若近期换机或重装系统将无法找回原始授权。详见 ${LOG_FILE}。"
+  alert "MEDIUM" "授权文件没备份上" \
+        "license.lic 备份失败。如果最近要换机器或重装系统，原始授权可能找不回来。详见 ${LOG_FILE}。"
 fi
 
 # --- 清理过期备份 --------------------------------------------------------------
@@ -535,15 +574,15 @@ if [[ ! -d "$OFFSITE_DIR" ]]; then
   else
     OFFSITE_UNAVAILABLE=1
     log "ERROR: 无法创建跨盘副本目录 ${OFFSITE_DIR} —— 本次只有本盘备份，不抗单盘故障"
-    alert "HIGH" "跨盘备份副本不可用" \
-          "无法创建 ${OFFSITE_DIR}（可能未挂载或权限不足）。当前只剩数据盘上的主备份，磁盘故障时会全部丢失。请检查该路径是否为独立挂载点且对运行账号可写。"
+    alert "HIGH" "跨盘备份副本没生成：目录建不出来" \
+          "无法创建 ${OFFSITE_DIR}（可能是没挂载或没有写入权限）。现在只剩数据盘上的主备份，如果这块盘坏了备份会全部丢失。请检查这个目录是不是独立挂载的磁盘，并且运行账号能写入。"
   fi
 fi
 if [[ -d "$OFFSITE_DIR" ]]; then
   if same_device "$FULL_DIR" "$OFFSITE_DIR"; then
     log "WARN: 副本目录与备份源在同一文件系统（$(df --output=source "$OFFSITE_DIR" 2>/dev/null | tail -1)）—— 跳过本次同步，不抗单盘故障"
-    alert "MEDIUM" "数据库备份副本与源同盘" \
-          "OFFSITE_DIR=${OFFSITE_DIR} 与 ${FULL_DIR} 在同一文件系统，该副本不能抵御磁盘故障。请指向独立挂载点（如系统盘 /var/backups）。"
+    alert "MEDIUM" "备份副本和原备份在同一块盘上" \
+          "副本目录 ${OFFSITE_DIR} 和原备份目录 ${FULL_DIR} 在同一块盘上，这块盘坏了两个备份会一起丢。请把副本目录改到另一块盘（比如系统盘的 /var/backups）。"
   else
     if rsync -a "$FULL_DIR/" "${OFFSITE_DIR}/full/" 2>/dev/null; then
       # 副本侧按保留期清理（+2 天余量，避免与源侧删除竞争导致副本先删）
@@ -565,4 +604,5 @@ if [[ -d "$OFFSITE_DIR" ]]; then
   fi
 fi
 
+resolve_stale_alerts
 log "本次备份结束"

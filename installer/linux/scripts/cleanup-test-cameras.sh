@@ -96,6 +96,9 @@
 #   DB_NAME / DB_HOST / DB_USER
 #   PROTECTED_CODES         额外保护的真实相机编号（逗号分隔，运维临时加码用）
 #   MAX_SINGLE_DELETE       单轮允许删除的 defect_image_file 最大行数（默认 50000）
+#   ALLOW_EMPTY_PROTECT     0（默认）/1。纯测试环境（没有任何 REAL 相机）设为 1：
+#                           保护集合为空时跳过本轮清理、不写告警，并把历史 CLEANUP_FAILED 告警关掉
+#                           （默认 0 仍按防线二中止并告警，生产机不要动它）
 #   TRASH                   待删中转目录（默认 /main/app/data/images/.cleanup-trash，
 #                           必须与 IMG_ROOT 同文件系统；勿指到 IMG_ROOT 内部）
 #
@@ -119,6 +122,7 @@ set -uo pipefail
 #   而且真的删了数据。所以先记住外部值，source 之后再盖回去。
 _ENV_MAX_SINGLE_DELETE="${MAX_SINGLE_DELETE:-}"
 _ENV_PROTECTED_CODES="${PROTECTED_CODES:-}"
+_ENV_ALLOW_EMPTY_PROTECT="${ALLOW_EMPTY_PROTECT:-}"
 # 2026-12-13 二次扩展：新增清理开关/窗口/批量配置同样遵循「调用方显式值优先于 /etc/default」
 _ENV_CLEAN_TEST_REPORT_DATA="${CLEAN_TEST_REPORT_DATA:-}"
 _ENV_TEST_KEEP_HOURS="${TEST_KEEP_HOURS:-}"
@@ -131,6 +135,7 @@ if [[ -z "${MYSQL_PASSWORD:-}" && -r /etc/default/camera-detection ]]; then
 fi
 [[ -n "$_ENV_MAX_SINGLE_DELETE" ]] && MAX_SINGLE_DELETE="$_ENV_MAX_SINGLE_DELETE"
 [[ -n "$_ENV_PROTECTED_CODES" ]] && PROTECTED_CODES="$_ENV_PROTECTED_CODES"
+[[ -n "$_ENV_ALLOW_EMPTY_PROTECT" ]] && ALLOW_EMPTY_PROTECT="$_ENV_ALLOW_EMPTY_PROTECT"
 [[ -n "$_ENV_CLEAN_TEST_REPORT_DATA" ]] && CLEAN_TEST_REPORT_DATA="$_ENV_CLEAN_TEST_REPORT_DATA"
 [[ -n "$_ENV_TEST_KEEP_HOURS" ]] && TEST_KEEP_HOURS="$_ENV_TEST_KEEP_HOURS"
 [[ -n "$_ENV_TEST_EVENT_KEEP_HOURS" ]] && TEST_EVENT_KEEP_HOURS="$_ENV_TEST_EVENT_KEEP_HOURS"
@@ -148,6 +153,7 @@ DB_HOST="${DB_HOST:-127.0.0.1}"
 DB_USER="${DB_USER:-root}"
 MAX_SINGLE_DELETE="${MAX_SINGLE_DELETE:-50000}"
 PROTECTED_CODES="${PROTECTED_CODES:-}"
+ALLOW_EMPTY_PROTECT="${ALLOW_EMPTY_PROTECT:-0}"
 DRY_RUN=0
 KEEP_OVERRIDE=""
 
@@ -362,9 +368,16 @@ log "清理开始 protected=[${PROTECTED}] count=${PROTECTED_COUNT} dry_run=${DR
 
 # 防线二：保护集合为空 → 可能是"所有相机被误标为 TEST"，中止本轮
 if [[ "$PROTECTED_COUNT" -eq 0 ]]; then
+  if [[ "${ALLOW_EMPTY_PROTECT:-0}" == "1" ]]; then
+    # 2026-12-15：纯测试环境（没有任何 REAL 相机，例如只有演示数据的机器）显式开启：
+    # 没有真实相机可保护，不必每小时写一条 HIGH 告警；关掉历史告警后正常跳过本轮。
+    log "没有 REAL 相机，且 ALLOW_EMPTY_PROTECT=1（纯测试环境）：跳过本轮清理，不写告警"
+    resolve_alerts
+    exit 0
+  fi
   err "保护集合为空（无 REAL 相机）—— 疑似相机类型被整体误改，中止本轮清理"
   alert "HIGH" "测试相机清理已中止：保护集合为空" \
-        "查询 dim_camera/camera_status 未发现任何 camera_type='REAL' 的相机，疑似类型标记被整体误改。本轮清理已中止，请人工核对相机类型。"
+        "系统里没有任何一台「真实」相机（可能被全部标成了测试），本轮清理已中止，请核对相机类型。"
   exit 3
 fi
 
@@ -391,8 +404,8 @@ log "待删统计 defect_image_file=${N_FILE} 行（阈值 ${MAX_SINGLE_DELETE}�
 
 if [[ "$N_FILE" -gt "$MAX_SINGLE_DELETE" ]]; then
   err "单轮待删 ${N_FILE} 行超过阈值 ${MAX_SINGLE_DELETE} —— 中止本轮清理（疑似类型标记异常）"
-  alert "HIGH" "测试相机清理已中止：单轮删除量超阈值" \
-        "本轮待删 defect_image_file ${N_FILE} 行，超过阈值 ${MAX_SINGLE_DELETE} 行，疑似相机类型被批量误改。本轮清理已中止，请人工核对。"
+  alert "HIGH" "测试相机清理已中止：一轮要删的数据太多" \
+        "这一轮要删的图片记录有 ${N_FILE} 行，超过安全上限 ${MAX_SINGLE_DELETE} 行，可能是相机类型被批量改错了。已中止本轮清理，请核对相机类型后再看日志。"
   exit 4
 fi
 
@@ -631,8 +644,8 @@ if [[ "$DRY_RUN" != "1" ]]; then
   if [[ "$AFTER_FILE" -lt "$BEFORE_FILE" || "$AFTER_IMG" -lt "$BEFORE_IMG" ]]; then
     VIOLATION=1
     err "★ 自检告警：REAL 相机数据减少 file:${BEFORE_FILE}->${AFTER_FILE} img:${BEFORE_IMG}->${AFTER_IMG} —— 可能有真实相机数据被误删"
-    alert "HIGH" "测试相机清理自检告警：真实相机数据减少" \
-          "清理前后 REAL 相机数据量对比：defect_image_file ${BEFORE_FILE}->${AFTER_FILE}，camera_images ${BEFORE_IMG}->${AFTER_IMG}。疑似真实相机被误标为 TEST，请立即核对 dim_camera.camera_type。"
+    alert "HIGH" "清理后发现真实相机的数据变少了" \
+          "清理前真实相机有 ${BEFORE_FILE} 条图片记录、${BEFORE_IMG} 张原始图；清理后只剩 ${AFTER_FILE} 条、${AFTER_IMG} 张。可能有真实相机被误标成了测试相机，请马上核对相机档案里的相机类型。"
   fi
 
   # ★ 2026-12-13 二次扩展：REAL 心跳/流水不得减少。
@@ -645,8 +658,8 @@ if [[ "$DRY_RUN" != "1" ]]; then
     if [[ "$AFTER_HEARTBEAT" -lt "$BEFORE_HEARTBEAT" || "$AFTER_UPLOADLOG" -lt "$BEFORE_UPLOADLOG" ]]; then
       VIOLATION=1
       err "★ 自检告警：REAL 心跳/流水减少 hb:${BEFORE_HEARTBEAT}->${AFTER_HEARTBEAT} log:${BEFORE_UPLOADLOG}->${AFTER_UPLOADLOG} —— 4b 步疑似误删真实相机数据"
-      alert "HIGH" "测试相机清理自检告警：真实相机心跳/流水被误删" \
-            "清理前后 REAL 相机对比：fact_camera_heartbeat ${BEFORE_HEARTBEAT}->${AFTER_HEARTBEAT}，defect_image_upload_log ${BEFORE_UPLOADLOG}->${AFTER_UPLOADLOG}。4b 步保护集之外判据异常，请立即核对 dim_camera.camera_type。"
+      alert "HIGH" "清理后发现真实相机的心跳或上传记录变少了" \
+            "清理前真实相机有 ${BEFORE_HEARTBEAT} 条心跳、${BEFORE_UPLOADLOG} 条上传记录；清理后只剩 ${AFTER_HEARTBEAT} 条、${AFTER_UPLOADLOG} 条。说明清理时误删了真实相机的数据，请马上核对相机档案里的相机类型。"
     fi
   fi
 fi
@@ -678,8 +691,8 @@ if [[ "$DRY_RUN" != "1" ]]; then
   if [[ "$BROKEN_PTR" -gt 0 ]]; then
     VIOLATION=1
     err "★ 自检告警：${BROKEN_PTR} 台 REAL 相机的最新图指针指向不存在的文件（看板会裂图）：${BROKEN_LIST}"
-    alert "HIGH" "相机看板裂图：真实相机图片指针失效" \
-          "有 ${BROKEN_PTR} 台 REAL 相机的 latest_image_path 指向磁盘上不存在的文件（示例：${BROKEN_LIST}），看板缩略图会显示为坏图。请检查图片是否被误删或归档任务是否搬走了仍被引用的文件。"
+    alert "HIGH" "相机看板图片打不开：最新图片找不到了" \
+          "有 ${BROKEN_PTR} 台真实相机的最新图片地址指向一个已经不存在的文件（如 ${BROKEN_LIST}），看板上的缩略图会显示成坏图。请检查图片是不是被误删，或者归档任务把还在用的文件搬走了。"
   fi
 fi
 
@@ -692,8 +705,8 @@ log "box=${N1:-0} file=${N2:-0} batch=${N3:-0} camera_images=${N4:-0} pointer=${
 
 if [[ "$FAILED" -gt 0 ]]; then
   err "本轮存在 ${FAILED} 个步骤失败，退出码 2"
-  alert "HIGH" "测试相机清理部分失败" \
-        "本轮 ${FAILED} 个步骤失败（含重试 ${DISK_RETRIED} 次磁盘删除）。明细：${FAIL_DETAIL:-见日志}。清理为幂等操作，下一轮会自动重试未完成部分；本轮成功后该告警自动恢复。"
+  alert "HIGH" "测试相机清理没做完" \
+        "这一轮有 ${FAILED} 个步骤失败（磁盘删除重试 ${DISK_RETRIED} 次）。明细：${FAIL_DETAIL:-见日志}。清理可以重复执行，下一轮会自动补做；补完后这条告警会自动消失。"
   exit 2
 fi
 

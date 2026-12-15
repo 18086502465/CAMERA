@@ -86,12 +86,13 @@ public class TokenMissingWatchTask {
                     EVENT_TYPE,
                     ruleService.severityOf(RULE_KEY, ExceptionSeverity.HIGH),
                     SOURCE_KEY,
-                    "设备令牌缺失",
-                    "有效 REAL 相机中有 " + missing.size() + " 台未配置启用中的设备令牌：" + preview
-                            + "。当前兼容模式放行，且 8091 对全网开放，存在伪造心跳/上传风险。",
+                    "相机没配设备令牌",
+                    "有 " + missing.size() + " 台真实相机还没配置设备令牌：" + preview
+                            + "。现在系统仍然放行不带令牌的上报，服务端口又对全网开放，别人可以伪造这些相机的数据。"
+                            + "请尽快在相机配置里为它们生成令牌。",
                     detail,
                     ruleService.suggestedActionOf(RULE_KEY,
-                            "为缺失令牌的相机生成设备令牌并下发；配置完成后次日巡检自动解除。"),
+                            "给缺令牌的相机生成并下发设备令牌；配好以后第二天巡检会自动解除这条告警。"),
                     null,
                     null,
                     ruleService.isSilenced(RULE_KEY));

@@ -90,6 +90,13 @@ public class DefectImageServiceImpl implements IDefectImageService {
     @Autowired(required = false)
     private com.wms.defect.infra.repository.UploadLogRepository uploadLogRepository;
 
+    /**
+     * 2026-12-15：事件发布器 —— 坏包时通知 analytics 写告警，成功上传时通知它关告警。
+     * required=false：事件是旁路，缺了也不能影响上传。
+     */
+    @Autowired(required = false)
+    private org.springframework.context.ApplicationEventPublisher eventPublisher;
+
     @Autowired
     private ObjectMapper objectMapper;
 
@@ -379,6 +386,8 @@ public class DefectImageServiceImpl implements IDefectImageService {
                 // 2026-12-08：成功也要记流水 —— 失败率的分母是「尝试数」，只记失败会让失败率恒为 100%
                 logUploadAttempt(cameraId, imageMeta.getFileName(), uploadTime, true, null, null, batchNo,
                         file == null ? null : file.getSize());
+                // 2026-12-15：这台相机又能正常传图了 → 通知告警侧把「图片损坏」告警自动关掉
+                publishImageUploadSuccess(cameraId);
             } catch (Exception e) {
                 log.warn("缺陷图片处理失败: {}", imageMeta.getFileName(), e);
                 cleanupFailedImage(batchId, imageId, saved);
@@ -726,6 +735,10 @@ public class DefectImageServiceImpl implements IDefectImageService {
      */
     private Long reportImageException(String cameraId, String original, String reason,
                                       String errorMessage, DefectImageQuarantine.QuarantineRecord rec) {
+        // 2026-12-15：告警列表（fact_anomaly_alert）也接上这条 —— 与异常事件互不影响，
+        // 任一旁路缺失都不会影响另一条，更不会影响上传主流程。
+        publishImageContentInvalid(cameraId, original, reason, errorMessage, rec);
+
         if (exceptionEventPort == null) {
             return null;
         }
@@ -748,13 +761,13 @@ public class DefectImageServiceImpl implements IDefectImageService {
             }
             detail.put("errorMessage", errorMessage);
 
-            String title = "图片校验失败：" + original;
-            String message = "相机 " + cameraId + " 上传的 " + original + " 未通过校验（" + reason + "）"
-                    + (rec == null ? "，样本已销毁" : "，样本已隔离至 " + rec.relativePath)
-                    + "。原因：" + errorMessage;
+            String title = "相机 " + cameraId + " 传来损坏图片：" + original;
+            String message = "相机 " + cameraId + " 上传的 " + original + " 打不开：" + plainImageError(rec, errorMessage)
+                    + "。这张图没有入库，"
+                    + (rec == null ? "也没有留下原始文件。" : "原始文件已放到隔离目录，供排查使用。");
             String advice = rec != null && rec.truncated
-                    ? "样本尾部缺少结束标记，判定为传输截断：请检查相机网络/网线、交换机端口与上传超时设置。"
-                    : "请从设备端重新导出原始图片后上传；如仍失败，检查相机输出格式是否为标准 JPEG/PNG。";
+                    ? "文件不完整，多半是传输中途断了：检查这台相机的网线、交换机和上传超时设置。"
+                    : "检查这台相机的图片输出设置；偶尔一次可以不管，连续出现请重启采集程序或检查网络。";
 
             return exceptionEventPort.report(
                     com.wms.shared.exception.ExceptionCategory.IMAGE,
@@ -773,6 +786,51 @@ public class DefectImageServiceImpl implements IDefectImageService {
                     cameraId, original, e.getMessage());
             return null;
         }
+    }
+
+    /** 坏包同时通知告警侧（由 analytics 的监听器写 fact_anomaly_alert） */
+    private void publishImageContentInvalid(String cameraId, String original, String reason,
+                                            String errorMessage, DefectImageQuarantine.QuarantineRecord rec) {
+        if (eventPublisher == null) {
+            return;
+        }
+        try {
+            Long size = rec == null ? null : Long.valueOf(rec.fileSize);
+            eventPublisher.publishEvent(new com.wms.shared.common.event.ImageContentInvalidEvent(
+                    cameraId, original,
+                    errorMessage == null || errorMessage.trim().isEmpty() ? reason : errorMessage,
+                    rec == null ? null : rec.relativePath, size));
+        } catch (Exception e) {
+            log.warn("发布图片损坏事件失败（不影响上传）: camera={} file={} err={}",
+                    cameraId, original, e.getMessage());
+        }
+    }
+
+    /** 成功上传一张新图 → 通知告警侧自动关闭该相机的「图片损坏」告警 */
+    private void publishImageUploadSuccess(String cameraId) {
+        if (eventPublisher == null || cameraId == null) {
+            return;
+        }
+        try {
+            eventPublisher.publishEvent(new com.wms.shared.common.event.ImageUploadSuccessEvent(cameraId));
+        } catch (Exception e) {
+            log.debug("发布图片上传成功事件失败（不影响上传）: camera={} err={}", cameraId, e.getMessage());
+        }
+    }
+
+    /** 把图片解析异常翻成一句人话（告警/事件正文用） */
+    private static String plainImageError(DefectImageQuarantine.QuarantineRecord rec, String errorMessage) {
+        if (rec != null && rec.fileSize <= 16) {
+            return "文件只有 " + rec.fileSize + " 字节，不是有效图片";
+        }
+        String raw = errorMessage == null ? "" : errorMessage;
+        if (raw.contains("占位") || raw.contains("尺寸过小")) {
+            return "图片尺寸过小，像是占位图";
+        }
+        if (raw.contains("截断") || raw.contains("结束标记")) {
+            return "文件不完整，可能在传输中被截断";
+        }
+        return "文件内容不是有效的图片";
     }
 
     private void validateImageFile(MultipartFile file) {        String original = cleanOriginalFileName(file.getOriginalFilename());
@@ -859,9 +917,9 @@ public class DefectImageServiceImpl implements IDefectImageService {
                     failure.code,
                     com.wms.shared.exception.ExceptionSeverity.WARNING,
                     "camera:" + cameraId,
-                    "图片上传失败：" + fileName,
-                    "相机 " + cameraId + " 上传 " + fileName + " 失败：" + failure.reason
-                            + "。原因：" + e.getMessage(),
+                    "相机 " + cameraId + " 有一张图没传上：" + fileName,
+                    "相机 " + cameraId + " 上传的 " + fileName + " 没有成功：" + failure.reason
+                            + "。具体报错：" + e.getMessage(),
                     detail,
                     failure.advice,
                     cameraId,

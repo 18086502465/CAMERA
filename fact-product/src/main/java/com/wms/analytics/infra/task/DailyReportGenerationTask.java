@@ -106,8 +106,8 @@ public class DailyReportGenerationTask {
 
     private void raiseFailureAlert(LocalDate date, Exception cause) {
         try {
-            String msg = "产线日报 " + date + " 快照生成失败：" + cause.getMessage()
-                    + "。可用「日报页 → 补算」或等下次调度重试；重跑幂等，不会产生重复行。";
+            String msg = "产线日报 " + date + " 生成失败：" + cause.getMessage()
+                    + "。可以在日报页点「补算」重试，重试不会产生重复数据。";
             anomalyAlertRepository.insertCameraAlert(0, 0, ALERT_TYPE, "HIGH",
                     "产线日报生成失败：" + date, msg);
         } catch (Exception e) {

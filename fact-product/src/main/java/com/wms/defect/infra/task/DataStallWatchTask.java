@@ -274,11 +274,11 @@ public class DataStallWatchTask {
         detail.put("baseline", d.baseline);
         detail.put("ratio", d.ratio);
         String rule = EVENT_STALL.equals(d.eventType) ? RULE_STALL : RULE_DROP;
-        String title = EVENT_STALL.equals(d.eventType) ? "相机数据断流" : "相机产量骤降";
-        String msg = "相机 " + d.cameraCode + " 最近 " + window + " 分钟上报 " + d.current
-                + " 张，近 7 天同时段基线 " + d.baseline + " 张（比值 "
+        String title = EVENT_STALL.equals(d.eventType) ? "相机长时间没有新图片：" + d.cameraCode : "相机上传图片明显变少：" + d.cameraCode;
+        String msg = "相机 " + d.cameraCode + " 最近 " + window + " 分钟只上传了 " + d.current
+                + " 张，平时同一时段大约 " + d.baseline + " 张（只有平时的 "
                 + String.format("%.1f%%", d.current * 100.0 / Math.max(1, d.baseline))
-                + "，阈值 " + String.format("%.0f%%", d.ratio * 100) + "）。";
+                + "，低于 " + String.format("%.0f%%", d.ratio * 100) + "）。";
         exceptionEventPort.report(
                 ExceptionCategory.BUSINESS,
                 d.eventType,
@@ -288,7 +288,7 @@ public class DataStallWatchTask {
                 msg,
                 detail,
                 ruleService.suggestedActionOf(rule,
-                        "先确认心跳是否在线；心跳正常则检查采集程序与图片上传链路。"),
+                        "先看相机是否在线；在线的话检查采集程序和图片上传是否卡住了。"),
                 d.cameraCode,
                 null,
                 silenced);

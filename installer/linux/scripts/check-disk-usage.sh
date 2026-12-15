@@ -163,9 +163,9 @@ for MOUNT in $MOUNTS; do
     ''|*[!0-9]*) continue ;;
   esac
   if [ "$USE" -gt "$THRESHOLD" ]; then
-    MSG="磁盘告警: ${MOUNT} 使用率 ${USE}% 超过阈值 ${THRESHOLD}%（剩余 ${AVAIL} KB / 共 ${TOTAL} KB）"
+    MSG="磁盘告警: ${MOUNT} 使用率 ${USE}% 超过阈值 ${THRESHOLD}%（剩余约 $(( AVAIL / 1024 / 1024 )) MB，总容量约 $(( TOTAL / 1024 / 1024 )) MB）"
     emit "$MSG"
-    alert_once "DISK_USAGE_HIGH" "HIGH" "磁盘水位超阈值：${MOUNT} ${USE}%" "$MSG"
+    alert_once "DISK_USAGE_HIGH" "HIGH" "磁盘快满了：${MOUNT} 已用 ${USE}%" "$MSG"
     RC=1
   else
     # ★ 2026-12-08：水位正常时把该分区已存在的未恢复告警置为已解决。
@@ -184,17 +184,17 @@ done
 if [ -d "$BACKUP_FULL_DIR" ]; then
   LATEST=$(ls -1t "$BACKUP_FULL_DIR"/*.sql.zst 2>/dev/null | head -1)
   if [ -z "$LATEST" ]; then
-    MSG="备份告警: ${BACKUP_FULL_DIR} 下没有任何 .sql.zst"
+    MSG="备份告警: 目录 ${BACKUP_FULL_DIR} 里还没有任何备份文件（*.sql.zst）"
     emit "$MSG"
-    alert_once "BACKUP_FAILED" "HIGH" "数据库备份缺失：从未成功备份" "$MSG"
+    alert_once "BACKUP_FAILED" "HIGH" "数据库还没成功备份过" "$MSG"
     RC=1
   else
     AGE_H=$(( ( $(date +%s) - $(stat -c %Y "$LATEST") ) / 3600 ))
     if [ "$AGE_H" -gt "$BACKUP_MAX_AGE_H" ]; then
-      MSG="备份告警: 最新备份 $(basename "$LATEST") 已 ${AGE_H} 小时（阈值 ${BACKUP_MAX_AGE_H}h）"
+      MSG="备份告警: 最新的备份 $(basename "$LATEST") 已经 ${AGE_H} 小时没更新（最多允许 ${BACKUP_MAX_AGE_H} 小时）"
       emit "$MSG"
-      alert_once "BACKUP_FAILED" "HIGH" "数据库备份已过期：${AGE_H} 小时" \
-                 "$MSG。请检查 systemctl status camera-detection-backup.timer"
+      alert_once "BACKUP_FAILED" "HIGH" "数据库备份太旧了：已经 ${AGE_H} 小时没更新" \
+                 "$MSG。请检查定时备份是否还在运行：systemctl status camera-detection-backup.timer"
       RC=1
     fi
   fi
@@ -231,9 +231,9 @@ if [[ -n "${MYSQL_PASSWORD:-}" && -d "$CAPACITY_MOUNT" ]]; then
   if [ "$DAILY_BYTES" -gt 0 ] && [ "$AVAIL_KB" -gt 0 ]; then
     DAYS_LEFT=$(( AVAIL_KB * 1024 / DAILY_BYTES ))
     if [ "$DAYS_LEFT" -lt "$CAPACITY_WARN_DAYS" ]; then
-      MSG="容量告警: ${CAPACITY_MOUNT} 按 REAL 相机近 7 天日增 $(( DAILY_BYTES / 1024 / 1024 )) MB/天 计算，仅可再写 ${DAYS_LEFT} 天（阈值 ${CAPACITY_WARN_DAYS} 天）。请评估扩容，或下调 cleanup-defect-images.sh 的 KEEP_DAYS。"
+      MSG="容量告警: ${CAPACITY_MOUNT} 按真实相机最近 7 天平均每天 $(( DAILY_BYTES / 1024 / 1024 )) MB 的速度，还能再写 ${DAYS_LEFT} 天（提醒阈值 ${CAPACITY_WARN_DAYS} 天）。请评估扩容，或者把 cleanup-defect-images.sh 里的 KEEP_DAYS 调小（缩短保留天数）。"
       emit "$MSG"
-      alert_once "DISK_CAPACITY_LOW" "WARNING" "存储容量将在 ${DAYS_LEFT} 天后耗尽" "$MSG"
+      alert_once "DISK_CAPACITY_LOW" "WARNING" "磁盘空间估计还能用 ${DAYS_LEFT} 天" "$MSG"
       RC=1
     fi
   else

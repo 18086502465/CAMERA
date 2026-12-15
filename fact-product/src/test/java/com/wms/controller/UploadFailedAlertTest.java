@@ -96,9 +96,7 @@ class UploadFailedAlertTest {
                 eq("UPLOAD_FAILED"), eq("HIGH"), anyString(), msg.capture());
 
         String last = msg.getValue();
-        assertTrue(last.contains("失败频次"), "告警正文应含失败频次段：" + last);
-        assertTrue(last.contains("最近 1 小时该设备失败 3 次"),
-                "应报出最近 1 小时失败 3 次（实际正文：" + last + "）");
+        assertTrue(last.contains("最近 1 小时 3 次"), "告警正文应含最近 1 小时次数：" + last);
         assertTrue(last.contains("累计 3 次"), "应报出累计失败次数：" + last);
     }
 
@@ -114,7 +112,7 @@ class UploadFailedAlertTest {
                 eq("UPLOAD_FAILED"), eq("HIGH"), anyString(), msg.capture());
 
         // 最后一条是 DA-B → 应为 1 次
-        assertTrue(msg.getValue().contains("该设备失败 1 次"),
+        assertTrue(msg.getValue().contains("最近 1 小时 1 次"),
                 "DA-B 应只计 1 次（实际正文：" + msg.getValue() + "）");
     }
 
@@ -129,7 +127,7 @@ class UploadFailedAlertTest {
         verify(anomalyAlertRepository, org.mockito.Mockito.times(12)).insertCameraAlert(eq(0), eq(0),
                 eq("UPLOAD_FAILED"), eq("HIGH"), anyString(), msg.capture());
 
-        assertTrue(msg.getValue().contains("频次较高"),
+        assertTrue(msg.getValue().contains("次数偏多"),
                 "高频失败应额外提示（实际正文：" + msg.getValue() + "）");
     }
 
