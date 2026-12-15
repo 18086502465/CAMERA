@@ -91,6 +91,10 @@ sudo env VERIFY_PASSWORD='xxx' MYSQL_PASSWORD='xxx' bash /main/app/dist/scripts/
 
 `build-release.sh` 是唯一被认可的打包入口 —— 它做的三件事手工很容易漏：清空 `dist/assets`、把前端产物同步进 `static/`、保留历史 chunk 版本。
 
+`deploy_jar.sh` 启动前与回滚 restart 前都会先 `systemctl reset-failed "$SERVICE"`（`f408766`）：
+不重置的话，systemd 的 start-limit 会把"连续失败几次"直接判死，脚本进而触发回滚，
+表现为"明明只启了几秒就自动回滚了"。见到 `start request repeated too quickly` 先想这条。
+
 **无外网新机器的离线一键部署**（2026-11-23 交付体系新增）：联网 Ubuntu 22.04/amd64 母机上
 `bash installer/linux/fetch-offline-deps.sh` 生成 `installer/linux/offline/debs/*.deb` + `manifest.sha256`
 （**不入库**），`build-release.sh` 检测到后随包下发；现场 `deploy.sh` 用
@@ -182,8 +186,9 @@ com.wms
 
 每域分层：`api/`（Controller + DTO/VO）→ `app/`（应用服务、事件、跨域端口）→ `domain/model/`（被动实体）→ `infra/`（`mapper/` MyBatis-Plus + `repository/` JdbcTemplate + `task/`）。层不齐是既有状态：`defect` 没有 `domain/`，`system` 没有 `app/` —— 别为了"整齐"新建空层。
 
-规模参考（**2026-12-14 实测**）：约 **240+** 个 Java 文件、**38** 个 Controller、**76** 个测试类 / **550+** 个
-`@Test` 注解（以 `mvn -B test` 实跑汇总为准，注解计数会因 `@Nested`/继承略有出入）；端点数以
+规模参考（**2026-12-15 实测**）：约 **240+** 个 Java 文件（243）、**39** 个 `@RestController`
+（另有 `SpaFallbackController`，接口前缀类共 40）、**76** 个测试类 / **550+** 个
+`@Test` 注解（556；以 `mvn -B test` 实跑汇总为准，注解计数会因 `@Nested`/继承略有出入）；端点以
 `docs/接口文档.md` 的生成结果为准，不在文档里硬编码。
 
 > 文档里若见 236 文件 / 37 Controller / 73 测试类 / 525 用例（2026-12-12）、190 文件 / 30 Controller /
@@ -314,6 +319,12 @@ regenerate(ADMIN) / export。失败落 `DAILY_REPORT_FAILED` 告警，成功自�
 
 `camera_type`（`REAL` / `TEST`，默认 `TEST`）决定是否参与定时清理，两张表都有，`dim_camera` 为权威源，保护集合取两表 REAL 的并集。
 
+**相机写端点有字段白名单**（2026-12-13 `144fbb4`）：`CameraDashboardController` 的 create/update 都会调
+`stripRuntimeFields()`，把 17 个运行态/统计字段（cpu/memory/status/latestImagePath/totalCount/okCount/ngCount…）
+置 null（`updateById` 默认 `NOT_NULL` 策略，null 不进 UPDATE）；`update` 额外清 `status` ——
+否则编辑表单带一个 `status=RUNNING` 就能把离线相机"改"成在线，心跳停摆时永久假在线。
+契约测试 `CameraWriteWhitelistTest` 钉住这两点，新增运行态列时要同步补进清理清单。
+
 ### 数据保留是两层生命周期
 
 主表 31 天 → 按月 `INSERT…SELECT` 移到 `defect_image_*_hist_YYYYMM`（`DefectImageArchiveTask`，5000 行/批、独立事务）→ 月表 730 天整表 DROP；磁盘文件按 `{yyyyMMdd}` 目录由 cron 删 730 天。查询路由在 `DefectImageRepository.listHistoryPage`：范围全在 31 天内只查主表，否则主表 + 相关月表 `UNION ALL`。
@@ -322,6 +333,13 @@ regenerate(ADMIN) / export。失败落 `DAILY_REPORT_FAILED` 告警，成功自�
 `DataCleanupTask` 清 `camera_images` 时**只删库记录、不删磁盘文件** —— 该表与 `defect_image_file` 的
 `image_path` 100% 重叠（同一批 jpg），Java 侧一旦顺手 `file.delete()`，记录留 730 天而文件 30 天就没了，
 必然批量裂图。2026-11-07 已移除该删除循环并加回归测试（`DataCleanupTaskImageTest`），别加回来。
+
+**缩略图/看板读的是 `camera_status.latest_image_path`，不是 `defect_image_file`**（两张表的列）。
+所以任何"删测试相机图片"的清理必须在删库删盘后**同步失效指针**（`latest_image_path=NULL, last_upload_at=NULL`，
+只清非保护集合）—— 2026-12-13 `cleanup-test-cameras.sh` 第 5 步补的就是这条，缺它就会让 TEST 相机
+缩略图成片裂图（当时 16 台 TEST 全裂、19 台 REAL 零裂；`defect_image_upload_log` 里上万条 SUCCESS 与
+`defect_image_file` 0 行脱钩）。脚本第 6 步另带 REAL 自检：行数没被误删 + 指针指向的文件真实存在，
+异常记 HIGH 告警。
 
 `sys_data_retention_policy` 表**不是孤儿表**：`SystemSettingsRepository` 有 4 处方法读写它
 （查询列表 / UPDATE / `ensureTable` 建表 / 默认策略初始化）。但它**只做展示与配置记录，不驱动真实保留期** ——
@@ -409,16 +427,21 @@ regenerate(ADMIN) / export。失败落 `DAILY_REPORT_FAILED` 告警，成功自�
 
 `axios` 实例在 `utils/request.js`，`baseURL = '/api'`，所以 `api/*.js` 里写的是 `/cameras` 这种相对路径。拦截器只做认证分流，权限判定集中在 `utils/auth-redirect.js`（401 → 清 token 跳登录；403 → 仅未登录才跳，权限不足只透传提示），登录上下文存 sessionStorage `camera_login_redirect`，用后即焚。
 
-路由里保留一批**重定向兼容桩**（`/factories`、`/lines`、`/workstations`、`/companies`、`/brands`、`/users`、`/defect-types`、`/holidays`、`/operation-logs`、`/stats/overview`、`/stats/line-dashboard`、`/system/config` 全部 redirect 到 `/system/config`），
+路由里保留一批**重定向兼容桩**（`/factories`、`/lines`、`/workstations`、`/companies`、`/brands`、`/users`、`/defect-types`、`/holidays`、`/operation-logs`、`/stats/overview`、`/stats/line-dashboard`、`/system/config` 全部 redirect 到 `/system/config`；`/cameras` 则 redirect 到 `/camera-status`），
 是给老链接兜底的，**不代表对应页面可用**：它们指向的历史页面 `.vue`（`FactoryList`/`LineList`/`WorkstationList`/
 `CompanyList`/`BrandList`/`UserList`/`DefectTypeList`/`HolidayConfig`）**已全部删除**，别照桩去找文件、更别恢复。
 
-2026-12-14 实测：`views/` 下约 **30** 个 `.vue`，路由引用约 **20** 个；非路由引用的主要是
+2026-12-15 实测：`views/` 下约 **31** 个 `.vue`，路由引用约 **20** 个；非路由引用的主要是
 报表中心的 8 个 tab 子组件（`views/report/tabs/*.vue`，由 `views/report/ReportCenterView.vue` 内嵌）、
 `ConfigView` 的 2 个子组件（`system/config/ConfigImportDialog.vue`、`system/config/PageTabConfig.vue`），
 以及**唯一真孤立页面 `system/OperationLog.vue`**。上一版文档记的 6 个孤立页面（`DefectTrend`/
 `LineDashboard`/`ProductShiftYield`/`StatsOverview`/`SystemSettings`/`OperationLog`）已按规范 N4 清掉 5 个。
 数量只写区间趋势，别写死 —— 每轮重构都会动它。
+
+`/cameras` 是另一类桩：**2026-12-12 起「相机清单」整表并入「相机在线」**（`/camera-status`，
+`views/camera/CameraStatusView.vue` + `useCameraStatusTable.js`），`/cameras` 带着原 query 重定向到
+`/camera-status`，`/cameras/:id` 仍是可编辑的相机详情。`views/camera/` 现只有这三件，`CameraList.vue` 已删。
+页面列口径：TEST 相机不混入产能/容量、无图时显示「不存图」而非「暂无」（真实无图才是「暂无」）。
 
 `vite.config.js` 里 element-plus 的 alias **必须精确匹配到 `node_modules/element-plus/lib/index.js`**（CJS 完整入口），配合 `optimizeDeps.include`；配错则 `ElMessage` / `ElMessageBox` 解析成 `undefined`，构建不报错、运行全站弹窗静默失效（表现为"点删除没反应"）。`elementPlusGuard()` 插件就是把这个坑提前到构建期。
 
@@ -430,7 +453,7 @@ regenerate(ADMIN) / export。失败落 `DAILY_REPORT_FAILED` 告警，成功自�
 |---|---|
 | 新增/修改 HTTP 端点 | `com.wms.<域>/api/*Controller.java` + `@PreAuthorize`；同时在 `SecurityConfig` 与 `installer/linux/scripts/verify.sh` 补回归项 |
 | 新增配置项 | **两份 `application.yml` 同时改**（`fact-product/src/main/resources/` + `installer/templates/`），改完跑 `python3 installer/linux/scripts/check_config_parity.py`。Spring 外部配置按 key 合并，漏改一边 = 现场改了不生效且两边都不报错 |
-| 新增/改计划任务 | 改 `install.sh` 的**生成模板**还不够 —— 已经在跑的那台机器上 `/etc/cron.d/*` 不会自动更新，必须同时重写现场文件，否则跑的还是旧副本（现场踩着过：磁盘巡检一直监控的是系统盘） |
+| 新增/改计划任务 | `infra/task/`，cron 用 `${app.xxx.cron:默认值}` 形式，别硬编码；**必须在所有 `return` 之前调 `TaskHeartbeatPort.touch(key)`**（`@Autowired(required=false)` 注入，归档任务放 try 外），新 key 同步登记 `TaskStaleWatchTask.EXPECTED_MINUTES` —— `frontend/tests/task-heartbeat-coverage.test.mjs` 会对"每个 `@Scheduled` 类是否上报"和"每个登记键是否真有上报"各断言一次（豁免仅 `TaskStaleWatch` 自监视与 `ServerMetricsServiceImpl` 5s 高频）。漏报 = `npm test` 红。另外改 `install.sh` 的**生成模板**还不够 —— 已经在跑的那台机器上 `/etc/cron.d/*` 不会自动更新，必须同时重写现场文件，否则跑的还是旧副本（现场踩着过：磁盘巡检一直监控的是系统盘） |
 | 新增查询/写入 SQL | `com.wms.<域>/infra/repository/`（表属哪个域就放哪个域，跟调用方无关） |
 | 新增 MyBatis 查询 | `com.wms.<域>/infra/mapper/` + `resources/mapper/*.xml`（XML 优先于 `@Select`，id 不得与 BaseMapper 方法重名） |
 | 跨域取数 | 消费方定义端口接口 → 提供方 `app/` 下写 Adapter；或走 `ApplicationEvent` |
@@ -449,8 +472,12 @@ regenerate(ADMIN) / export。失败落 `DAILY_REPORT_FAILED` 告警，成功自�
 - **SQL 逐字搬运**：重构 / 搬包时 SQL 文本与参数拼接方式原样保留。但"文本一致"不等于"SQL 正确" —— 搬迁曾忠实保留 `w.station_id`（实为 `w.workstation_id`）的既有 bug，文本比对抓不到，要用 `docs/scripts/check_sql_columns.py`（information_schema 反查）静态校验列名。
 - **异常语义不要顺手优化**：`countOrZero` 吞异常返回 0、`ensureColumn` 只记 WARN、`insertAnomalyAlert` 只 catch `DataAccessException`、`line_id` 空写 0 而非 NULL —— 都是有意的。
 - **写操作超过 5 个参数用 DTO**（如 19 列的 `CameraDefectMappingRow`），否则位置参数错位。
-- **Controller 出口不许是裸 `Map<String,Object>`**：现存 **87 处**以「类名+方法名」为粒度冻结在 `ArchitectureTest`，
-  **只许清零，不许新增**（新增一处即 fail）。①新增接口一律返回具名 DTO/VO；②改到旧接口时顺手 DTO 化（改哪个动哪个）；
+- **Controller 出口尽量不用裸 `Map<String,Object>`**：**2026-12-14 实测 99 处**
+  （25 个 Controller 共 98 处 + `ServerMetricsVO` 1 处；`LineAnalyticsController` 16 / `DailyReportController` 13 /
+  `ReportCenterController` 11 居前）。⚠️ **没有自动门禁**：`ArchitectureTest` 只冻结「跨域 infra 依赖」与
+  「Controller 持有基础设施」，**没有裸 Map 冻结集**，CI 也无此项（规范 N2 §5 已于 2026-12-14 更正；
+  此前"87 处冻结在 ArchitectureTest、新增即 fail"的说法与代码不符）。当前新增裸 Map 全靠评审自律。
+  ①新增接口一律返回具名 DTO/VO；②改到旧接口时顺手 DTO 化（改哪个动哪个）；
   ③**未被触碰的接口保持原样**，不要顺手"全量 DTO 化"。
   理由：裸 Map 的字段名没有编译期约束，前端 `res.data.xxx` 拼错时后端毫无感知，只表现为"某个数字不显示"。
   DTO 化时字段名必须与前端现有取值**逐字一致**（含拼写错误，如既有 `totalCount` 就不要改成 `count`）。
@@ -498,7 +525,7 @@ regenerate(ADMIN) / export。失败落 `DAILY_REPORT_FAILED` 告警，成功自�
 | 改动区域 | 回归脚本 |
 |---|---|
 | 清理脚本 / `camera_type` 判定 | `docs/scripts/test_cleanup_protect_set.sh`、`docs/scripts/verify_camera_type_guards.sh` |
-| 测试相机清理脚本本身 | `installer/linux/scripts/cleanup-test-cameras.sh`（**唯一真源**在 installer，`docs/scripts/` 不留副本） |
+| 测试相机清理脚本本身 | `installer/linux/scripts/cleanup-test-cameras.sh`（**唯一真源**在 installer，`docs/scripts/` 不留副本；现为 1→6 步：保护集 → 统计 → 删库 → 删盘 → **4b 清 TEST 上报数据** → **5 失效 `camera_status` 指针** → **6 REAL 自检**，汇总行含 `pointer= heartbeat= uploadLog= event=`） |
 | 前端 API 路径 | `docs/scripts/probe_api_paths.sh`（防 `/users` vs `/api/user` 这类断裂） |
 | SQL 列名 | `docs/scripts/check_sql_columns.py`（information_schema 反查） |
 | 实体类 ↔ DDL 一致性 | `docs/scripts/check_entity_vs_ddl.py` |
@@ -508,6 +535,7 @@ regenerate(ADMIN) / export。失败落 `DAILY_REPORT_FAILED` 告警，成功自�
 | 配置双文件对账 | `installer/linux/scripts/check_config_parity.py`（改 `application.yml` 后必跑） |
 | 老 chunk / 旧标签页 | `installer/linux/scripts/recover_legacy_chunks.py`、`prune_legacy_chunks.py` |
 | 相机状态页 / 相机类型 | `docs/scripts/verify_camera_status_browser.cjs`、`verify_camera_type_browser.cjs`、`verify_camera_kpi_browser.cjs` |
+| 相机在线两页合并后 / 口径 | `docs/scripts/verify_merged_camera_page.cjs`（含表头↔表体溢出判定，body 与 header 都要查）、`verify_camera_caliber.cjs` |
 | 产线统计页 / 看板 A·D | `docs/scripts/verify_line_analytics_browser.cjs`、`verify_board_ad_browser.cjs` |
 | 授权 / 登录 | `docs/scripts/verify_license_browser.cjs`、`verify_login_flow_browser.cjs` |
 | 产线统计日报 | `docs/scripts/verify_daily_report_browser.cjs` |
@@ -532,7 +560,7 @@ Element Plus 的 value 绑定与 password 类型输入静默失效）。
 | `docs/交付件体系与端到端交付流程.md` | 立项、发版、验收时：阶段门禁 S0～S8、RACI、命令序列、DoD、10 个模板 |
 | `docs/待拍板事项澄清与推荐方案.md` | **决策单**（12 项待拍板）：证据 / 选项 / 推荐 / 执行批次。要拍板或理解"为什么这样设计"时看它 |
 | `docs/需求PRD.md` | **全项目需求总纲**：功能需求 10 域 130 条、数据口径与指标公式、非功能指标、**需求→实现→验证追溯矩阵**、明确不做与遗留待办。想知道"这系统要什么、做到哪一步"看它 |
-| `docs/踩坑速查.md` | **改任何东西之前**；**39 节**真实事故与根因（逐节累加，编号只增不改；§27 = H1–H4 高危修复四坑，§28 = 逻辑删产线撞唯一键复活；§29–§39 覆盖告警自检自报、加载慢排查、页签配置化、告警解除唯一键、统计对比、心跳裁剪、字段双语义等近期事故） |
+| `docs/踩坑速查.md` | **改任何东西之前**；**42 节**真实事故与根因（逐节累加，编号只增不改；§27 = H1–H4 高危修复四坑，§28 = 逻辑删产线撞唯一键复活；§29–§39 覆盖告警自检自报、加载慢排查、页签配置化、告警解除唯一键、统计对比、心跳裁剪、字段双语义等近期事故；§40 = 交付包三类"检查器看不见"的缺陷；§41 = 覆盖安装断在写配置之前） |
 | `docs/架构说明.md` | 分层规则、依赖铁律、关键机制（本文件 §后端架构 的精简版来源） |
 | `docs/部署与运维手册.md` | 安装、增量/全量升级、备份恢复、故障排查 |
 | `docs/相机设备接口协议.md` | 改设备端接口 / 鉴权；§8.3 记着三个缺口，**其中缺口 1（图片上传鉴权）已于 2026-12-12 核实为已修复**，缺口 2/3 仍在 |

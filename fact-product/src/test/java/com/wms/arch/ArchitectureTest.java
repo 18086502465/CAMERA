@@ -30,9 +30,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li><b>Controller 不持有基础设施</b> —— 不得依赖调度（scheduling）、并发（concurrent）、
  *       编程式事务（transaction.support）。这三类都属 {@code infra/task} 或 {@code app} 层，
  *       出现在 Controller 里意味着业务逻辑泡在 HTTP 入口、无法脱离容器测试。
- *       存量 3 处冻结在 FROZEN_CONTROLLER_INFRA，<b>只许清零不许新增</b>。
- *       规范见 {@code docs/规范-后端分层职责.md} §5.1。</li>
+ *       存量为 <b>0</b>（2026-12-12 清零；{@code FROZEN_CONTROLLER_INFRA} 保留为空集合，
+ *       <b>新增一处即失败</b>）。规范见 {@code docs/规范-后端分层职责.md} §5.1。</li>
  * </ol>
+ *
+ * <p><b>没有裸 Map 冻结集</b>：{@code ResultVO<Map<String,Object>>} 出口的数量（2026-12-14 实测 99 处）
+ * 不在本类守护范围内，见 {@code docs/规范-响应契约.md} §5（该文已更正"曾称冻结在 ArchitectureTest"的说法）。</p>
  *
  * <p>设计上的合法例外（不在任何规则约束内）：</p>
  * <ul>
