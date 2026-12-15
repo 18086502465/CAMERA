@@ -1,11 +1,41 @@
 <template>
-  <router-view />
-  <!-- 全局授权到期浮层（非模态，不影响操作；详见组件注释） -->
-  <LicenseNotice />
+  <!-- 授权不可用时用整屏锁屏直接替换 router-view：页面与按钮都不渲染，不能切页也不能操作 -->
+  <LicenseLock v-if="showLock" />
+  <router-view v-else />
 </template>
 
 <script setup>
-import LicenseNotice from './components/LicenseNotice.vue'
+import { computed, onBeforeUnmount, onMounted } from 'vue'
+import { useRoute } from 'vue-router'
+import LicenseLock from './components/LicenseLock.vue'
+import { shouldShowLockScreen } from './utils/license-lock'
+import { useLicenseStore } from './stores/license'
+import { useUserStore } from './stores/user'
+import { getToken, isTokenExpired } from './utils/auth'
+
+const route = useRoute()
+const licenseStore = useLicenseStore()
+const userStore = useUserStore()
+
+const showLock = computed(() => shouldShowLockScreen({
+  state: licenseStore.info,
+  routePath: route.path,
+  isPublic: !!route.meta?.public,
+  isAdmin: userStore.isAdmin
+}))
+
+// 登录后每 30 秒拉一次授权状态：到期自动锁屏，续期后自动解锁（无需刷新页面）
+let timer = null
+const poll = () => {
+  if (getToken() && !isTokenExpired()) licenseStore.refresh()
+}
+onMounted(() => {
+  poll()
+  timer = setInterval(poll, 30_000)
+})
+onBeforeUnmount(() => {
+  if (timer) clearInterval(timer)
+})
 </script>
 
 <style>

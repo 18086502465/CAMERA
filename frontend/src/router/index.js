@@ -1,6 +1,8 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { getToken } from '../utils/auth'
 import { useUserStore } from '../stores/user'
+import { useLicenseStore } from '../stores/license'
 import { handleResourceLoadError } from '../utils/resource-version'
 import { readStoredTabs } from '../utils/page-tabs'
 
@@ -265,7 +267,7 @@ const router = createRouter({
 })
 
 // 路由守卫
-router.beforeEach((to, from, next) => {
+router.beforeEach(async (to, from, next) => {
   const token = getToken()
   const isPublic = to.meta.public
 
@@ -292,6 +294,19 @@ router.beforeEach((to, from, next) => {
     const user = JSON.parse(localStorage.getItem('camera_user') || '{}')
     if (!(user.role === 1 || user.role === 'ADMIN')) {
       next(firstVisibleTabPath())
+      return
+    }
+  }
+
+  // 授权锁（2026-12-15）：授权不可用（usable=false）时只能进入授权页，
+  // 其他页面一律拦回授权页。App.vue 会用整屏锁屏替代路由视图，两者同一口径。
+  // 状态未加载时在这里同步等一次；接口失败返回 null 时放行（不因网络抖动锁门）。
+  if (to.path !== '/system/license') {
+    const licenseStore = useLicenseStore()
+    const lic = await licenseStore.ensureFresh()
+    if (lic && lic.usable === false) {
+      ElMessage.warning('服务器授权不可用，系统已锁定，请先更新授权')
+      next('/system/license')
       return
     }
   }

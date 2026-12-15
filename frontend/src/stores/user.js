@@ -3,6 +3,7 @@ import { login as loginApi, register as registerApi, getProfile } from '../api/a
 import { getToken, setToken, clearToken, setUser, getUser } from '../utils/auth'
 import { getPageTabs } from '../api/page-tab'
 import { readStoredTabs, writeStoredTabs, clearStoredTabs, resolveTabs } from '../utils/page-tabs'
+import { useLicenseStore } from './license'
 
 export const useUserStore = defineStore('user', {
   state: () => ({
@@ -80,6 +81,8 @@ export const useUserStore = defineStore('user', {
       clearToken()
       // 不清会串号：换一个 min_role 更高的账号登录会先看到上一个账号的页签
       clearStoredTabs()
+      // 授权状态同理：换账号必须重新拉一次，不能用上一个会话的缓存
+      useLicenseStore().reset()
     }
   }
 })

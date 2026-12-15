@@ -327,7 +327,7 @@ C（批量上报）是冻结契约、D（单图上传）是调试端点 —— *
 | LIC-09 | 一客户一密钥（2026-11-23）✅ | 工具侧已实现：`keygen` 生成 32 字节 hex、`--secret-file` 注入、台账只存 sha256 指纹；现场默认密钥 → 客户密钥迁移已于 2026-11-23 按五步序完成并验证（授权 `LIC-20261123-001`，`verify.sh --delivery` 49/49），2026-12-10 复核状态 VALID。执行记录见 `待拍板事项澄清与推荐方案.md` §8。**勿重复迁移** |
 | LIC-11 | 授权文件纳入备份（2026-11-21）✅ | `backup-database.sh` 备份 `data/license/` 到备份目录与跨盘副本（`--delete` 禁用，源误删时副本可救回） |
 | LIC-13 | 试用 60 天（2026-11-21）✅ | 未装授权时 `TRIAL` 状态：试用起始日写 `sys_system_setting` 内部键（`license.trial.startedAt`，`is_editable=0`）防重启重置；试用上限 `license.trial-cameras`（默认 30）；试用结束回到 MISSING |
-| LIC-18 | 到期全局浮层（2026-11-21）✅ | `LicenseNotice.vue` 挂 `App.vue`：**非模态**（禁遮罩 el-dialog，否则点击被吃掉、违背"不影响功能"）；EXPIRED 或试用结束的 MISSING 触发；每次页面点击重新弹出（300ms 防抖）；不拦路由不拦请求 |
+| LIC-18 | 到期整站锁定（2026-12-15 变更，替代旧「非模态浮层」）✅ | `utils/license-lock.js` + `stores/license.js`：`usable=false`（MISSING/INVALID/MACHINE_MISMATCH/NOT_YET/EXPIRED）时路由守卫把除 `/system/license` 外的页面全部拦回授权页，`App.vue` 用 `LicenseLock.vue` 整屏锁屏替换 `router-view`（Layout 与按钮不渲染 → 不能切页、不能操作）；管理员在授权页导入新授权后自动解锁，普通用户只看到「联系管理员」+ 退出登录；接口失败 fail-open；设备上报仍按 `warn/readonly/block` 策略 |
 | LIC-19 | 四步交付流程（2026-11-21）✅ | ①`GET /api/license/machine-code-package` 出机器码包 zip（json+txt+README+MANIFEST，无敏感信息）②`POST /preview` 只读内存验签出摘要 + 5 分钟 previewToken ③`POST /import`（token+sha256 双校验、配额需 `ackQuota`、备份原子替换）④载荷 v2 新增 `expiredMode`（优先级 载荷 > 配置；`FAIL_ON_UNKNOWN_PROPERTIES=false` 保证旧 jar 向后兼容）；签发工具 `issue_license.py`（issue/inspect/ledger/keygen）+ Tkinter GUI，签名与 Java 同构由 GOLDEN 向量锁死 |
 
 ### 3.10 账号、权限与操作日志 ✅ 已实现

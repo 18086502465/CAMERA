@@ -45,24 +45,35 @@
         </div>
       </div>
 
-      <!-- 阻断提示：只在真的会拦的时候出现，避免制造恐慌 -->
+      <!-- 授权不可用：整站锁定（与 App.vue 锁屏、路由守卫同一口径） -->
+      <el-alert
+        v-if="state.usable === false"
+        type="error"
+        show-icon
+        :closable="false"
+        class="gap"
+        title="系统已锁定"
+        description="除本页外，所有页面已暂停使用，不能切换页面或操作。导入有效授权并生效后自动恢复，无需重启服务。"
+      />
+
+      <!-- 设备侧影响：只描述「设备上报会不会停」，与上面的页面锁定分开说清楚 -->
       <el-alert
         v-if="state.writeBlocked"
         type="error"
         show-icon
         :closable="false"
         class="gap"
-        title="当前策略下会拒绝设备上报"
-        :description="`过期策略为「${state.expiredMode}」，超宽限期后上传/心跳会被拒绝。请尽快更新授权。`"
+        title="设备上报已暂停"
+        :description="deviceBlockDesc"
       />
       <el-alert
-        v-else-if="state.status === 'EXPIRED' || state.status === 'MISSING' || state.status === 'INVALID'"
+        v-else-if="state.usable === false"
         type="warning"
         show-icon
         :closable="false"
         class="gap"
-        title="当前不会阻断业务"
-        description="过期策略为「warn」：只告警、不拦截。产线照常运行，但仍建议尽快处理授权。"
+        title="设备上报不受影响"
+        :description="deviceWarnDesc"
       />
 
       <!-- ② 机器码区 + ④ 详情区 -->
@@ -234,8 +245,9 @@
       <el-card shadow="never" class="card gap">
         <template #header><span class="card-title">授权说明</span></template>
         <ul class="notes">
-          <li>授权是<b>合规提示与到期提醒</b>工具：到期后默认（warn）只弹提示，<b>不影响产线功能</b>。</li>
-          <li>到期策略由商务在签发时写进授权单，服务器配置无法更改；如需「到期停止设备上报」，请在商务沟通时明确。</li>
+          <li>授权不可用时（未安装且试用结束、文件无效、与本机不符、尚未生效、已过期），系统会<b>锁定管理页面</b>：只能进入本页导入新授权，无法切换页面或操作其他页面；更新授权后自动恢复。</li>
+          <li>到期后<b>设备是否暂停上报</b>由「过期策略」决定：<span class="mono">warn</span> 只锁管理页面、设备照常上报；<span class="mono">readonly</span> / <span class="mono">block</span> 在宽限期结束后还会暂停设备上报。</li>
+          <li>过期策略以授权单写明的为准；授权单未写明的取服务器配置（默认 <span class="mono">warn</span>）。如需「到期停止设备上报」，请在商务沟通时明确。</li>
           <li>续期：把新的机器码包发回研发重签即可，相机数与期限按合同。</li>
           <li>换机 / 重装系统：机器码会变，需要重新走一遍四步流程。</li>
           <li>授权用于留痕与提醒，不构成防破解的技术手段。</li>
@@ -252,6 +264,7 @@ import { usePageTitle } from '@/composables/usePageTitle'
 // 页面标题 = 顶部页签名称（2026-12-12 统一，避免页签与页面各叫一套）
 const { title: pageTitle } = usePageTitle('授权管理')
 import { useUserStore } from '../../stores/user'
+import { useLicenseStore } from '../../stores/license'
 import {
   getLicenseStatus,
   reloadLicense,
@@ -274,6 +287,7 @@ const STATUS_MAP = {
 }
 
 const userStore = useUserStore()
+const licenseStore = useLicenseStore()
 const isAdmin = computed(() => userStore.user?.role === 1 || userStore.user?.role === 'ADMIN')
 
 const state = ref(null)
@@ -294,9 +308,26 @@ const statusMeta = computed(() => STATUS_MAP[state.value?.status] || { type: 'in
 
 const modePlain = computed(() => {
   const m = state.value?.expiredMode
-  if (m === 'readonly') return '到期后停止设备上报'
-  if (m === 'block') return '到期后仅保留登录与授权页'
-  return '到期后只弹提示，不影响功能'
+  if (m === 'readonly') return '到期后锁定管理页面，并停止设备上报'
+  if (m === 'block') return '到期后锁定管理页面，仅保留登录与授权页'
+  return '到期后锁定管理页面，设备上报不受影响'
+})
+
+// 设备侧两种情形分开写：不可用但没停设备（warn，或 readonly/block 仍在宽限期） vs 已停设备
+const deviceWarnDesc = computed(() => {
+  const m = state.value?.expiredMode
+  if (m === 'readonly' || m === 'block') {
+    return `当前为「${m}」策略且仍在宽限期内：设备图片上传和心跳暂未拦截，宽限期结束后会被暂停。请尽快更新授权。`
+  }
+  return '当前为「warn」策略：设备图片上传和心跳照常运行，数据不会丢。请尽快更新授权。'
+})
+
+const deviceBlockDesc = computed(() => {
+  const m = state.value?.expiredMode
+  if (m === 'block') {
+    return '当前为「block」策略：除登录和本页外的接口都已暂停，包括设备上传和心跳。更新授权后立即恢复。'
+  }
+  return '当前为「readonly」策略：宽限期已结束（或授权不可用），设备图片上传和心跳已被拒绝。更新授权后立即恢复。'
 })
 
 const loadStatus = async () => {
@@ -308,6 +339,8 @@ const loadStatus = async () => {
     const body = res?.data
     if (body && body.code === 200 && body.data) {
       state.value = body.data
+      // 同步到全局 store：解锁/锁屏、路由守卫都看这一份，导入成功后立刻生效
+      licenseStore.setInfo(body.data)
     } else {
       // 不静默：接口 code 非 200 时把 message 显示出来
       loadError.value = body?.message || '接口返回异常'
