@@ -457,7 +457,6 @@ regenerate(ADMIN) / export。失败落 `DAILY_REPORT_FAILED` 告警，成功自�
 | 新增查询/写入 SQL | `com.wms.<域>/infra/repository/`（表属哪个域就放哪个域，跟调用方无关） |
 | 新增 MyBatis 查询 | `com.wms.<域>/infra/mapper/` + `resources/mapper/*.xml`（XML 优先于 `@Select`，id 不得与 BaseMapper 方法重名） |
 | 跨域取数 | 消费方定义端口接口 → 提供方 `app/` 下写 Adapter；或走 `ApplicationEvent` |
-| 定时任务 | `infra/task/`，cron 用 `${app.xxx.cron:默认值}` 形式，别硬编码 |
 | 前端新页面 | `views/` + `router/index.js` + `api/*.js`；视图超 **600 行 / 30 个函数**就把取数编排与派生计算拆进 `composables/`（规范 N3）。日期与相机身份一律用 `utils/` 公共函数，别在视图里手写 `new Date(...)` 或拼设备码 |
 | 前端配色 | CSS/模板用 `styles/tokens.css` 的 `var(--color-*)`；ECharts/canvas 用 `styles/chart-palette.js` 常量；**两处同值改**。禁止 hex 字面量（ESLint `no-restricted-syntax` 已设 error，`tests/no-hardcoded-color.test.mjs` 兜模板/样式块/未定义变量）。改完跑像素比对 |
 | 表结构变更 | `sql/deploy/` 新增 `0X_*.sql`（不改已发布的 01~05），并在对应域 Repository 的 `ensureXxx`（`ensureColumn` / `ensureSchemaFull`）里做幂等补列/补索引 —— `init/SchemaInitializer` 启动期统一调度，失败只记 ERROR 不阻断启动 |
@@ -570,7 +569,7 @@ Element Plus 的 value 绑定与 password 类型输入静默失效）。
 | 规范 | 管什么 | 违反的典型后果 |
 |---|---|---|
 | `docs/规范-后端分层职责.md`（N1） | 四层职责矩阵、规模上限、**铁律④**（Controller 不碰调度/并发/事务）、事务只开在 `app` 层 | Controller 挂 `@Scheduled`；`@Transactional` 标在 Controller 上，把本该独立的多次写绑成一个原子操作 |
-| `docs/规范-响应契约.md`（N2） | 禁裸 Map、DTO/VO 命名与落点、字段名与前端逐字一致、**87 处冻结清单** | 前端 `res.data.xxx` 拼错后端毫无感知，页面只表现为"某个数字不显示" |
+| `docs/规范-响应契约.md`（N2） | 禁裸 Map、DTO/VO 命名与落点、字段名与前端逐字一致、**99 处存量清单（2026-12-14 实测，无自动门禁）** | 前端 `res.data.xxx` 拼错后端毫无感知，页面只表现为"某个数字不显示" |
 | `docs/规范-前端分层职责.md`（N3） | 五层矩阵、composables 拆分标准、600/300 行上限、`no-undef` 门禁范围、色值三层防护 | 视图涨到千行；纯函数藏在 composable 内部作用域（日报页 `errorMessage` 就是这样跑丢、错误提示全失效） |
 | `docs/规范-死代码治理.md`（N4） | 四步判定、路由桩规则、SQL 唯一真源、**删前先证零引用** | 恢复已删的孤立页面；`docs/scripts/` 留第二份脚本副本，测的却是旧版 |
 
