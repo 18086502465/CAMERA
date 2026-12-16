@@ -49,8 +49,9 @@ npm run preview        # 预览 dist 产物
 ```
 
 前端门禁由三件事构成，缺一不可：`npm test`（node --test）、`npm run lint`（eslint）、`npm run build`。
-`frontend/tests/` 现有 **9** 个 `.mjs`：业务纯函数（`daily-report` / `http-error` / `camera-identity` /
-`inflight-dedup` / `page-tabs` / `page-tab-admin` / `task-heartbeat-coverage` / `upload-cadence`）
+`frontend/tests/` 现有 **10** 个 `.mjs`：业务纯函数（`daily-report` / `http-error` / `camera-identity` /
+`inflight-dedup` / `page-tabs` / `page-tab-admin` / `task-heartbeat-coverage` / `upload-cadence` /
+`license-lock`）
 + **色值守护**（`no-hardcoded-color`，6 条断言）。数量只写区间趋势，别写死 —— 每轮重构都会动它。
 
 lint 里有两条 error 级硬门禁，别当风格问题：
@@ -137,6 +138,10 @@ sudo env VERIFY_PASSWORD='xxx' MYSQL_PASSWORD='xxx' bash /main/app/dist/scripts/
 | 相机 | `dim_camera` 39 台（35 有效 + 4 已逻辑删除），`camera_status` 39 行 | — |
 | 定时任务 | `/etc/cron.d/`：`check-disk-usage`（每 30 分，`MOUNTS="/ /main"`）、`cleanup-defect-images`（03:30，730 天）、`cleanup-test-camera-images`（每小时 :15） | 均已正确监控 `/main` |
 
+> 2026-12-15 起另一台测试/新机 `192.168.90.188`（`uplay-Standard-PC-i440FX-PIIX-1996`，Ubuntu 24.04.1）也在跑同一 JAR：
+> 无正式授权走 60 天试用、8 台 **TEST** 相机（无 REAL）、8091 仅监听 `127.0.0.1`（对外不可达）、库口令仍是旧默认值。
+> 两台同步升级到 1.0.5 / `360d69b`（12-15 21:24）。
+
 > ★ **`upload.dir` 现场值与 jar 内默认值不同** —— 排查图片问题时先看
 > `/main/app/dist/config/application.yml`，不要按 jar 内的 `${app.home}/data/uploads/...` 去现场找目录（那里只有一个空的 `images/`）。
 
@@ -184,14 +189,14 @@ com.wms
 └── system/       系统设置、数据清理、Excel 导入导出、映射维护、授权管理
 ```
 
-每域分层：`api/`（Controller + DTO/VO）→ `app/`（应用服务、事件、跨域端口）→ `domain/model/`（被动实体）→ `infra/`（`mapper/` MyBatis-Plus + `repository/` JdbcTemplate + `task/`）。层不齐是既有状态：`defect` 没有 `domain/`，`system` 没有 `app/` —— 别为了"整齐"新建空层。
+每域分层：`api/`（Controller + DTO/VO）→ `app/`（应用服务、事件、跨域端口）→ `domain/model/`（被动实体）→ `infra/`（`mapper/` MyBatis-Plus + `repository/` JdbcTemplate + `task/`）。层不齐是既有状态：`defect` 没有 `domain/` —— 别为了"整齐"新建空层（2026-12-17 核对：其余六域 `api/app/domain/infra` 齐全，`analytics` 另有 `report/`）。
 
-规模参考（**2026-12-15 实测**）：约 **240+** 个 Java 文件（243）、**39** 个 `@RestController`
-（另有 `SpaFallbackController`，接口前缀类共 40）、**76** 个测试类 / **550+** 个
-`@Test` 注解（556；以 `mvn -B test` 实跑汇总为准，注解计数会因 `@Nested`/继承略有出入）；端点以
+规模参考（**2026-12-17 实测**）：约 **250** 个 Java 文件（247）、**39** 个 `@RestController`
+（另有 `SpaFallbackController`，接口前缀类共 40）、**80** 个测试类 / **570+** 个
+`@Test` 注解（576；以 `mvn -B test` 实跑汇总为准，注解计数会因 `@Nested`/继承略有出入）；端点以
 `docs/接口文档.md` 的生成结果为准，不在文档里硬编码。
 
-> 文档里若见 236 文件 / 37 Controller / 73 测试类 / 525 用例（2026-12-12）、190 文件 / 30 Controller /
+> 文档里若见 243 文件 / 76 测试类 / 556 用例（2026-12-15）、236 文件 / 37 Controller / 73 测试类 / 525 用例（2026-12-12）、190 文件 / 30 Controller /
 > 47 测试类 / 352 用例（2026-12-02）、178 文件 / 256 用例（2026-11-18）、151 文件 / 134 端点 / 79 用例
 > （DDD 定稿时），都是旧值。**规模类数字只写区间趋势，别写死到个位** —— 每轮重构都会动它。
 
@@ -218,13 +223,37 @@ com.wms
 
 ### 授权（License）
 
-`shared/license/`（签发与校验）+ `system/api/LicenseController.java` + 前端 `system/LicenseView.vue`。
+`shared/license/`（签发与校验）+ `system/api/LicenseController.java` + 前端 `views/system/LicenseView.vue`。
 授权文件落在 `${app.home}/data/license/license.lic`（现场 `/main/app/data/license/`），
 **必须落在应用用户 `cdsys` 可写且已在 systemd `ReadWritePaths` 内的目录** —— 放 `/etc` 会让
 「上传新授权」永远 `Permission denied`，而旧授权还在、系统照常跑，只在真换授权那天才暴露。
 
-`expired-mode` 默认 `warn`（只告警不阻断，产线不能因授权到期停线）—— **交付合同要求
-"必须有授权才能用"时必须显式切 `readonly`**，切之前先确认授权文件已装好。
+**状态机**（`LicenseStatus`）：`DISABLED`（开关关）/ `TRIAL` / `VALID` / `EXPIRING`（剩余 ≤ `warn-days`，默认 30 天），
+不可用 `MISSING` / `INVALID` / `MACHINE_MISMATCH` / `NOT_YET` / `EXPIRED`。
+`usable = DISABLED | TRIAL | VALID | EXPIRING`；**试用期结束落成 `MISSING + trial=true`（`usable=false`），与到期同口径**。
+`isProblem()` 只含不可用态；`needsAttention() = isProblem() || EXPIRING`（告警用，EXPIRING 不锁页）。
+
+**不可用（`usable=false`）时的行为（2026-12-15 需求变更，旧「浮层提示不拦操作」口径已废止）**：
+- **管理端整站锁定**：路由守卫把除 `/system/license`（仅管理员）外的访问拦回授权页；
+  `App.vue` 用 `components/LicenseLock.vue` 直接替换 `<router-view>`（无 Layout / 导航 / 业务按钮，**不能切页、不能操作**）。
+  管理员在授权页导入有效授权后立即解锁，无需重启；登录等公共页不锁。
+- 前端状态统一走 `stores/license.js`（30s 缓存 + 并发去重；接口失败 **fail-open** 沿用旧状态，不因抖动锁死用户；
+  `logout` 时 `reset()` 防串号）；判定纯函数在 `utils/license-lock.js`，由 `tests/license-lock.test.mjs` 保护。
+- `expiredMode` 只决定**设备上报**侧（`LicenseGuardInterceptor`）：`warn`（默认）只锁管理页面、设备上传/心跳照常；
+  `readonly` 宽限期（`license.grace-days` 默认 7 天）后拒绝设备写；`block` 宽限期后除登录/授权/告警外全拒。
+  **产线不能因授权到期停线，所以默认 `warn`**；合同要求"到期停设备"时再显式切 `readonly`/`block`。
+  授权单载荷 v2 可带 `expiredMode`：**授权单优先，未写明回退服务器配置**（`LicenseState.expiredModeSource`）；
+  宽限期天数由 `LicenseState.graceDays` 下发，前端不写死。
+- `LicenseCheckTask` 每小时 :05 巡检，状态变化且 `needsAttention` 时发 `LicenseAlertEvent` →
+  `LicenseAlertListener`：问题态落 HIGH「服务器授权异常」，`EXPIRING` 落 WARNING「服务器授权即将到期」
+  （旧表 `fact_anomaly_alert` + 新表 `sys_exception_event` 双写，类型均 `LICENSE_EXPIRED`），续期恢复后自动关闭。
+
+**相机配额只统计 REAL**（2026-12-15）：`CameraDirectory.countDimRealCameras()`（`dim_camera` 未删且 `camera_type='REAL'`），
+机器码包 / 授权包预览 / 导入同口径（`CameraCountProviderImpl` 报 REAL）。新增仅 REAL 时校验；编辑仅在
+`TEST→REAL` 与复活已删 REAL 时校验；配置导入新建默认 TEST 不拦配额，只在 `warnings` 提示当前 REAL/上限。
+「查配额 + 写库」由 `device/app/CameraQuotaGuard`（JVM 级 `ReentrantLock`）串行化 —— 有事务时锁持有到提交/回滚后释放
+（否则 READ COMMITTED 下仍会并发超配）；放 app 层是为满足 ArchUnit 铁律④。
+
 对称密钥在 jar 里，反编译可提取，**只挡"改到期日/换机器拷/过期继续用"，挡不住逆向**，
 不要对客户承诺"无法破解"。Java 与签发工具 `installer/linux/scripts/gen_license.py` 的密钥与
 base64 变体必须逐字节一致（`LicenseSignerTest.GOLDEN` 固化了真实签发文件）。
@@ -389,6 +418,7 @@ regenerate(ADMIN) / export。失败落 `DAILY_REPORT_FAILED` 告警，成功自�
 - **铁律**：新增告警先问「被监控对象不说话时谁来报」。判定依赖对象自身上报的（心跳、上传），必须配服务端独立巡检；告警写库吞 `DataAccessException` 只记 WARN，必须另落本地文件/journal。
 - **阈值真源**：`sys_alert_rule`（`09_alert_rules.sql` 初始化），yml 里的旧值仅兜底。现场改阈值走异常中心规则面板，不改代码。静默期事件照常入库，`is_silenced=1`，列表显示「静默中」。
 - **已接 P0**：心跳离线（5 分钟，扫 `camera_status`）、数据断流（同时段基线 10%，样本 < 30 不判）、未建档设备（1 小时被拒 3 次）、令牌缺失（每日汇总）。失败率巡检阈值也已改为读规则表。
+- **授权告警**：`LicenseCheckTask`（每小时 :05）状态变化时发 `LicenseAlertEvent` → `LicenseAlertListener` 双写旧表 `fact_anomaly_alert` + 新表 `sys_exception_event`（类型 `LICENSE_EXPIRED`，SOURCE_KEY `license`）；问题态 HIGH、`EXPIRING`（≤30 天）WARNING，恢复/续期自动关闭，同状态不重复发（见「授权（License）」段）。
 - 新增 SQL 补丁必须同步 `build-release.sh` 的 `REQUIRED_SQL`（**2026-12-14 实测：01→21 共 21 份**，`sql/deploy/` 下实际文件数也是 21；此前文档写的"01→12 共 12 份""01→19 共 19 份"均已过时）；新增配置键必须同步 `installer/templates/application.yml`。
 
 ## 前端架构
@@ -460,7 +490,7 @@ regenerate(ADMIN) / export。失败落 `DAILY_REPORT_FAILED` 告警，成功自�
 | 前端新页面 | `views/` + `router/index.js` + `api/*.js`；视图超 **600 行 / 30 个函数**就把取数编排与派生计算拆进 `composables/`（规范 N3）。日期与相机身份一律用 `utils/` 公共函数，别在视图里手写 `new Date(...)` 或拼设备码 |
 | 前端配色 | CSS/模板用 `styles/tokens.css` 的 `var(--color-*)`；ECharts/canvas 用 `styles/chart-palette.js` 常量；**两处同值改**。禁止 hex 字面量（ESLint `no-restricted-syntax` 已设 error，`tests/no-hardcoded-color.test.mjs` 兜模板/样式块/未定义变量）。改完跑像素比对 |
 | 表结构变更 | `sql/deploy/` 新增 `0X_*.sql`（不改已发布的 01~05），并在对应域 Repository 的 `ensureXxx`（`ensureColumn` / `ensureSchemaFull`）里做幂等补列/补索引 —— `init/SchemaInitializer` 启动期统一调度，失败只记 ERROR 不阻断启动 |
-| 授权相关 | `shared/license/`（签发与校验）+ `system/api/LicenseController` + 前端 `system/LicenseView.vue`；授权**文件**路径必须落在 `${app.home}/data/` 下且应用用户可写 |
+| 授权相关 | 后端 `shared/license/`（签发与校验）+ `system/api/LicenseController` + `LicenseGuardInterceptor` + `system/infra/task/LicenseCheckTask` + `analytics/app/listener/LicenseAlertListener`；前端 `stores/license.js` + `utils/license-lock.js` + `components/LicenseLock.vue` + `views/system/LicenseView.vue`。授权**文件**路径必须落在 `${app.home}/data/` 下且应用用户可写；改锁定口径时路由守卫与 `App.vue` 共用 `utils/license-lock.js` 的同一纯函数，别各判各的 |
 | 统计页 / 看板 | `analytics/api/LineAnalyticsController` + `analytics/infra/repository/LineAnalyticsQueryRepository` + 前端 `views/stats/LineAnalyticsView.vue`；**9 个数据块**（KPI/趋势/排行/工位/相机/透视/严重度/热力图/班次）同源，改一处要确认其余没串源。查询编排已下沉 `analytics/app/LineAnalyticsQueryService`（Controller 2354 → 1027 行），改 SQL 先看 Service |
 | 统计对比 Tab | `analytics/api/StatsCompareController`（参数校验 + 多指标投影）+ `analytics/infra/repository/StatsCompareRepository`（时间桶生成、`maxBuckets` 粒度上限、聚合表快照）+ 前端 `views/stats/StatsCompareView.vue`。三条口径别搞反：**合并 = 按对象叠加求和**、**单独 = 同轴并排不叠加**、**比率类永不叠加**（合并比率的正确算法是 Σ分子÷Σ分母，归汇总卡，图上叠不出来）。时间维度的六个按钮永不置灰，点哪个就把区间重置成它的默认跨度（见 `DEFAULT_SPAN`），跨度过 400 天由 `normalizeRange()` 自愈 |
 | 报表中心（2026-12-12） | 后端 `analytics/report/`（`ReportCenterController` + `ReportCenterRepository` + `ReportSnapshotRepository` + `ReportSnapshotTask`），DDL 见 `20_report_center.sql`（4 张表 + 「已锁快照不可变」BEFORE UPDATE 触发器）；前端 `views/report/ReportCenterView.vue` + `views/report/tabs/` 下 8 个 tab（`overview/daily/monthly/line/station/defect/compare/gov`）。**锁版快照不可改**，改报表口径只影响新生成的快照；页签显隐走 `21_report_center_tab.sql`（`is_visible=0`，不删行） |
