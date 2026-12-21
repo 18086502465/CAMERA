@@ -105,22 +105,21 @@ public class LineAnalyticsController {
             .withResolverStyle(java.time.format.ResolverStyle.STRICT);
     private static final int DAILY_AGGREGATION_THRESHOLD_DAYS = 3;
     /**
-     * 默认视图预热间隔（2026-11-25 诊断 O-2）。
+     * 默认视图预热间隔（2026-11-25 诊断 O-2；2026-12-21 第 0 层纠错）。
      *
-     * <p>原 45s + 缓存键按分钟归一化 → 分钟切换后最长 45s 冷查（现场实测 1.6s×2）。
-     * 2026-12-12 性能评审 P0-1：定时任务间隔 25s → 55s（与 60s TTL 对齐），
-     * 且预热写缓存前先查缓存，同一分钟内只真正计算一次；
-     * 分钟切换仍由「第 45 秒起预热下一分钟键」兜住，最大数据延迟仍由 TTL 60s 约束。
+     * <p>缓存键 end 已归一化到 5 分钟桶，桶内预热命中即返回（每桶仅真正计算一次）；
+     * 间隔 285s → 55s 用于覆盖桶切换，TTL 6min > 桶长 5min 避免桶末尾空窗。
+     * 最大数据延迟由桶粒度约束为 5min（现场已确认）。
      */
     private static final long SUMMARY_WARMUP_INTERVAL_MS = 55_000L;
-    /** 每分钟第 45 秒起开始预热下一分钟的缓存键 */
-    private static final int SUMMARY_WARMUP_NEXT_MINUTE_AFTER_SECOND = 45;
+    /** 桶最后 1 分钟（minute%5==4）起预热下一桶缓存键 */
+    private static final int SUMMARY_WARMUP_NEXT_BUCKET_MINUTE = 4;
     // 2026-12-12：RECENT_REFRESH_WINDOW_DAYS / RECENT_REFRESH_INTERVAL_MS /
     //   STALE_TRIGGER_MIN_INTERVAL_MS / ORPHAN_PURGE_MIN_INTERVAL_MS /
     //   SCHEDULED_RETRY_INTERVAL_MS 已随聚合逻辑迁至 DailyAggregationService，
     //   对外暴露的三个值改为读 DailyAggregationService 的公开常量。
-    /** line-summary 响应短缓存：TTL 60s（前端 30s 轮询可命中一半以上），容量按并发筛选组合封顶 */
-    private static final long SUMMARY_CACHE_TTL_MS = 60 * 1000L;
+    /** line-summary 响应短缓存：TTL 6min（5min 桶 + 1min 余量，2026-12-21 纠错），容量按并发筛选组合封顶 */
+    private static final long SUMMARY_CACHE_TTL_MS = 6 * 60 * 1000L;
     private static final int SUMMARY_CACHE_MAX_ENTRIES = 64;
     private static final String XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
     /**

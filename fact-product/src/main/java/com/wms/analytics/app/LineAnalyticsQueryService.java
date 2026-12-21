@@ -48,13 +48,23 @@ public class LineAnalyticsQueryService {
     private static final String TREND_DAY_BUCKET = "DATE_FORMAT(f.capture_time,'%Y-%m-%d')";
     private static final int TREND_DAILY_BUCKET_THRESHOLD_DAYS = 3;
     private static final int DAILY_AGGREGATION_THRESHOLD_DAYS = 3;
-    /** line-summary 响应短缓存：TTL 60s（前端 30s 轮询可命中一半以上） */
-    private static final long SUMMARY_CACHE_TTL_MS = 60 * 1000L;
+    /** 缓存键的时间分桶宽度：end 归一化到「5 分钟桶」（2026-12-21 第 0 层纠错）。
+     *  ★ 旧实现按「分钟」分桶 → 每分钟一个新键、冷查每分钟一次。改为 5 分钟桶后冷查频次
+     *  降 5 倍；SQL 仍使用原始秒级 end，统计口径不变，仅缓存键变粗（数据新鲜度 5min，现场已确认）。 */
+    private static final int SUMMARY_CACHE_BUCKET_MINUTES = 5;
+    /** line-summary 响应短缓存：TTL 6min = 5min 桶 + 1min 余量（2026-12-21 纠错）。
+     *  ★ 为什么不是恰好 5min：TtlCache 按「写入时刻 + TTL」过期且命中不续期；「下一桶键」
+     *  在桶切换前最多 60s 写入，TTL 必须 > 桶长(300s) 才能覆盖整桶末尾，否则出现空窗冷查。
+     *  TTL 只影响内存留存，不影响新鲜度——新鲜度由 5min 桶决定。 */
+    private static final long SUMMARY_CACHE_TTL_MS = 6 * 60 * 1000L;
     private static final int SUMMARY_CACHE_MAX_ENTRIES = 64;
-    /** 默认视图预热间隔与「下一分钟键」触发秒（与 warmup task 的 fixedDelay 一致）。
-     *  ★ 2026-12-12 性能评审 P0-1：25s → 55s，与 60s 缓存 TTL 对齐（原值比 TTL 还密 2.4 倍）。 */
+    /** 默认视图预热间隔（与 warmup task 的 fixedDelay 一致）。
+     *  ★ 2026-12-21 纠错：285s → 55s。键已改为 5 分钟桶，桶内多次预热「命中即返回」
+     *  （O(1)、不重算），高频预热只为覆盖桶切换，不再产生 285s 时期的漏桶空窗。 */
     private static final long SUMMARY_WARMUP_INTERVAL_MS = 55_000L;
-    private static final int SUMMARY_WARMUP_NEXT_MINUTE_AFTER_SECOND = 45;
+    /** 桶的最后 1 分钟（minute % 5 == 4）起预热「下一 5 分钟桶键」；
+     *  60s 触发窗口 > 55s 预热周期，保证每个桶切换必被覆盖一次。 */
+    private static final int SUMMARY_WARMUP_NEXT_BUCKET_MINUTE = 4;
 
     private static final DateTimeFormatter DT = DateTimeFormatter
             .ofPattern("uuuu-MM-dd HH:mm:ss")
@@ -85,10 +95,10 @@ public class LineAnalyticsQueryService {
      * line-summary 短缓存（v3 H-2 / PERF-03）。
      *
      * <p>一次 {@code /line-summary} 要打 69 次 Repository 聚合查询，页面 30s 轮询时
-     * 完全相同的筛选条件会被反复重算。这里按「全部筛选参数 + 时间窗」做键，
-     * 60s 内直接复用上一次的响应。</p>
+     * 完全相同的筛选条件会被反复重算。这里按「全部筛选参数 + 5min 时间桶」做键，
+     * 桶内直接复用上一次的响应。</p>
      *
-     * <p><b>为什么不缓存到更久</b>：产线是实时看板，超过 1 分钟的数据在现场会被质疑。
+     * <p><b>为什么桶宽 5min</b>：现场已确认看板新鲜度 5min 可接受；桶宽直接决定冷查频次。
      * <p><b>为什么不用 Spring Cache</b>：现场离线部署，少一个三方依赖少一条发版链。</p>
      */
     private final TtlCache<String, Map<String, Object>> summaryCache =
@@ -146,22 +156,23 @@ public class LineAnalyticsQueryService {
     /**
      * 默认视图缓存预热（页面打开效率优化 2026-11-22；2026-11-25 诊断 O-2 增强）。
      *
-     * <p>缓存键的 end 归一化到「分钟」+ TTL 60s：每分钟第一个打开统计页的用户
-     * 会 miss，独自承担整次重算（快速聚合冷查 ~0.5-1.1s）。本预热用与前端默认
+     * <p>缓存键的 end 归一化到「5 分钟桶」+ TTL 6min：每桶第一个打开统计页的用户
+     * 会 miss，独自承担整次重算。本预热用与前端默认
      * 落地视图<b>完全相同的参数</b>（今天 00:00 → 当前时刻、无任何筛选、
      * dim=null 与 dim=line 两条——内置看板「产线缺陷排行 / 缺陷量趋势(按产线)」
      * 走 dim=line 独立请求）重算并写缓存，用户打开页面即命中热缓存。
      *
-     * <p><b>O-2 关键改动</b>：每分钟第 45 秒起额外把结果写到
-     * 「下一分钟」的缓存键。这样分钟切换后的首批请求直接命中，不必自己冷查。
+     * <p><b>O-2 关键改动</b>：桶最后 1 分钟（minute%5==4）起额外把结果写到
+     * 「下一桶」的缓存键。这样桶切换后的首批请求直接命中，不必自己冷查。
      *
-     * <p><b>2026-12-12 性能评审 P0-1</b>：任务间隔 25s → 55s（与 60s TTL 对齐），且
-     * {@link #buildSummaryCachedForWarmup} 改为<b>先查缓存、命中即返回</b>。
-     * 两者叠加后每分钟只会真正重算一次（原先是 2.4 次），数据延迟上限仍是 60s。
+     * <p><b>2026-12-12 性能评审 P0-1</b>：{@link #buildSummaryCachedForWarmup}
+     * <b>先查缓存、命中即返回</b>，同一桶内只会真正重算一次。
+     * <b>2026-12-21 第 0 层纠错</b>：分钟桶 → 5 分钟桶（冷查频次降 5 倍）、预热间隔
+     * 285s → 55s（修复漏桶）、TTL 300s → 6min（覆盖桶末尾空窗）；数据延迟上限 5min（现场已确认）。
      *
      * <p>口径说明：SQL 的 end 始终是<b>预热当时的真实时间</b>（绝不查未来数据），
-     * 只是把结果提前挂到下一分钟的键上；按既有「分钟归一化 + 60s TTL」约定，
-     * 数据最大延迟仍是 60s，超时后缓存自然失效触发重算。
+     * 只是把结果提前挂到下一桶的键上；按「5min 桶归一化 + TTL」约定，
+     * 数据最大延迟由桶粒度约束（5min），超时后缓存自然失效触发重算。
      * 任何异常只记 WARN —— 预热是增强，绝不能影响主流程。
      */
     public void warmUpDefaultSummaryCache() {
@@ -170,15 +181,17 @@ public class LineAnalyticsQueryService {
         try {
             LocalDateTime now = LocalDateTime.now();
             LocalDateTime todayStart = now.toLocalDate().atStartOfDay();
-            // ① 当前分钟键（用户此刻打开页面命中）
-            warmed += warmUpWindow(todayStart, now, now);
-            // ② 分钟切换前的过渡键：数据仍截止 now，但挂到下一分钟的键上
-            // 23:59 的下一分钟是次日 00:00，start 会变成明天而 sqlEnd 是今天
-            // → buildSummary 抛「结束早于开始」。这 15s 窗口直接跳过，无业务影响。
-            if (now.getSecond() >= SUMMARY_WARMUP_NEXT_MINUTE_AFTER_SECOND
-                    && !(now.getHour() == 23 && now.getMinute() == 59)) {
-                LocalDateTime nextMinute = now.withSecond(0).withNano(0).plusMinutes(1);
-                warmed += warmUpWindow(nextMinute.toLocalDate().atStartOfDay(), now, nextMinute);
+            // ① 当前桶键：以桶起点作 keyEnd（与 summaryCacheKey 的归一化一致，否则预热写错桶）
+            LocalDateTime bucketEnd = bucketStart(now);
+            warmed += warmUpWindow(todayStart, now, bucketEnd);
+            // ② 桶切换前的过渡键：数据仍截止 now，但挂到下一桶的键上。
+            //   桶最后 1 分钟（minute%5==4）触发，60s 窗口 > 55s 预热周期，保证每桶必覆盖一次。
+            //   23:55~23:59 的下一桶是次日 00:00，start 会变成明天而 sqlEnd 是今天
+            //   → buildSummary 抛「结束早于开始」。跨天桶直接跳过，无业务影响（次日 00:00 桶由当日预热兜住）。
+            if (now.getMinute() % SUMMARY_CACHE_BUCKET_MINUTES == SUMMARY_WARMUP_NEXT_BUCKET_MINUTE
+                    && !(now.getHour() == 23 && now.getMinute() >= 55)) {
+                LocalDateTime nextBucket = bucketEnd.plusMinutes(SUMMARY_CACHE_BUCKET_MINUTES);
+                warmed += warmUpWindow(nextBucket.toLocalDate().atStartOfDay(), now, nextBucket);
             }
         } catch (Exception ex) {
             log.warn("默认视图统计缓存预热失败（不影响线上服务）：{}", ex.getMessage());
@@ -206,15 +219,12 @@ public class LineAnalyticsQueryService {
                 null, null, null, null, null, dim);
         // ★ 2026-12-12 性能评审 P0-1：先查缓存，命中且未过期就直接返回，不再无条件重算。
         //
-        //   原注释写的是「强制重算覆盖：同键旧值可能还有 60s TTL，不覆盖则后续 30s 轮询
-        //   一直用旧数据」—— 这把「覆盖旧值」和「不查缓存」混成了一件事：
-        //   TTL 本身就是 60s（SUMMARY_CACHE_TTL_MS），先查缓存恰恰是兑现
-        //   「数据延迟 <60s」的正确做法。真正浪费的是每次都完整重算：
-        //   线上实测 60.1 小时执行 15,839 次 × 2,019ms = 31,980 秒（占全部 DB 时间 52.2%），
-        //   而 25s 的重算间隔比它要保护的 60s TTL 还密 2.4 倍。
+        //   真正浪费的是每次都完整重算：线上实测 60.1 小时执行 15,839 次 × 2,019ms
+        //   = 31,980 秒（占全部 DB 时间 52.2%），而 25s 的重算间隔比它要保护的缓存还密 2.4 倍。
         //
-        //   命中即返回后，同一分钟内只会有一次真实计算（缓存键的 end 已归一化到分钟），
-        //   数据最大延迟仍是 60s，口径不变。
+        // ★ 2026-12-21 第 0 层纠错：缓存键 end 归一化到 5 分钟桶、TTL 6min。
+        //   命中即返回后，同一桶内只会有一次真实计算；数据最大延迟由 5min 桶约束（现场已确认），
+        //   口径不变（SQL 仍用原始秒级 end）。
         if (summaryCache.get(key) != null) {
             return;
         }
@@ -223,19 +233,25 @@ public class LineAnalyticsQueryService {
         summaryCache.put(key, built);
     }
 
+    /** 把时刻归一化到 5 分钟桶起点（如 09:07:38 → 09:05:00）；缓存键与预热共用，保证同桶同键。 */
+    private static LocalDateTime bucketStart(LocalDateTime t) {
+        int bucket = (t.getMinute() / SUMMARY_CACHE_BUCKET_MINUTES) * SUMMARY_CACHE_BUCKET_MINUTES;
+        return t.withMinute(bucket).withSecond(0).withNano(0);
+    }
+
     private String summaryCacheKey(LocalDateTime start, LocalDateTime end,
                                    Long factoryId, Long lineId, List<Long> lineIds, Long workstationId,
                                    List<Long> workstationIds, Long cameraId,
                                    Long productId, Long shiftId, Long defectTypeId, String severity,
                                    String defectType, String dim) {
         StringBuilder key = new StringBuilder(96);
-        // ★ 2026-11-21 性能 P0-1：缓存键的 end 归一化到「分钟」。
-        //   前端默认时间范围的 end 取当前秒（formatDate(now)），秒级键导致每次刷新页面
-        //   都是新 key → 60s TTL 从未命中 → 每次重跑 69 次 SQL（实测近 7 天 3.65s）。
-        //   归一到分钟后最大数据延迟 <60s，与本缓存既有 TTL 承诺一致；
+        // ★ 2026-11-21 性能 P0-1：缓存键的 end 归一化到「分钟」，秒级键导致每次刷新都是新 key。
+        // ★ 2026-12-21 第 0 层纠错：分钟桶 → 5 分钟桶，冷查频次再降 5 倍（新鲜度 5min 已确认）。
+        //   前端默认时间范围的 end 取当前秒（formatDate(now)），归一到桶起点后同桶内所有刷新
+        //   共享同一 key；TTL(6min) 略大于桶长(5min)，避免桶末尾缓存空窗。
         //   **SQL 仍使用原始秒级 end，统计口径不变**（仅缓存键变粗）。
         key.append(start.format(DT)).append('~')
-                .append(end.withSecond(0).withNano(0).format(DT));
+                .append(bucketStart(end).format(DT));
         key.append('|').append(factoryId).append('|').append(lineId)
                 .append('|').append(joinIds(lineIds))
                 .append('|').append(workstationId)
@@ -576,10 +592,34 @@ public class LineAnalyticsQueryService {
         Map<String, Object> block = imageIgnoredFiltersBlock(productId, defectTypeId, defectTypeIdApplied, severity);
         @SuppressWarnings("unchecked")
         List<String> ignoredFilters = (List<String>) block.get("ignoredFilters");
-        return defectImageSummaryFastAggregator.build(start, end, factoryId, lineId, lineIds,
+        Map<String, Object> data = defectImageSummaryFastAggregator.build(start, end, factoryId, lineId, lineIds,
                 workstationId, workstationIds, cameraId, severity, effectiveDefectType, defectType,
                 shiftId, shiftFilter, dim, shiftWindows, ignoredFilters,
                 (String) block.get("ignoredFilterMessage"));
+        if (data == null) {
+            return null;   // 主窗无图：让位 SQL 路径的聚合表兜底分支（口径不变）
+        }
+
+        // ★ 2026-12-16 第 1 层拆查询：日历块改为独立按天聚合 SQL，口径与 SQL 路径逐字一致。
+        //   聚合器已不再为日历拉取近 30 天全量展平行（这是原 3.2s 冷查的放大器）；这里
+        //   复用 SQL 路径同款 joinCam + buildImageWhere（含工厂/产线/工位/相机/缺陷类型/
+        //   班次所有筛选），只扫 defect_image_file 一张表、按天 GROUP BY 返回约 30 行。
+        //   ★ 缺陷类型用「原始」defectType（与 SQL 路径 L741 一致），不是映射后的
+        //   effectiveDefectType —— 日历块口径本来就与 SQL 路径相同。
+        try {
+            LocalDateTime calendarEnd = end;
+            LocalDateTime calendarStart = calendarEnd.toLocalDate().minusDays(29).atStartOfDay();
+            List<Object> calendarParams = new ArrayList<>();
+            StringBuilder calendarWhere = buildImageWhere(calendarStart, calendarEnd, factoryId, lineId, lineIds,
+                    workstationId, workstationIds, cameraId, defectType, shiftId, calendarParams);
+            String calendarJoinCam = " LEFT JOIN dim_camera c ON c.camera_code = f.camera_id AND IFNULL(c.is_deleted, 0) = 0 ";
+            data.put("dailyCalendar", queryRepository.queryDefectImageDailyCalendar(
+                    calendarJoinCam, calendarWhere.toString(), calendarParams));
+        } catch (Exception ex) {
+            // 日历是增强块，失败保留聚合器留的空列表即可，绝不影响主 KPI（与 SQL 路径容错一致）
+            log.warn("图片统计日历块查询失败（保留空日历）：{}", ex.getMessage());
+        }
+        return data;
     }
 
     /**

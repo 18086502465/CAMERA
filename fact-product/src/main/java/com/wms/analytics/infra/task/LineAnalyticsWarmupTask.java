@@ -15,8 +15,8 @@ import org.springframework.stereotype.Component;
  * 按 {@code ^import} 做文本检索会漏掉，只有 ArchUnit 的
  * {@code getDirectDependenciesFromSelf()} 能查到 —— 这类写法最难被发现。</p>
  *
- * <p><b>预热什么</b>：缓存键的 end 归一化到「分钟」+ TTL 60s，每分钟第一个打开统计页的用户
- * 会 miss 并独自承担整次重算（快速聚合冷查 ~0.5–1.1s）。本任务用与前端默认落地视图
+ * <p><b>预热什么</b>：缓存键的 end 归一化到「5 分钟桶」+ TTL 6min，每桶第一个打开统计页的
+ * 用户会 miss 并独自承担整次重算。本任务用与前端默认落地视图
  * <b>完全相同的参数</b>（今天 00:00 → 当前时刻、无筛选、dim=null 与 dim=line 两条）
  * 重算并写缓存，用户打开页面即命中热缓存。</p>
  *
@@ -26,9 +26,10 @@ import org.springframework.stereotype.Component;
  * 图片×缺陷框查询执行 15,839 次 × 2,019ms = <b>31,980 秒，占全部数据库时间的 52.2%</b>，
  * 无人打开页面时是纯浪费。
  *
- * <p>现在：定时任务 55s 一轮（与 60s 缓存 TTL 对齐，不再比它密 2.4 倍），
- * 且写缓存前先查缓存 —— 同一分钟内只真正计算一次。分钟切换仍由
- * 「第 45 秒起预热下一分钟键」兜住，数据延迟上限保持 60s 不变。
+ * <p>现在：定时任务 55s 一轮，且写缓存前先查缓存 —— 同一桶内只真正计算一次。
+ * 桶切换由「桶最后 1 分钟起预热下一桶键」兜住，数据延迟上限 5min（现场已确认）。
+ * ★ 2026-12-21 纠错：曾短暂把间隔提到 285s，但 285s > 桶切换周期会漏桶、造成空窗冷查；
+ * 现改回 55s（桶内命中即返回、几乎零开销），既覆盖桶切换又不增加真实计算。
  *
  * <p><b>异常纪律</b>：预热是增强，服务内部已 catch 全部异常并记 WARN，
  * 绝不影响主流程；本类不重复 catch。
@@ -36,7 +37,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class LineAnalyticsWarmupTask {
 
-    /** 心跳键（2026-12-13 P1-2）：产线统计默认视图预热，55s 一轮 */
+    /** 心跳键（2026-12-13 P1-2）：产线统计默认视图预热，55s 一轮（2026-12-21 从 285s 改回） */
     private static final String TASK_KEY = "analytics.line-warmup";
 
     private final LineAnalyticsQueryService queryService;
@@ -53,6 +54,10 @@ public class LineAnalyticsWarmupTask {
      * 默认视图缓存预热。
      *
      * <p>首延迟 10s：等 Spring 上下文与数据源就绪（原值保持）。</p>
+     *
+     * <p>★ 2026-12-21 性能改造第 0 层纠错：间隔 285s → 55s。缓存键已改为 5min 桶，
+     * 桶内每轮预热命中即返回（O(1) 空转），真正计算每桶仅一次；55s 高频用于覆盖桶切换，
+     * 消除 285s 时的漏桶空窗。TTL 6min > 桶长 5min，避免桶末尾缓存过期。</p>
      */
     @Scheduled(fixedDelay = 55_000L, initialDelay = 10_000L)
     public void warmUpDefaultSummaryCache() {

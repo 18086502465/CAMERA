@@ -102,10 +102,15 @@ public class DefectImageSummaryFastAggregator {
                                      String dim, Map<String, Object> shiftWindows,
                                      List<String> ignoredFilters, String ignoredFilterMessage) {
 
-        // ---- 加载窗口 = 主窗 ∪ 日历窗(近30天) ∪ 环比窗 的并集 ----
-        LocalDateTime calStart = end.toLocalDate().minusDays(29).atStartOfDay();
-        LocalDateTime loadStart = start.isBefore(calStart) ? start : calStart;
+        // ---- 加载窗口 = 主窗 ∪ 环比窗 的并集（2026-12-16 第 1 层拆查询）----
+        // ★ 原实现这里把「日历窗（近 30 天）」也纳入取数并集，导致查「今天」也要
+        //   LEFT JOIN 拉回近 30 天全库展平行（现场 53 万行、冷查 3.2s），且成本与
+        //   用户查询窗口无关、只随总行数增长。日历块现改由调用方走独立的按天聚合 SQL
+        //   （queryDefectImageDailyCalendar，只扫 f 表、不 JOIN box、返回约 30 行），
+        //   口径与 SQL 路径完全一致且被 LineSummaryMultiLineContractTest 保护。
+        //   因此这里不再为日历提前 loadStart，只需覆盖主窗与环比窗。
         Duration span = Duration.between(start, end);
+        LocalDateTime loadStart = start;
         if (!span.isZero() && !span.isNegative()) {
             LocalDateTime prevStart = start.minus(span);
             if (prevStart.isBefore(loadStart)) loadStart = prevStart;
@@ -240,7 +245,11 @@ public class DefectImageSummaryFastAggregator {
         data.put("trend", buildTrend(main, dim, dayBucket, start, end, shiftWindows, cams, stations, lines));
 
         // ==================== 日历（固定近 30 天窗 + 原始 defectType）====================
-        data.put("dailyCalendar", buildDailyCalendar(byId.values(), calStart, end, camOk, calType, shiftOk, fShiftActive));
+        // ★ 2026-12-16 第 1 层：日历块不再从「主窗取数」里算（取数已不含 30 天窗，
+        //   在这里算只会得到不完整数据）。改由调用方 Service 走独立的按天聚合 SQL
+        //   （queryDefectImageDailyCalendar）计算后通过重载注入；此处仅留空兜底，
+        //   保证「没有注入」时响应结构仍有 dailyCalendar 键。
+        data.put("dailyCalendar", new ArrayList<Map<String, Object>>());
 
         // ==================== 缺陷类型排行 ====================
         String sevUpper = severity != null && !severity.trim().isEmpty()
@@ -428,43 +437,9 @@ public class DefectImageSummaryFastAggregator {
     }
 
     // ==================== 日历 ====================
-
-    private List<Map<String, Object>> buildDailyCalendar(Iterable<Img> all, LocalDateTime calStart,
-                                                         LocalDateTime end, Predicate<Img> camOk,
-                                                         String calType, Predicate<LocalTime> shiftOk,
-                                                         boolean shiftActive) {
-        Map<String, long[]> agg = new LinkedHashMap<>();   // dayKey -> [imageCount, defectCount]
-        Map<String, Set<Long>> camPerDay = new LinkedHashMap<>();
-        for (Img img : all) {
-            if (img.captureTime.isBefore(calStart) || img.captureTime.isAfter(end)) continue;
-            if (!camOk.test(img)) continue;
-            if (calType != null && !hasBoxType(img, calType)) continue;
-            if (shiftActive && !shiftOk.test(img.captureTime.toLocalTime())) continue;
-            String day = DAY_FMT.format(img.captureTime);
-            long[] v = agg.get(day);
-            if (v == null) {
-                agg.put(day, new long[]{1, img.defectCount});
-            } else {
-                v[0]++;
-                v[1] += img.defectCount;
-            }
-            if (img.cam != null && img.cam.cameraId != null) {
-                camPerDay.computeIfAbsent(day, k -> new LinkedHashSet<>()).add(img.cam.cameraId);
-            }
-        }
-        List<Map<String, Object>> out = new ArrayList<>();
-        for (Map.Entry<String, long[]> e : agg.entrySet()) {
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("dayKey", e.getKey());
-            row.put("imageCount", e.getValue()[0]);
-            row.put("defectCount", e.getValue()[1]);
-            Set<Long> cs = camPerDay.get(e.getKey());
-            row.put("cameraCount", (long) (cs == null ? 0 : cs.size()));
-            out.add(row);
-        }
-        out.sort(Comparator.comparing(r -> String.valueOf(r.get("dayKey"))));
-        return out;
-    }
+    // ★ 2026-12-16 第 1 层拆查询：日历块已迁到 LineAnalyticsQueryService 走独立的按天聚合 SQL
+    //   （queryDefectImageDailyCalendar，只扫 f 表不 JOIN box，约 30 行）；原内存版
+    //   buildDailyCalendar 因需从「近 30 天全量展平行」聚合、是慢查询的主要放大器，已删除。
 
     // ==================== 缺陷类型排行 ====================
 
