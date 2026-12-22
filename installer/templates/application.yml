@@ -13,7 +13,10 @@ server:
 spring:
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
-    url: jdbc:mysql://127.0.0.1:3306/wms-new?useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
+    url: jdbc:mysql://127.0.0.1:3306/wms-new?useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false&connectTimeout=10000&socketTimeout=30000
+    # 2026-12-22：显式声明连接/读取超时。此前未配置时实际生效的是 10s 读取超时，
+    # 凌晨维护 SQL（聚合/归档/清理）与灌图抢 IO 一慢就被掐断（日志 last packet ... 10,010 ms ago）。
+    # connectTimeout=10s（建连）/ socketTimeout=30s（单条 SQL 读取）：既放宽到能跑完重查询，又不至于无限挂住。
     username: root
     # ★ 2026-11-04 安全改造：口令**不再写在本文件里**。
     #   本文件随发布包分发、且现场是 644 全局可读 —— 明文口令等于对所有本地用户公开。

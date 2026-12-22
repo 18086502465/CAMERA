@@ -34,6 +34,8 @@ import java.util.Map;
  * 状态 SUCCESS 却产出 0 行（源表无人写入），任务"成功"但完全没干活 ——
  * 这是最危险的失败模式。本任务<b>产出行数为 0 一律记 FAILED</b> 并落运维告警，
  * 同时在 {@code stats_rollup_job.zero_rows_flag} 打标。
+ * （2026-12-22 补充：先查区间源明细是否有数据 —— 源表本来就没数据时记 SKIPPED 不告警，
+ * 见 {@code runRollup} 第 ③ 步；只有「源表有数据却聚合出 0 行」才算 FAILED。）
  *
  * <p><b>周 / 月表由日表上卷</b>，不重扫明细 —— 日表已是相机×班次粒度，上卷成本极低。
  * 季度不建表，由月表在查询侧 GROUP BY。
@@ -254,9 +256,27 @@ public class StatsRollupTask {
             stat.put("zeroRows", zeroRows);
 
             if (zeroRows) {
+                // ★ 2026-12-22：0 行不等于失败 —— 先看源明细在这段区间是否本来就没数据。
+                //   188 演示机整库只有 2 条心跳（12-14）与 1 张图（12-15），每天 02:45 扫
+                //   T-1~T-3 恒为 0 行，却每天报 HIGH「统计对比数据汇总失败」。
+                //   源表没数据 → 记 SKIPPED（zero_rows_flag=0）+ 恢复历史告警，不打扰现场；
+                //   源表有数据却聚合出 0 行 → 仍是 FAILED + HIGH（真故障，如聚合 SQL 写错/表缺列）。
+                LocalDateTime rangeFrom = startDate.atStartOfDay();
+                LocalDateTime rangeTo = endDate.plusDays(1).atStartOfDay();
+                if (!rollupRepository.hasSourceDetail(rangeFrom, rangeTo)) {
+                    String skipMsg = String.format(
+                            "区间 %s ~ %s 源明细（心跳/图片）无任何数据，本轮跳过（非故障）",
+                            startDate, endDate);
+                    stat.put("status", "SKIPPED");
+                    stat.put("message", skipMsg);
+                    finish(jobId, "SKIPPED", 0, 0, 0, false, skipMsg, null);
+                    resolveFailureAlert();
+                    log.info("[统计聚合] {}", skipMsg);
+                    return stat;
+                }
                 String msg = String.format(
-                        "区间 %s ~ %s 产出 0 行（30m 质量 %d / 缺陷 %d / 心跳小时 %d）。"
-                                + "请检查 fact_camera_heartbeat 与 defect_image_file 在该区间是否有数据",
+                        "区间 %s ~ %s 产出 0 行（30m 质量 %d / 缺陷 %d / 心跳小时 %d），但源明细有数据。"
+                                + "请检查 fact_camera_heartbeat 与 defect_image_file 在该区间的数据是否被中间步骤过滤掉了",
                         startDate, endDate, q30, d30, hb);
                 stat.put("status", "FAILED");
                 stat.put("message", msg);

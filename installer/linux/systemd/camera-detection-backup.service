@@ -17,8 +17,11 @@ EnvironmentFile=-/etc/default/camera-detection
 
 ExecStart=/main/app/dist/scripts/backup-database.sh
 
-# 备份允许的最长运行时间（按 2.6GB 库约 60s 估算，留足余量）
-TimeoutStartSec=1800
+# 备份允许的最长运行时间。
+# 2026-12-22：1800s → 7200s。图片量涨到 100G+ 后，跨目录 rsync 受 IO 挤压曾跑到 29 分钟
+# 被 systemd 杀掉（DB 备份实际 84s 已完成，整个 service 却 failed）。放宽到 2 小时，
+# 同时脚本侧用 --bwlimit 限流、--timeout 防止单文件拖死。
+TimeoutStartSec=7200
 
 # 主备份在数据盘；跨盘副本在系统盘
 ReadWritePaths=/main/app/data

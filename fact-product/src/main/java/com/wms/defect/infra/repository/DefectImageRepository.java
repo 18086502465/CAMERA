@@ -1404,8 +1404,12 @@ public class DefectImageRepository {
      *   <li>P90 作「正常」上界，P99 作「延迟」上界 —— 即「比自己历史上 99% 的空档还长」才算离线。</li>
      * </ul>
      *
-     * <p>成本：7 天 11 万行窗口函数约 0.7 秒，由 {@code CameraUploadCadenceTask}
-     * 每 30 分钟跑一次并落库，读路径零成本。
+     * <p>★ 2026-12-22 拆批（按相机逐个算）：原实现一条窗口函数一次扫 7 天全表
+     * （约 140 万行），每 30 分钟跑一次，现场 7 天 74 次全部在 10 秒读超时上失败
+     * （CameraUploadCadenceTask 每天 48 次失败日志）。改为先取有图的相机清单，
+     * 再对每台相机单独跑同一套窗口函数：{@code defect_image_file} 有
+     * {@code idx_defect_file_camera_id_time (camera_id, create_time, image_id)}，
+     * 单台 7 天走索引范围（约 4 万行）即可算完，口径与原 SQL 完全一致。
      *
      * @return 每项含 {@code cameraCode} / {@code p90Seconds} / {@code p99Seconds} / {@code samples}
      */
@@ -1414,31 +1418,42 @@ public class DefectImageRepository {
         // 注意：这里用 create_time（入库时间）而不是 capture_time ——
         //   节奏问的是「上传链路多久来一张」，capture_time 是设备拍摄时间，
         //   补传/积压时两者会差很久，用拍摄时间会算出一堆假的「零间隔」。
+        List<String> cameras = jdbcTemplate.queryForList(
+                "SELECT DISTINCT camera_id FROM defect_image_file"
+                        + " WHERE create_time >= NOW() - INTERVAL ? DAY"
+                        + " AND camera_id IS NOT NULL AND camera_id <> ''",
+                String.class, safeDays);
+        if (cameras == null || cameras.isEmpty()) {
+            return new ArrayList<>();
+        }
         String sql = "WITH d AS ("
-                + "  SELECT camera_id,"
-                + "         TIMESTAMPDIFF(SECOND, LAG(create_time) OVER (PARTITION BY camera_id ORDER BY create_time), create_time) AS gap"
+                + "  SELECT TIMESTAMPDIFF(SECOND,"
+                + "           LAG(create_time) OVER (ORDER BY create_time), create_time) AS gap"
                 + "  FROM defect_image_file"
-                + "  WHERE create_time >= NOW() - INTERVAL ? DAY"
+                + "  WHERE camera_id = ? AND create_time >= NOW() - INTERVAL ? DAY"
                 + "), g AS ("
-                + "  SELECT camera_id, gap FROM d WHERE gap IS NOT NULL AND gap > 0 AND gap <= 21600"
+                + "  SELECT gap FROM d WHERE gap IS NOT NULL AND gap > 0 AND gap <= 21600"
                 + "), r AS ("
-                + "  SELECT camera_id, gap,"
-                + "         ROW_NUMBER() OVER (PARTITION BY camera_id ORDER BY gap) AS rn,"
-                + "         COUNT(*) OVER (PARTITION BY camera_id) AS cnt"
+                + "  SELECT gap,"
+                + "         ROW_NUMBER() OVER (ORDER BY gap) AS rn,"
+                + "         COUNT(*) OVER () AS cnt"
                 + "  FROM g"
                 + ")"
-                + "SELECT camera_id AS cameraCode,"
-                + "       COUNT(*) AS samples,"
+                + "SELECT COUNT(*) AS samples,"
                 + "       CAST(MAX(CASE WHEN rn = CEIL(cnt * 0.90) THEN gap END) AS SIGNED) AS p90Seconds,"
                 + "       CAST(MAX(CASE WHEN rn = CEIL(cnt * 0.99) THEN gap END) AS SIGNED) AS p99Seconds"
-                + " FROM r GROUP BY camera_id";
-        return jdbcTemplate.query(sql, (rs, rowNum) -> {
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("cameraCode", rs.getString("cameraCode"));
-            item.put("samples", rs.getInt("samples"));
-            item.put("p90Seconds", rs.getObject("p90Seconds"));
-            item.put("p99Seconds", rs.getObject("p99Seconds"));
-            return item;
-        }, safeDays);
+                + " FROM r HAVING COUNT(*) > 0";
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (String camera : cameras) {
+            out.addAll(jdbcTemplate.query(sql, (rs, rowNum) -> {
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("cameraCode", camera);
+                item.put("samples", rs.getInt("samples"));
+                item.put("p90Seconds", rs.getObject("p90Seconds"));
+                item.put("p99Seconds", rs.getObject("p99Seconds"));
+                return item;
+            }, camera, safeDays));
+        }
+        return out;
     }
 }

@@ -8,6 +8,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -81,6 +82,21 @@ public class LineAnalyticsQueryService {
      * 写路径全部在 {@code DailyAggregationService}，这里只调不写。
      */
     private final DailyAggregationService dailyAggregationService;
+
+    /**
+     * line-summary 层 2（长窗口走预聚合，2026-12-22 新增）。
+     * 特性开关默认关闭：只有人工开启 {@code analytics.line-summary-tier2=true} 且口径条件全部满足
+     * 才走预聚合分支，否则一律走原明细路径（零行为变化即回滚）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private PreAggSummaryBuilder preAggSummaryBuilder;
+
+    @org.springframework.beans.factory.annotation.Value("${analytics.line-summary-tier2:false}")
+    private boolean tier2Enabled;
+
+    /** 层 2 生效的最小窗口天数（方案阈值 7 天：短窗明细已经够快，长窗才值得走预聚合） */
+    @org.springframework.beans.factory.annotation.Value("${analytics.line-summary-tier2.min-days:7}")
+    private int tier2MinDays;
 
     /**
      * 图片统计「单遍内存聚合」开关（性能优化 2026-11-21）。
@@ -346,6 +362,15 @@ public class LineAnalyticsQueryService {
             //   否则图片表路径的响应会少这个键，与聚合表路径结构不一致。
             data.put("mappingExceptions", queryRepository.queryOpenMappingExceptions());
             data.put("severityDistribution", data.get("severityDistribution"));
+            // 缺陷透视统一在响应出口截断 TOP30（层 2 合并前后都要保留全量类型，否则会漏计数）
+            Object pivotObj = data.get("defectPivot");
+            if (pivotObj instanceof List) {
+                @SuppressWarnings("unchecked")
+                List<Map<String, Object>> pivotAll = (List<Map<String, Object>>) pivotObj;
+                if (pivotAll.size() > 30) {
+                    data.put("defectPivot", new ArrayList<>(pivotAll.subList(0, 30)));
+                }
+            }
             data.put("defectPareto", buildPareto(data.get("defectRanking")));
             data.put("plantOverview", buildPlantOverview(data));
             data.put("defectTrend", buildDefectTrend(data.get("trend")));
@@ -592,10 +617,15 @@ public class LineAnalyticsQueryService {
         Map<String, Object> block = imageIgnoredFiltersBlock(productId, defectTypeId, defectTypeIdApplied, severity);
         @SuppressWarnings("unchecked")
         List<String> ignoredFilters = (List<String>) block.get("ignoredFilters");
-        Map<String, Object> data = defectImageSummaryFastAggregator.build(start, end, factoryId, lineId, lineIds,
+        String ignoredMsg = (String) block.get("ignoredFilterMessage");
+        Map<String, Object> data = buildTier2IfEligible(start, end, factoryId, lineId, lineIds,
                 workstationId, workstationIds, cameraId, severity, effectiveDefectType, defectType,
-                shiftId, shiftFilter, dim, shiftWindows, ignoredFilters,
-                (String) block.get("ignoredFilterMessage"));
+                shiftId, dim, shiftWindows, ignoredFilters, ignoredMsg);
+        if (data == null) {
+            data = defectImageSummaryFastAggregator.build(start, end, factoryId, lineId, lineIds,
+                    workstationId, workstationIds, cameraId, severity, effectiveDefectType, defectType,
+                    shiftId, shiftFilter, dim, shiftWindows, ignoredFilters, ignoredMsg);
+        }
         if (data == null) {
             return null;   // 主窗无图：让位 SQL 路径的聚合表兜底分支（口径不变）
         }
@@ -620,6 +650,124 @@ public class LineAnalyticsQueryService {
             log.warn("图片统计日历块查询失败（保留空日历）：{}", ex.getMessage());
         }
         return data;
+    }
+
+    /**
+     * line-summary 层 2 入口（2026-12-22）：长窗口的「历史整自然日」段改用预聚合表
+     * （{@code agg_stats_quality_30m} / {@code agg_stats_defect_30m}），当日零碎时段仍走
+     * 明细聚合器，两者相加合并。任何资格条件不满足即返回 null（调用方回退明细路径）。
+     *
+     * <p>资格条件（全部满足才启用，宁可不启用也不能算错）：
+     * <ul>
+     *   <li>开关 {@code analytics.line-summary-tier2=true}；</li>
+     *   <li>窗口跨度 ≥ {@code min-days}（默认 7 天）；start 对齐零点、end 不是整零点；</li>
+     *   <li>无班次筛 / 无缺陷类型筛 / 无严重度筛；dim ∈ {null, line, camera, workstation}；</li>
+     *   <li>预聚合日表完整覆盖历史每一天（缺一天就回退）；</li>
+     *   <li>白/夜班边界落在 30 分钟刻度（否则 30m 桶无法判定班次归属）。</li>
+     * </ul>
+     * 环比 prevWindowCount 在层 2 下不做（置 null）。
+     */
+    private Map<String, Object> buildTier2IfEligible(LocalDateTime start, LocalDateTime end,
+                                                     Long factoryId, Long lineId, List<Long> lineIds,
+                                                     Long workstationId, List<Long> workstationIds,
+                                                     Long cameraId, String severity,
+                                                     String effectiveDefectType, String rawDefectType,
+                                                     Long shiftId, String dim,
+                                                     Map<String, Object> shiftWindows,
+                                                     List<String> ignoredFilters, String ignoredFilterMessage) {
+        if (!tier2Enabled || preAggSummaryBuilder == null) {
+            return null;
+        }
+        try {
+            if (shiftId != null
+                    || trimToNull(severity) != null
+                    || trimToNull(effectiveDefectType) != null
+                    || trimToNull(rawDefectType) != null) {
+                return null;
+            }
+            String rawDim = dim == null ? "" : dim.trim();
+            String dimToken;
+            if (rawDim.isEmpty()) {
+                dimToken = null;
+            } else if ("line".equals(rawDim) || "camera".equals(rawDim) || "workstation".equals(rawDim)) {
+                dimToken = rawDim;
+            } else {
+                return null;   // defectType / severity / shift 等维度走明细路径
+            }
+            if (!start.equals(start.toLocalDate().atStartOfDay())) {
+                return null;
+            }
+            if (end.equals(end.toLocalDate().atStartOfDay())) {
+                return null;
+            }
+            Duration span = Duration.between(start, end);
+            if (span.toDays() < tier2MinDays) {
+                return null;
+            }
+            LocalDate firstDay = start.toLocalDate();
+            LocalDate lastHistDay = end.toLocalDate().minusDays(1);
+            if (lastHistDay.isBefore(firstDay)) {
+                return null;
+            }
+            if (!preAggSummaryBuilder.covers(firstDay, lastHistDay)) {
+                return null;
+            }
+            LocalTime dayS = parseHhmmssLoose(shiftWindows == null ? null : shiftWindows.get("dayStart"));
+            LocalTime dayE = parseHhmmssLoose(shiftWindows == null ? null : shiftWindows.get("dayEnd"));
+            if (dayS == null || dayE == null || !halfHourAligned(dayS) || !halfHourAligned(dayE)) {
+                return null;
+            }
+            boolean dayBucket = span.toDays() >= TREND_DAILY_BUCKET_THRESHOLD_DAYS;
+            LocalDateTime histTo = end.toLocalDate().atStartOfDay();
+            Map<String, Object> hist = preAggSummaryBuilder.build(start, histTo,
+                    factoryId, lineId, lineIds, workstationId, workstationIds, cameraId,
+                    dimToken, dayBucket, dayS, dayE, shiftWindows, ignoredFilters, ignoredFilterMessage);
+            Map<String, Object> tail = null;
+            if (end.isAfter(histTo)) {
+                tail = defectImageSummaryFastAggregator.build(histTo, end,
+                        factoryId, lineId, lineIds, workstationId, workstationIds, cameraId,
+                        severity, effectiveDefectType, rawDefectType, shiftId, Collections.emptyMap(),
+                        dim, shiftWindows, ignoredFilters, ignoredFilterMessage);
+            }
+            Map<String, Object> merged = preAggSummaryBuilder.merge(hist, tail, dayBucket);
+            if (merged == null) {
+                return null;
+            }
+            if (longVal(map(merged.get("kpi")).get("totalCount")) <= 0) {
+                return null;
+            }
+            return merged;
+        } catch (Exception ex) {
+            log.warn("line-summary 层2 预聚合分支失败，回退明细路径：{}", ex.getMessage());
+            return null;
+        }
+    }
+
+    private static boolean halfHourAligned(LocalTime t) {
+        return t.getNano() == 0 && t.getSecond() == 0 && (t.getMinute() == 0 || t.getMinute() == 30);
+    }
+
+    private static LocalTime parseHhmmssLoose(Object v) {
+        if (v == null) {
+            return null;
+        }
+        String s = v.toString().trim();
+        if (s.length() == 5) {
+            s = s + ":00";
+        }
+        try {
+            return LocalTime.parse(s);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String trimToNull(String s) {
+        if (s == null) {
+            return null;
+        }
+        String t = s.trim();
+        return t.isEmpty() ? null : t;
     }
 
     /**

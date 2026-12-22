@@ -58,15 +58,30 @@ OFFSITE_DIR="${OFFSITE_DIR:-/var/backups/camera-detection/db}"
 # 只备份近 30 天（≈2GB，随业务量浮动），覆盖「最近一个月业务追溯」这个真实需求。
 # ⚠️ 估算容量前必须先排除 TEST 相机：含压测流量是 780MB/天，会高估一个数量级。
 IMAGES_SRC="${IMAGES_SRC:-/main/app/data/images/defect-images}"
-IMAGES_DST="${IMAGES_DST:-/var/backups/camera-detection/images}"
-IMAGE_BACKUP_KEEP_DAYS="${IMAGE_BACKUP_KEEP_DAYS:-30}"
+# ★ 2026-12-22：图片副本从系统盘 /var 迁到数据盘 /main（释放 /var 20G 占用）。
+#   原因：REAL 相机写入量激增（7 台相机 12-20 起 20~27G/天），/var 副本触到 20G 上限后
+#   每轮 rsync 都在 500G 数据盘的 IO 与系统盘容量之间拉锯，12-20 起备份连续超时失败。
+#   副本迁到 /main 后不再抗单盘故障（同盘），但数据库跨盘副本仍在 /var（见 OFFSITE_DIR）。
+#   旧目录 /var/backups/camera-detection/images 需一次性迁移+清理（见发布记录）。
+IMAGES_DST="${IMAGES_DST:-/main/app/data/backup/images}"
+# 2026-12-22：窗口 30 天 → 3 天。
+#   副本上限 60GB 只放得下最近 1~2 天（12-20 起单日 20~27GB），再按 30 天窗口每晚
+#   重扫 30 个日期目录（约 100 万文件的 size/mtime 比对）纯属白跑 IO，还被
+#   TimeoutStartSec 杀掉。备份目标是「最近几天误删能找回」，窗口与容量上限对齐即可。
+IMAGE_BACKUP_KEEP_DAYS="${IMAGE_BACKUP_KEEP_DAYS:-3}"
+# 图片同步限流（rsync --bwlimit，单位 KB/s；0=不限）。默认 20MB/s：给在线上传与夜间任务留 IO。
+IMAGE_RSYNC_BWLIMIT="${IMAGE_RSYNC_BWLIMIT:-20480}"
+# rsync 单文件无数据超时（秒）：避免单文件卡死拖满整个备份窗口
+IMAGE_RSYNC_TIMEOUT="${IMAGE_RSYNC_TIMEOUT:-120}"
 # 副本总量上限（GB）。★ 2026-11-07 实测副本 3.6G vs 源 911M，全部是 TEST 相机压测
 #   垃圾：源侧每小时清理、副本侧只按 30 天窗口留 → 越攒越多，最终吃掉 /var 这块
 #   43G 的系统盘。两处修正：
 #     ① 备份时排除 TEST 相机目录（数据源头就不进副本）；
 #     ② 总量超 IMAGE_BACKUP_MAX_GB 时从最旧日期目录开始回收（兜底，防 REAL 相机
 #        台数增长后 30 天窗口本身超限）。
-IMAGE_BACKUP_MAX_GB="${IMAGE_BACKUP_MAX_GB:-20}"
+# 2026-12-22：上限 20 → 60GB（副本迁到 /main 有 372G 余量；单日已达 27GB，
+#   旧上限 20GB 比一天还小，回收循环会把刚同步完的最新目录也删掉 —— 已加「至少保留最新目录」护栏）。
+IMAGE_BACKUP_MAX_GB="${IMAGE_BACKUP_MAX_GB:-60}"
 
 FULL_DIR="${BACKUP_DIR}/full"
 BINLOG_DIR="${BACKUP_DIR}/binlog"
@@ -334,14 +349,28 @@ backup_images() {
   fi
 
   if same_device "$IMAGES_SRC" "$IMAGES_DST"; then
-    log "WARN: 图片备份目录与源在同一文件系统（$(df --output=source "$IMAGES_DST" 2>/dev/null | tail -1)）—— 该副本不抗单盘故障"
+    if [[ "$IMAGES_DST" == /main/* ]]; then
+      # 2026-12-22：按现场要求把图片副本落到数据盘 /main（释放 /var）；同盘不抗单盘故障，仅提示
+      log "图片备份目录与源同盘（${IMAGES_DST}，按配置落在数据盘）—— 不抗单盘故障；数据库跨盘副本仍走 /var"
+    else
+      log "WARN: 图片备份目录与源在同一文件系统（$(df --output=source "$IMAGES_DST" 2>/dev/null | tail -1)）—— 该副本不抗单盘故障"
+    fi
   fi
 
   while IFS= read -r d; do
     [[ -n "$d" ]] && TEST_CODES+=("$d")
   done < <(test_camera_codes)
   if [[ ${#TEST_CODES[@]} -eq 0 ]]; then
-    log "WARN: 未取到 TEST 相机清单（数据库不可用或全为 REAL）—— 本轮不排除任何目录"
+    # 2026-12-22 修复误报：全为 REAL（现场 0 台 TEST）是正常状态，只记 INFO；
+    # 只有查询失败/相机档案为空才 WARN。旧写法把两种情况混成一条 WARN，每天刷日志。
+    total_cams=$(MYSQL_PWD="$DB_PASS" mysql -h"$DB_HOST" -P"$DB_PORT" -u"$DB_USER" -N -B -D "$DB_NAME" \
+        -e "SELECT COUNT(*) FROM dim_camera WHERE IFNULL(is_deleted,0)=0" 2>/dev/null | tr -d '\r' | tail -1)
+    case "${total_cams:-}" in ''|*[!0-9]*) total_cams=0 ;; esac
+    if [[ "$total_cams" -gt 0 ]]; then
+      log "图片备份：当前 ${total_cams} 台相机均为 REAL（无 TEST 相机），不排除任何目录"
+    else
+      log "WARN: 未取到 TEST 相机清单（数据库不可用或相机档案为空）—— 本轮不排除任何目录"
+    fi
   else
     log "图片备份排除 TEST 相机 ${#TEST_CODES[@]} 台：${TEST_CODES[*]}"
   fi
@@ -385,7 +414,10 @@ backup_images() {
     # ★ 不用 --delete：备份应当比源留得更多。源侧删掉的文件（30 天兼容表清理）
     #   在副本里保留，正是备份该有的行为；用 --delete 的话一次误删就会同步删掉
     #   唯一副本。TEST 相机目录是**显式排除**，与 --delete 是两回事。
-    if rsync -a ${EXCLUDES[@]+"${EXCLUDES[@]}"} "${d%/}/" "${IMAGES_DST}/${name}/" >/dev/null 2>&1; then
+    # 增量：-a 按 size+mtime 跳过已同步且未变的文件；限流：--bwlimit KB/s 给在线上传留 IO；
+    # 单文件超时：--timeout 避免一个大文件卡死整个备份窗口（2026-12-22）。
+    if rsync -a --bwlimit="${IMAGE_RSYNC_BWLIMIT:-20480}" --timeout="${IMAGE_RSYNC_TIMEOUT:-120}" \
+         ${EXCLUDES[@]+"${EXCLUDES[@]}"} "${d%/}/" "${IMAGES_DST}/${name}/" >/dev/null 2>&1; then
       copied=$((copied + 1))
     else
       failed=$((failed + 1))
@@ -408,10 +440,18 @@ backup_images() {
   case "${cur_kb:-}" in ''|*[!0-9]*) cur_kb=0 ;; esac
   if [[ "$cur_kb" -gt "$max_kb" ]]; then
     log "WARN: 图片副本 ${cur_kb}KB 超过上限 ${IMAGE_BACKUP_MAX_GB}GB，开始回收最旧日期目录"
+    # ★ 2026-12-22 护栏：最新日期目录（刚同步完的那天）至少保留一份。
+    #   旧逻辑按「降到上限 90% 为止」循环，若单日量本身超过上限会把最新目录也删掉 →
+    #   第二天再从源全量重拷，备份等于永远重来且「刚备完就丢」。宁可超限告警也不删最新。
+    newest=$(find "$IMAGES_DST" -mindepth 1 -maxdepth 1 -type d -name '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]' 2>/dev/null | sort | tail -1)
     while IFS= read -r d; do
       [[ -d "$d" ]] || continue
       [[ "$cur_kb" -le $(( max_kb * 9 / 10 )) ]] && break
       name=$(basename "$d")
+      if [[ -n "$newest" && "$d" == "$newest" ]]; then
+        log "WARN: 仅剩最新目录 ${name}（${cur_kb}KB）仍超上限 ${IMAGE_BACKUP_MAX_GB}GB，保留不清（避免刚备份完就丢）"
+        break
+      fi
       size_kb=$(du -sk "$d" 2>/dev/null | cut -f1 || true)
       case "${size_kb:-}" in ''|*[!0-9]*) size_kb=0 ;; esac
       if rm -rf -- "$d"; then

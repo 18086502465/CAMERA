@@ -118,10 +118,52 @@ public class GlobalExceptionHandler {
                                                           javax.servlet.http.HttpServletRequest request) {
         String deviceId = request == null ? null : request.getHeader("X-Device-Id");
         String reason = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-        log.error("设备上传失败（multipart 解析异常）deviceId={} reason={}", deviceId, reason, e);
+        // ★ 2026-12-22：设备端上传中途断开（EOFException / SocketTimeout / 连接重置）在解析阶段
+        //   表现为 MultipartException。现场 DA9299030 每 20 秒一次、单日 384 次，每次都带全堆栈
+        //   打 ERROR，把 journald 刷满、ERROR 统计里淹没真正故障。这类断流属于客户端侧行为，
+        //   降级为 WARN + 按 deviceId 节流（60s）；非断流类解析失败（超限/格式错）仍记 ERROR。
+        //   上传失败事件照发（→ 上传流水照记、失败率口径不变），返回码不变。
+        boolean clientAbort = isClientSideAbort(e);
+        if (LogThrottle.allow("multipart-fail:" + deviceId, 60_000L)) {
+            if (clientAbort) {
+                log.warn("设备上传中断（multipart 读取提前结束，客户端断开）deviceId={} reason={}", deviceId, reason);
+            } else {
+                log.error("设备上传失败（multipart 解析异常）deviceId={} reason={}", deviceId, reason, e);
+            }
+        }
         publishUploadFailed(deviceId, reason, e.getClass().getSimpleName());
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(ResultVO.fail("上传失败，请重试该批次"));
+    }
+
+    /**
+     * multipart 解析异常是否由「客户端中途断开 / 读超时」引起（2026-12-22）。
+     *
+     * <p>异常链里出现 EOF / SocketTimeout / ClientAbort / SocketException，或消息里带
+     * EOF / Broken pipe / Connection reset / SocketTimeout，都归为客户端断流。
+     */
+    private boolean isClientSideAbort(Throwable e) {
+        Throwable cur = e;
+        int depth = 0;
+        while (cur != null && depth < 10) {
+            if (cur instanceof java.io.EOFException
+                    || cur instanceof java.net.SocketTimeoutException
+                    || cur instanceof java.net.SocketException
+                    || cur instanceof org.apache.catalina.connector.ClientAbortException) {
+                return true;
+            }
+            String msg = cur.getMessage();
+            if (msg != null) {
+                String m = msg.toLowerCase(java.util.Locale.ROOT);
+                if (m.contains("eof") || m.contains("broken pipe") || m.contains("connection reset")
+                        || m.contains("socket timeout") || m.contains("unexpected end")) {
+                    return true;
+                }
+            }
+            cur = cur.getCause();
+            depth++;
+        }
+        return false;
     }
 
     /**

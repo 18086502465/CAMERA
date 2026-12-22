@@ -213,18 +213,67 @@ fi
 # 分母口径：近 7 天有完整数据的日子（不含今天，今天不满一天会低估日增）。
 CAPACITY_WARN_DAYS="${CAPACITY_WARN_DAYS:-180}"
 CAPACITY_MOUNT="${CAPACITY_MOUNT:-/main}"
+# 2026-12-22：容量日增改为「按天查一次 + 本地缓存」的增量口径。
+#   原实现每 30 分钟扫一次 7 天明细（现场 140 万行回表取 file_size，慢 SQL 峰值 214s）。
+#   缓存文件每行「日期<TAB>字节数」，一天只算一次；稳态下 30 分钟一轮只需补「昨天」这一条
+#   （单日走 capture_time 索引范围），平均只读缓存最近 7 天。
+CAPACITY_CACHE="${CAPACITY_CACHE:-/main/app/data/backup/capacity_daily_bytes.tsv}"
+# 每轮最多补算几天（首次上线缓存为空时避免一次性跑 7 条单日查询；之后每天只缺 1 天）
+CAPACITY_BACKFILL_PER_RUN="${CAPACITY_BACKFILL_PER_RUN:-2}"
 if [[ -n "${MYSQL_PASSWORD:-}" && -d "$CAPACITY_MOUNT" ]]; then
-  DAILY_BYTES=$(MYSQL_PWD="$MYSQL_PASSWORD" mysql -h"$DB_HOST" -u"${DB_USER:-root}" -N -B -D "$DB_NAME" -e "
-      SELECT IFNULL(ROUND(AVG(day_bytes)), 0) FROM (
-        SELECT DATE(f.capture_time) d, SUM(f.file_size) day_bytes
-          FROM defect_image_file f
-          JOIN dim_camera c ON c.camera_code = f.camera_id
-         WHERE c.camera_type = 'REAL'
-           AND IFNULL(c.is_deleted, 0) = 0
-           AND f.capture_time >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)
-           AND DATE(f.capture_time) < CURDATE()
-         GROUP BY DATE(f.capture_time)
-      ) t" 2>/dev/null | tail -1)
+  DAILY_BYTES=""
+  mkdir -p "$(dirname "$CAPACITY_CACHE")" 2>/dev/null || true
+  touch "$CAPACITY_CACHE" 2>/dev/null || true
+  if [ -w "$CAPACITY_CACHE" ]; then
+    # ① 补齐最近 7 天（不含今天）里缺失的日期：从昨天往前，每轮最多 CAPACITY_BACKFILL_PER_RUN 天
+    _filled=0
+    for _off in 1 2 3 4 5 6 7; do
+      [ "$_filled" -ge "$CAPACITY_BACKFILL_PER_RUN" ] && break
+      _d=$(date -d "-${_off} day" '+%F')
+      if awk -v d="$_d" '$1==d {f=1} END {exit !f}' "$CAPACITY_CACHE"; then
+        continue
+      fi
+      _b=$(MYSQL_PWD="$MYSQL_PASSWORD" mysql -h"$DB_HOST" -u"${DB_USER:-root}" -N -B -D "$DB_NAME" -e "
+          SELECT IFNULL(SUM(f.file_size), 0)
+            FROM defect_image_file f
+            JOIN dim_camera c ON c.camera_code = f.camera_id
+           WHERE c.camera_type = 'REAL'
+             AND IFNULL(c.is_deleted, 0) = 0
+             AND f.capture_time >= '${_d} 00:00:00'
+             AND f.capture_time < DATE_ADD('${_d}', INTERVAL 1 DAY)" 2>/dev/null | tail -1)
+      case "${_b:-}" in ''|*[!0-9]*) _b="" ;; esac
+      if [ -z "$_b" ]; then
+        # 查询失败（库不可用/口令错）：本轮停止补算，保留已有缓存继续预测，避免空转 7 次
+        emit "WARN: 容量日增补算失败（date=${_d}），沿用已有缓存"
+        break
+      fi
+      printf '%s\t%s\n' "$_d" "$_b" >> "$CAPACITY_CACHE"
+      _filled=$((_filled + 1))
+    done
+    # ② 清掉超过 8 天的旧条目，保持缓存文件很小
+    _cutoff=$(date -d '-8 day' '+%F')
+    _tmp=$(mktemp 2>/dev/null || true)
+    if [ -n "$_tmp" ]; then
+      awk -v c="$_cutoff" '$1 >= c' "$CAPACITY_CACHE" > "$_tmp" 2>/dev/null \
+        && cat "$_tmp" > "$CAPACITY_CACHE" 2>/dev/null || true
+      rm -f "$_tmp" 2>/dev/null || true
+    fi
+    # ③ 最近 7 天（不含今天）的平均日字节数
+    DAILY_BYTES=$(awk -v today="$(date '+%F')" '$1 < today {s+=$2; n++} END { if (n>0) printf "%d", int(s/n); else print 0 }' "$CAPACITY_CACHE" 2>/dev/null | tail -1)
+  else
+    # 缓存文件不可写：退回旧的全量 SQL（保证功能不丢，只是慢）
+    DAILY_BYTES=$(MYSQL_PWD="$MYSQL_PASSWORD" mysql -h"$DB_HOST" -u"${DB_USER:-root}" -N -B -D "$DB_NAME" -e "
+        SELECT IFNULL(ROUND(AVG(day_bytes)), 0) FROM (
+          SELECT DATE(f.capture_time) d, SUM(f.file_size) day_bytes
+            FROM defect_image_file f
+            JOIN dim_camera c ON c.camera_code = f.camera_id
+           WHERE c.camera_type = 'REAL'
+             AND IFNULL(c.is_deleted, 0) = 0
+             AND f.capture_time >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)
+             AND DATE(f.capture_time) < CURDATE()
+           GROUP BY DATE(f.capture_time)
+        ) t" 2>/dev/null | tail -1)
+  fi
   AVAIL_KB=$(df --output=avail "$CAPACITY_MOUNT" 2>/dev/null | tail -1 | tr -d ' ')
   case "${DAILY_BYTES:-}" in ''|*[!0-9]*) DAILY_BYTES=0 ;; esac
   case "${AVAIL_KB:-}" in ''|*[!0-9]*) AVAIL_KB=0 ;; esac

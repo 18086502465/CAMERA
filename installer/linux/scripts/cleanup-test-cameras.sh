@@ -101,6 +101,9 @@
 #                           （默认 0 仍按防线二中止并告警，生产机不要动它）
 #   TRASH                   待删中转目录（默认 /main/app/data/images/.cleanup-trash，
 #                           必须与 IMG_ROOT 同文件系统；勿指到 IMG_ROOT 内部）
+#   NO_TEST_SKIP            1（默认）：两表都没有 TEST 相机时本轮直接跳过（不执行任何删除/统计 SQL）；
+#                           0：回退旧口径（清保护集之外，含孤儿数据）
+#   CLEAN_TEST_REPORT_DATA  0 关闭心跳/流水/事件清理；默认 1 开启
 #
 # 参数：
 #   --dry-run          只统计与打印将要删除的范围，不实际删除
@@ -129,6 +132,7 @@ _ENV_TEST_KEEP_HOURS="${TEST_KEEP_HOURS:-}"
 _ENV_TEST_EVENT_KEEP_HOURS="${TEST_EVENT_KEEP_HOURS:-}"
 _ENV_TEST_BATCH="${TEST_BATCH:-}"
 _ENV_TEST_MAX_DELETE="${TEST_MAX_DELETE:-}"
+_ENV_NO_TEST_SKIP="${NO_TEST_SKIP:-}"
 if [[ -z "${MYSQL_PASSWORD:-}" && -r /etc/default/camera-detection ]]; then
   # shellcheck disable=SC1091
   . /etc/default/camera-detection
@@ -141,6 +145,7 @@ fi
 [[ -n "$_ENV_TEST_EVENT_KEEP_HOURS" ]] && TEST_EVENT_KEEP_HOURS="$_ENV_TEST_EVENT_KEEP_HOURS"
 [[ -n "$_ENV_TEST_BATCH" ]] && TEST_BATCH="$_ENV_TEST_BATCH"
 [[ -n "$_ENV_TEST_MAX_DELETE" ]] && TEST_MAX_DELETE="$_ENV_TEST_MAX_DELETE"
+[[ -n "$_ENV_NO_TEST_SKIP" ]] && NO_TEST_SKIP="$_ENV_NO_TEST_SKIP"
 
 IMG_ROOT="${IMG_ROOT:-/main/app/data/images/defect-images}"
 # 待删中转区：必须与 IMG_ROOT 在同一文件系统（rename 不能跨盘），
@@ -220,7 +225,7 @@ fail_step() {
 #
 # 对「保护集之外 + 超过保留窗口」的行分批删除：
 #   batch_delete_rows <表> <时间列> <保留小时> <where 后缀> <日志名>
-#   · where 后缀必须包含基于 PROTECTED_SQL 的「保护集之外」判据；
+#   · where 后缀必须包含基于 TARGET_CAM_IN 的「清理目标」判据（TEST 名单 IN / 回退时 NOT IN 保护集）；
 #   · 每批 TEST_BATCH 行、单轮单表上限 TEST_MAX_DELETE，积压多轮收敛；
 #   · DELETE 与 SELECT ROW_COUNT() 放在同一条 -e：以**实际删除行数**驱动循环，
 #     避免「删前 COUNT>0 但 DELETE 影响 0 行」造成死循环；
@@ -381,6 +386,25 @@ if [[ "$PROTECTED_COUNT" -eq 0 ]]; then
   exit 3
 fi
 
+# ==============================================================================
+# 防线四（2026-12-22）：没有任何 TEST 相机 → 本轮直接跳过
+# ==============================================================================
+# 现场（72）整改后 34 台相机全部为 REAL、0 台 TEST，但脚本仍每小时执行：
+#   · DELETE defect_image_batch WHERE camera_id NOT IN (34 台 REAL) —— 全表扫 495MB，单次 253s
+#   · SELECT COUNT(*) FROM camera_images WHERE image_path LIKE '%/Code/%' OR ... —— 全表扫 144 万行，单次 190s
+#   · DELETE camera_images / defect_image_file / box / 心跳流水 各一遍，全部 0 行但实打实占 IO
+# 在灌图 IO 已饱和（PSI io avg10 24%）的情况下，这些空转 SQL 是夜间维护任务被 10s 超时打断的主因之一。
+# 判据：dim_camera 与 camera_status 两表都没有 camera_type='TEST' 的行 → 没有任何按类型可清的对象。
+# （孤儿数据不在常规清理范围：若确有孤儿需人工处理，可设 NO_TEST_SKIP=0 回退旧行为。）
+NO_TEST_SKIP="${NO_TEST_SKIP:-1}"
+TEST_DIM=$(SQLQ "SELECT camera_code FROM dim_camera WHERE camera_type='TEST' AND IFNULL(is_deleted,0)=0")
+TEST_STATUS=$(SQLQ "SELECT camera_code FROM camera_status WHERE camera_type='TEST' AND IFNULL(is_active,0)=1")
+if [[ "$NO_TEST_SKIP" == "1" && -z "$TEST_DIM" && -z "$TEST_STATUS" ]]; then
+  log "无 TEST 相机（全部为 REAL，protected=${PROTECTED_COUNT}）—— 本轮跳过，不执行任何删除 SQL"
+  resolve_alerts
+  exit 0
+fi
+
 # 构造 SQL 片段
 PROTECTED_SQL=""     # 'A','B'  → 用于 IN (...)
 PATH_NOT_LIKE=""     # image_path NOT LIKE '%/A/%' AND image_path NOT LIKE '%/B/%' AND
@@ -395,10 +419,52 @@ PROTECTED_SQL="${PROTECTED_SQL%,}"
 PATH_NOT_LIKE="${PATH_NOT_LIKE}1=1"
 PATH_LIKE_OR="${PATH_LIKE_OR}1=0"
 
+# 2026-12-22：删除 SQL 改为按 TEST 相机名单（IN）而非「NOT IN 34 台 REAL」。
+# 现场 0 台 TEST 时已在防线四跳过；有 TEST 时 IN (TEST) 可走 camera_id 索引、跳过全表 NOT IN 过滤。
+TEST_CODES=()
+while IFS= read -r c; do
+  [[ -n "$c" ]] && TEST_CODES+=("$c")
+done < <(printf '%s\n%s\n' "$TEST_DIM" "$TEST_STATUS" | tr ',' '\n' | sed '/^[[:space:]]*$/d' | sort -u)
+TEST_SQL=""          # 'X','Y'
+TEST_PATH_LIKE_OR="" # image_path LIKE '%/X/%' OR image_path LIKE '%/Y/%' OR
+TEST_TARGET_CODES=()
+for c in "${TEST_CODES[@]}"; do
+  # 保护集合优先：同一编号不可能同时是 REAL 与 TEST，双表并集时若出现两边都有，保守跳过
+  skip_t=0
+  for p in "${CODES[@]}"; do [[ "$c" == "$p" ]] && skip_t=1 && break; done
+  [[ "$skip_t" == "1" ]] && continue
+  esc=$(printf '%s' "$c" | sed "s/'/''/g")
+  TEST_SQL="${TEST_SQL}'${esc}',"
+  TEST_PATH_LIKE_OR="${TEST_PATH_LIKE_OR}image_path LIKE '%/${esc}/%' OR "
+  TEST_TARGET_CODES+=("$c")
+done
+TEST_SQL="${TEST_SQL%,}"
+TEST_PATH_LIKE_OR="${TEST_PATH_LIKE_OR}1=0"
+
+# 删除判据（2026-12-22 起的两档口径）：
+#   · 有 TEST 相机 → 按名单 IN (TEST_SQL)（走 camera_id 索引，不做全表 NOT IN 过滤）
+#   · NO_TEST_SKIP=0 且没有 TEST 相机 → 回退旧口径「保护集之外」（含孤儿数据，人工排查时用）
+if [[ -n "$TEST_SQL" ]]; then
+  TARGET_CAM_IN="IN (${TEST_SQL})"
+  TARGET_PATH="${TEST_PATH_LIKE_OR}"
+  TARGET_IS_TEST=1
+  log "本轮清理目标 TEST 相机：${TEST_TARGET_CODES[*]:-（无）}"
+else
+  if [[ "$NO_TEST_SKIP" == "1" ]]; then
+    log "TEST 集合经保护去重后为空 —— 本轮跳过"
+    resolve_alerts
+    exit 0
+  fi
+  TARGET_CAM_IN="NOT IN (${PROTECTED_SQL})"
+  TARGET_PATH="${PATH_NOT_LIKE}"
+  TARGET_IS_TEST=0
+  log "NO_TEST_SKIP=0 且无 TEST 相机 —— 回退旧口径（清保护集之外，含孤儿数据）"
+fi
+
 # ==============================================================================
 # 第 2 步：统计待删量（防线三：超阈值中止）+ 清理前 REAL 基线
 # ==============================================================================
-N_FILE=$(SQLQ "SELECT COUNT(*) FROM defect_image_file WHERE camera_id NOT IN (${PROTECTED_SQL})")
+N_FILE=$(SQLQ "SELECT COUNT(*) FROM defect_image_file WHERE camera_id ${TARGET_CAM_IN}")
 N_FILE="${N_FILE:-0}"
 log "待删统计 defect_image_file=${N_FILE} 行（阈值 ${MAX_SINGLE_DELETE}）"
 
@@ -427,34 +493,34 @@ BEFORE_UPLOADLOG="${BEFORE_UPLOADLOG:-0}"
 N1=0; N2=0; N3=0; N4=0
 
 if [[ "$DRY_RUN" == "1" ]]; then
-  N1=$(SQLQ "SELECT COUNT(*) FROM defect_image_box b JOIN defect_image_file f ON f.image_id=b.image_id WHERE f.camera_id NOT IN (${PROTECTED_SQL})")
+  N1=$(SQLQ "SELECT COUNT(*) FROM defect_image_box b JOIN defect_image_file f ON f.image_id=b.image_id WHERE f.camera_id ${TARGET_CAM_IN}")
   N2="$N_FILE"
-  N3=$(SQLQ "SELECT COUNT(*) FROM defect_image_batch WHERE camera_id NOT IN (${PROTECTED_SQL})")
-  N4=$(SQLQ "SELECT COUNT(*) FROM camera_images WHERE ${PATH_NOT_LIKE}")
+  N3=$(SQLQ "SELECT COUNT(*) FROM defect_image_batch WHERE camera_id ${TARGET_CAM_IN}")
+  N4=$(SQLQ "SELECT COUNT(*) FROM camera_images WHERE ${TARGET_PATH}")
   log "[dry-run] 将删除 box=${N1:-0} file=${N2:-0} batch=${N3:-0} camera_images=${N4:-0}"
 else
   # 每步单独执行并检查返回码，失败记 ERROR 并计数（不再 || true 吞错）
-  if OUT=$(SQL "DELETE b FROM defect_image_box b JOIN defect_image_file f ON f.image_id=b.image_id WHERE f.camera_id NOT IN (${PROTECTED_SQL});" 2>&1); then
-    N1=$(SQLQ "SELECT COUNT(*) FROM defect_image_box b JOIN defect_image_file f ON f.image_id=b.image_id WHERE f.camera_id NOT IN (${PROTECTED_SQL})" || echo 0)
+  if OUT=$(SQL "DELETE b FROM defect_image_box b JOIN defect_image_file f ON f.image_id=b.image_id WHERE f.camera_id ${TARGET_CAM_IN};" 2>&1); then
+    N1=$(SQLQ "SELECT COUNT(*) FROM defect_image_box b JOIN defect_image_file f ON f.image_id=b.image_id WHERE f.camera_id ${TARGET_CAM_IN}" || echo 0)
   else
     fail_step "删除 defect_image_box 失败：${OUT}"
   fi
 
-  if OUT=$(SQL "DELETE FROM defect_image_file WHERE camera_id NOT IN (${PROTECTED_SQL});" 2>&1); then
+  if OUT=$(SQL "DELETE FROM defect_image_file WHERE camera_id ${TARGET_CAM_IN};" 2>&1); then
     N2="$N_FILE"
   else
     fail_step "删除 defect_image_file 失败：${OUT}"
   fi
 
-  if OUT=$(SQL "DELETE FROM defect_image_batch WHERE camera_id NOT IN (${PROTECTED_SQL});" 2>&1); then
-    N3=$(SQLQ "SELECT COUNT(*) FROM defect_image_batch WHERE camera_id NOT IN (${PROTECTED_SQL})" || echo 0)
+  if OUT=$(SQL "DELETE FROM defect_image_batch WHERE camera_id ${TARGET_CAM_IN};" 2>&1); then
+    N3=$(SQLQ "SELECT COUNT(*) FROM defect_image_batch WHERE camera_id ${TARGET_CAM_IN}" || echo 0)
   else
     fail_step "删除 defect_image_batch 失败：${OUT}"
   fi
 
   # camera_images 是旧兼容表，只有 image_path，按路径中的相机目录名判定
-  if OUT=$(SQL "DELETE FROM camera_images WHERE ${PATH_NOT_LIKE};" 2>&1); then
-    N4=$(SQLQ "SELECT COUNT(*) FROM camera_images WHERE ${PATH_NOT_LIKE}" || echo 0)
+  if OUT=$(SQL "DELETE FROM camera_images WHERE ${TARGET_PATH};" 2>&1); then
+    N4=$(SQLQ "SELECT COUNT(*) FROM camera_images WHERE ${TARGET_PATH}" || echo 0)
   else
     fail_step "删除 camera_images 失败：${OUT}"
   fi
@@ -488,11 +554,20 @@ if [[ -d "$IMG_ROOT" ]]; then
   while IFS= read -r d; do
     [[ -z "$d" ]] && continue
     name="$(basename "$d")"
-    # 保护集合判定：目录名命中任一 code 即跳过
-    skip=0
-    for c in "${CODES[@]}"; do
-      if [[ "$name" == "$c" ]]; then skip=1; break; fi
-    done
+    # 磁盘判定必须与删库口径一致（2026-12-22）：
+    #   · 有 TEST 名单 → 只删名单内的目录（孤儿目录不碰，避免「库还在、图被删」）
+    #   · 回退旧口径 → 删保护集之外的目录
+    skip=1
+    if [[ "$TARGET_IS_TEST" == "1" ]]; then
+      for c in "${TEST_TARGET_CODES[@]}"; do
+        if [[ "$name" == "$c" ]]; then skip=0; break; fi
+      done
+    else
+      skip=0
+      for c in "${CODES[@]}"; do
+        if [[ "$name" == "$c" ]]; then skip=1; break; fi
+      done
+    fi
     [[ "$skip" == "1" ]] && continue
 
     if [[ "$DRY_RUN" == "1" ]]; then
@@ -577,11 +652,11 @@ if [[ "$CLEAN_TEST_REPORT_DATA" == "0" ]]; then
   log "CLEAN_TEST_REPORT_DATA=0，跳过 TEST 上报数据清理（回退到只清图片+指针）"
 else
   run_report_cleanup N_HEARTBEAT fact_camera_heartbeat report_time "$TEST_KEEP_HOURS" \
-      "IFNULL(camera_code,'') NOT IN (${PROTECTED_SQL})" "心跳明细"
+      "IFNULL(camera_code,'') ${TARGET_CAM_IN}" "心跳明细"
   run_report_cleanup N_UPLOADLOG defect_image_upload_log upload_time "$TEST_KEEP_HOURS" \
-      "IFNULL(camera_id,'') NOT IN (${PROTECTED_SQL})" "上传流水"
+      "IFNULL(camera_id,'') ${TARGET_CAM_IN}" "上传流水"
   run_report_cleanup N_EVENT sys_exception_event last_seen_at "$TEST_EVENT_KEEP_HOURS" \
-      "IFNULL(camera_code,'') NOT IN (${PROTECTED_SQL}) AND category IN ('CAMERA','IMAGE')" "异常事件"
+      "IFNULL(camera_code,'') ${TARGET_CAM_IN} AND category IN ('CAMERA','IMAGE')" "异常事件"
   if [[ "$DRY_RUN" == "1" ]]; then
     log "[dry-run] 将清理 TEST 上报数据：心跳=${N_HEARTBEAT:-0} 流水=${N_UPLOADLOG:-0} 事件=${N_EVENT:-0}"
   else
@@ -609,14 +684,14 @@ fi
 # 先把指针清了、图还在（那才是真的"有图看不见"）。
 if [[ "$DRY_RUN" != "1" ]]; then
   _STALE=$(SQLQ "SELECT COUNT(*) FROM camera_status
-                   WHERE IFNULL(camera_code,'') NOT IN (${PROTECTED_SQL})
+                   WHERE IFNULL(camera_code,'') ${TARGET_CAM_IN}
                      AND (IFNULL(latest_image_path,'') <> '' OR last_upload_at IS NOT NULL)")
   _STALE="${_STALE:-0}"
   N5=0
   if [[ "$_STALE" -gt 0 ]]; then
     if OUT=$(SQL "UPDATE camera_status
                      SET latest_image_path = NULL, last_upload_at = NULL, update_time = NOW()
-                   WHERE IFNULL(camera_code,'') NOT IN (${PROTECTED_SQL})
+                   WHERE IFNULL(camera_code,'') ${TARGET_CAM_IN}
                      AND (IFNULL(latest_image_path,'') <> '' OR last_upload_at IS NOT NULL);" 2>&1); then
       N5="$_STALE"
       log "已清空 ${_STALE} 台测试相机的图片指针（latest_image_path / last_upload_at → NULL）"
@@ -626,7 +701,7 @@ if [[ "$DRY_RUN" != "1" ]]; then
   fi
 else
   N5=$(SQLQ "SELECT COUNT(*) FROM camera_status
-               WHERE IFNULL(camera_code,'') NOT IN (${PROTECTED_SQL})
+               WHERE IFNULL(camera_code,'') ${TARGET_CAM_IN}
                  AND (IFNULL(latest_image_path,'') <> '' OR last_upload_at IS NOT NULL)")
   N5="${N5:-0}"
   log "[dry-run] 将清空 ${N5} 台测试相机的图片指针"

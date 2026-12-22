@@ -13,6 +13,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import java.sql.Timestamp;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -56,13 +58,17 @@ public class DataStallWatchTask {
                     + "WHERE d.is_deleted = 0 AND d.camera_type = 'REAL' "
                     + "  AND f.capture_time >= DATE_SUB(NOW(), INTERVAL ? MINUTE) "
                     + "GROUP BY f.camera_id";
-    private static final String SQL_BASELINE =
-            "SELECT f.camera_id AS camera, COUNT(*) / 7 AS cnt "
-                    + "FROM defect_image_file f JOIN dim_camera d ON d.camera_code = f.camera_id "
-                    + "WHERE d.is_deleted = 0 AND d.camera_type = 'REAL' "
-                    + "  AND f.capture_time >= DATE_SUB(CURDATE(), INTERVAL 7 DAY) "
-                    + "  AND f.capture_time < CURDATE() AND HOUR(f.capture_time) = ? "
-                    + "GROUP BY f.camera_id";
+    /**
+     * 基线：各 REAL 相机「过去 7 天同一小时」的每小时平均张数。
+     *
+     * <p>★ 2026-12-22 拆批：原实现是一条 {@code WHERE ... HOUR(capture_time) = ?} 的 SQL，
+     * 每 10 分钟全扫 7 天约 140 万行（{@code HOUR()} 用不上索引）。
+     * 现改为「按相机 × 7 个 1 小时区间」逐台查（见 {@link #loadBaseline}）：
+     * 走 {@code idx_defect_file_camera_id_capture_time (camera_id, capture_time)} 的 7 段索引范围，
+     * 单台每小时只读几百行，10 分钟一轮的 IO 从 GB 级降到 MB 级，语义不变。
+     */
+    private static final String SQL_BASELINE_CAMERAS =
+            "SELECT camera_code FROM dim_camera WHERE IFNULL(is_deleted,0) = 0 AND camera_type = 'REAL'";
     private static final String SQL_OFFLINE =
             "SELECT source_key FROM sys_exception_event "
                     + "WHERE category = 'CAMERA' AND event_type = 'HEARTBEAT_TIMEOUT' AND is_resolved = 0";
@@ -76,11 +82,20 @@ public class DataStallWatchTask {
      * <b>页面说「上传 离线」才允许报断流</b> —— 界面上还是黄灯（延迟）就说明在它自己的
      * 正常空档内，此时报警只会训练现场忽略告警。
      */
+    /**
+     * 「距上一张图多久」—— 每台 REAL 相机用相关子查询取 MAX(create_time)。
+     *
+     * <p>★ 2026-12-22：原实现 {@code JOIN dim_camera ... GROUP BY f.camera_id} 全表聚合，
+     * 现改为按相机走 {@code idx_defect_file_cam_time_desc (camera_id, create_time, ...)} 的
+     * 倒序索引取最大值（每台一次索引定位），语义等价、不再扫全表。
+     */
     private static final String SQL_LAST_UPLOAD =
-            "SELECT f.camera_id AS camera, TIMESTAMPDIFF(SECOND, MAX(f.create_time), NOW()) AS gapSeconds "
-                    + "FROM defect_image_file f JOIN dim_camera d ON d.camera_code = f.camera_id "
-                    + "WHERE d.is_deleted = 0 AND d.camera_type = 'REAL' "
-                    + "GROUP BY f.camera_id";
+            "SELECT d.camera_code AS camera,"
+                    + " TIMESTAMPDIFF(SECOND,"
+                    + "   (SELECT MAX(f.create_time) FROM defect_image_file f WHERE f.camera_id = d.camera_code),"
+                    + "   NOW()) AS gapSeconds "
+                    + "FROM dim_camera d "
+                    + "WHERE IFNULL(d.is_deleted,0) = 0 AND d.camera_type = 'REAL'";
 
     /** 各相机自身上传间隔 P99（秒），与相机状态页共用同一列 */
     private static final String SQL_CADENCE =
@@ -136,7 +151,7 @@ public class DataStallWatchTask {
             boolean silenced = ruleService.isSilenced(RULE_STALL);
 
             Map<String, Integer> current = countByCamera(SQL_CURRENT, window);
-            Map<String, Integer> baseline = countByCamera(SQL_BASELINE, LocalDateTime.now().getHour());
+            Map<String, Integer> baseline = loadBaseline(LocalDateTime.now().getHour());
             Set<String> offline = loadOfflineCameras();
 
             // ★ 2026-12-12 修口径：SQL_BASELINE 算的是「同时段每**小时**平均张数」，
@@ -293,6 +308,54 @@ public class DataStallWatchTask {
                 null,
                 silenced);
         log.warn("[数据断流巡检] {} {}: 当前={} 基线={}", d.cameraCode, d.eventType, d.current, d.baseline);
+    }
+
+    /**
+     * 基线：按相机 × 过去 7 天同一小时的 7 个 1 小时区间分别计数，再除以 7 取整。
+     *
+     * <p>与原 {@code HOUR(capture_time) = ?} 单条 SQL 的口径完全一致（同为 7 天平均、整除），
+     * 只是把一条全表扫描拆成「每台相机 7 段索引范围」的小查询。
+     * 查询失败时返回空表（判定退化为「无基线即不报」，与原有 countByCamera 的容错一致）。
+     */
+    private Map<String, Integer> loadBaseline(int hour) {
+        Map<String, Integer> out = new HashMap<>();
+        try {
+            List<String> cameras = jdbcTemplate.queryForList(SQL_BASELINE_CAMERAS, String.class);
+            if (cameras.isEmpty()) {
+                return out;
+            }
+            LocalDate today = LocalDate.now();
+            StringBuilder sql = new StringBuilder("SELECT COUNT(*) FROM defect_image_file f WHERE f.camera_id = ? AND (");
+            List<Object> rangeArgs = new ArrayList<>();
+            for (int i = 1; i <= 7; i++) {
+                LocalDateTime from = today.minusDays(i).atTime(hour, 0);
+                if (i > 1) {
+                    sql.append(" OR ");
+                }
+                sql.append("(f.capture_time >= ? AND f.capture_time < ?)");
+                rangeArgs.add(Timestamp.valueOf(from));
+                rangeArgs.add(Timestamp.valueOf(from.plusHours(1)));
+            }
+            sql.append(")");
+            Object[] rangeArr = rangeArgs.toArray();
+            for (String camera : cameras) {
+                if (camera == null || camera.isEmpty()) {
+                    continue;
+                }
+                Object[] args = new Object[rangeArr.length + 1];
+                args[0] = camera;
+                System.arraycopy(rangeArr, 0, args, 1, rangeArr.length);
+                Long cnt = jdbcTemplate.queryForObject(sql.toString(), Long.class, args);
+                if (cnt != null && cnt > 0) {
+                    // 原 SQL 是 COUNT(*) / 7（整数除法），这里保持同一口径
+                    out.put(camera, (int) (cnt / 7));
+                }
+            }
+            return out;
+        } catch (DataAccessException e) {
+            log.warn("[数据断流巡检] 基线查询失败: {}", e.getMessage());
+            return Collections.emptyMap();
+        }
     }
 
     private Map<String, Integer> countByCamera(String sql, int arg) {

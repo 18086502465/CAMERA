@@ -592,7 +592,9 @@ public class DefectImageSummaryFastAggregator {
         }
         out.sort(Comparator.comparingLong((Map<String, Object> r) -> ((Number) r.get("defectCount")).longValue()).reversed()
                 .thenComparing(r -> String.valueOf(r.get("defectName"))));
-        return out.size() > 30 ? new ArrayList<>(out.subList(0, 30)) : out;
+        // 不在此截断 TOP30：层 2 合并需要全量类型才能算准跨段计数；
+        // TOP30 截断由 LineAnalyticsQueryService 在最终响应出口统一处理（2026-12-22）。
+        return out;
     }
 
     private List<Map<String, Object>> buildSeverityDistribution(List<Img> main, String sevUpper) {

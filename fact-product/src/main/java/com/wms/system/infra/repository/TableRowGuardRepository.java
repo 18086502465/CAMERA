@@ -91,16 +91,38 @@ public class TableRowGuardRepository {
     }
 
     /**
-     * 精确行数。
+     * 精确行数（{@code COUNT(1)}）。
      *
-     * <p>用 {@code COUNT(1)} 而不是 {@code information_schema.TABLES.TABLE_ROWS} ——
-     * 后者是 InnoDB 的<b>估算值</b>，误差可达 ±50%，拿它判红线会误判。
-     * 100 万行级别的 COUNT(1) 走主键/聚簇索引扫描，秒级可接受，且本任务每天只跑一次。
+     * <p>★ 2026-12-22：日常巡检<b>不再调用本方法</b>（见 {@link #estimateRows}）——
+     * 现场 12-22 03:10 守卫在 {@code defect_image_box}/{@code camera_images} 上
+     * {@code COUNT(1)} 全表扫 148 万/144 万行，与凌晨灌图争 IO 超时失败。
+     * 现在只在两种低频场合做精确计数：① 估算超过硬上限需裁剪前复核；② 备份裁剪前判定待删 0 行。
      */
     public long countRows(String tableName) {
         assertSafeTable(tableName);
         Long n = jdbcTemplate.queryForObject("SELECT COUNT(1) FROM " + tableName, Long.class);
         return n == null ? 0L : n;
+    }
+
+    /**
+     * 估算行数（2026-12-22 新增）：读 {@code information_schema.TABLES.TABLE_ROWS}，<b>不扫表</b>。
+     *
+     * <p>InnoDB 的 TABLE_ROWS 是采样统计值，误差通常在 ±10%~20%（且 DDL/大删后可能滞后），
+     * 因此只用于「远离红线时的日常巡检」与「软上限告警」；估算超过硬上限（200 万）时
+     * 调用方会用 {@link #countRows} 精确复核后再决定是否裁剪，估算偏高不会误删数据。
+     *
+     * @return 估算行数；表不存在或取不到统计值时返回 {@code -1}（调用方回退精确 COUNT）
+     */
+    public long estimateRows(String tableName) {
+        assertSafeTable(tableName);
+        List<Long> rows = jdbcTemplate.queryForList(
+                "SELECT CAST(TABLE_ROWS AS SIGNED) FROM information_schema.TABLES"
+                        + " WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?",
+                Long.class, tableName);
+        if (rows.isEmpty() || rows.get(0) == null) {
+            return -1L;
+        }
+        return rows.get(0);
     }
 
     // ==================== 备份 ====================

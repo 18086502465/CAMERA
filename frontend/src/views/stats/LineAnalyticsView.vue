@@ -128,7 +128,8 @@
         <div class="kpi-card" :class="dayOverDayClass">
           <span>较上一时段</span>
           <strong>{{ dayOverDayText }}</strong>
-          <small>{{ summary.plantOverview.dayOverDayLabel || '等长窗口环比' }}：{{ number(summary.plantOverview.dayOverDayCurrent) }} vs {{ number(summary.plantOverview.dayOverDayPrevious) }} 张</small>
+          <small v-if="summary.plantOverview.dayOverDayRate !== undefined && summary.plantOverview.dayOverDayRate !== null">{{ summary.plantOverview.dayOverDayLabel || '等长窗口环比' }}：{{ number(summary.plantOverview.dayOverDayCurrent) }} vs {{ number(summary.plantOverview.dayOverDayPrevious) }} 张</small>
+          <small v-else>当前窗口未计算环比</small>
         </div>
         <div class="kpi-card pending">
           <span>良品样本</span>

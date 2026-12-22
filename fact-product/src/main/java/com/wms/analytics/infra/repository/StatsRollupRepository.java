@@ -714,6 +714,26 @@ public class StatsRollupRepository {
 
     // ==================== 任务记录 ====================
 
+    /**
+     * 区间内源明细表是否<b>存在任何一行</b>（2026-12-22 新增）。
+     *
+     * <p>用途：聚合产出 0 行时区分「任务坏了」与「这段区间本来就没数据」。
+     * 后者典型如 188 演示机（整库只有 12-14 的 2 条心跳、12-15 的 1 张图），
+     * 每天 02:45 扫 T-1~T-3 自然 0 行 —— 这不是故障，不该报 HIGH 告警。
+     * 用 {@code EXISTS ... LIMIT 1} 走时间索引，命中即返回，不扫全区间。
+     */
+    public boolean hasSourceDetail(LocalDateTime from, LocalDateTime to) {
+        Integer n = jdbcTemplate.queryForObject(
+                "SELECT (EXISTS(SELECT 1 FROM fact_camera_heartbeat"
+                        + " WHERE report_time >= ? AND report_time < ? LIMIT 1)"
+                        + " OR EXISTS(SELECT 1 FROM defect_image_file"
+                        + " WHERE capture_time >= ? AND capture_time < ? LIMIT 1))",
+                Integer.class,
+                Timestamp.valueOf(from), Timestamp.valueOf(to),
+                Timestamp.valueOf(from), Timestamp.valueOf(to));
+        return n != null && n > 0;
+    }
+
     /** 建任务，返回 jobId（@Transactional 由调用方保证同一连接） */
     public Long createJob(String jobType, LocalDate startDate, LocalDate endDate, String triggerSource) {
         jdbcTemplate.update(

@@ -250,4 +250,46 @@ class TableRowGuardTest {
         assertTrue(jdbc.args[0] instanceof Timestamp);
         assertEquals("手工全量备份", jdbc.args[1]);
     }
+
+    // ==================== ⑦ 行数估算（2026-12-22 去 COUNT 全表扫） ====================
+
+    /** 只截获 estimateRows 的 information_schema 查询，不连库 */
+    private static class EstimateJdbc extends JdbcTemplate {
+        String sql;
+        Long value;
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public <T> List<T> queryForList(String sql, Class<T> elementType, Object... args) {
+            this.sql = sql;
+            if (value == null) {
+                return new ArrayList<>();
+            }
+            List<T> one = new ArrayList<>();
+            one.add(elementType.cast(value));
+            return one;
+        }
+    }
+
+    @Test
+    @DisplayName("estimateRows 走 information_schema.TABLES 估算，不执行 COUNT(1)")
+    void estimateRowsUsesInformationSchema() {
+        EstimateJdbc jdbc = new EstimateJdbc();
+        jdbc.value = 1_440_000L;
+        TableRowGuardRepository repo = new TableRowGuardRepository(jdbc);
+
+        assertEquals(1_440_000L, repo.estimateRows("camera_images"));
+        assertTrue(jdbc.sql.contains("information_schema.TABLES"), "应查 information_schema.TABLES");
+        assertTrue(jdbc.sql.contains("TABLE_ROWS"), "应取 TABLE_ROWS 估算列");
+        assertFalse(jdbc.sql.contains("COUNT(1)"), "不能退化成全表 COUNT");
+    }
+
+    @Test
+    @DisplayName("估算取不到（表不存在/无统计）返回 -1，调用方回退精确 COUNT")
+    void estimateRowsMissingReturnsMinusOne() {
+        EstimateJdbc jdbc = new EstimateJdbc();
+        jdbc.value = null;
+        TableRowGuardRepository repo = new TableRowGuardRepository(jdbc);
+        assertEquals(-1L, repo.estimateRows("camera_images"));
+    }
 }

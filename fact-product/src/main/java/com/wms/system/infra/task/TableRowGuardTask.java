@@ -49,9 +49,13 @@ import java.util.Map;
  *       删除成功但备份失败就是数据丢失，两者都必须原子。</li>
  * </ol>
  *
- * <p><b>为什么不用 information_schema.TABLE_ROWS</b>：那是 InnoDB 的估算值，
- * 误差可达 ±50%，拿它判红线会误判。用 {@code COUNT(1)} 精确统计 ——
- * 100 万行级走聚簇索引扫描，秒级可接受，本任务每天只跑一次。
+ * <p><b>行数从哪来（2026-12-22 改）</b>：日常巡检用 {@code information_schema.TABLES.TABLE_ROWS}
+ * <b>估算</b>（不扫表）。原实现每张表每天前后各做一次 {@code COUNT(1)}，现场 12-22 03:10 在
+ * {@code defect_image_box}（148 万行）/ {@code camera_images}（144 万行）上全表扫与凌晨灌图争 IO，
+ * 直接超时失败。现在：① 估算 &lt; 硬上限（200 万）→ 直接采用估算值，不扫表；
+ * ② 估算 &gt; 硬上限 → 先精确 {@code COUNT(1)} 复核，确认超限才备份裁剪（估算偏高不会误删）；
+ * ③ 本轮真的删了数据 → 结果按「before - 删除行数」推算，不额外再扫一遍全表。
+ * 软上限（100 万）仍只告警不删，只是告警里用的是估算值。
  *
  * <p><b>软上限只告警不删</b>：{@code soft_limit}（默认 100 万）触发
  * {@code TABLE_ROW_SOFT_LIMIT} 事件，给运维留出处理窗口；只有 {@code hard_limit}
@@ -131,8 +135,19 @@ public class TableRowGuardTask {
                     continue;
                 }
 
-                long before = guardRepository.countRows(table);
+                // 2026-12-22：先取估算值（不扫表）；估算超过硬上限才精确 COUNT 复核。
+                long est = guardRepository.estimateRows(table);
+                long before;
+                boolean exactCounted;
+                if (est < 0 || est > hardLimit) {
+                    before = guardRepository.countRows(table);
+                    exactCounted = true;
+                } else {
+                    before = est;
+                    exactCounted = false;
+                }
                 d.put("rowsBefore", before);
+                d.put("rowsExact", exactCounted);
                 long deleted = 0L;
 
                 // ① 按天数裁剪（retain_days > 0 才做）
@@ -155,7 +170,9 @@ public class TableRowGuardTask {
                     d.put("deletedByLimit", n);
                 }
 
-                long after = guardRepository.countRows(table);
+                // 有删除时按「before - 删除行数」推算即可（不再扫全表；before 为估算时结果同为估算口径）。
+                // 无删除时直接沿用 before，等于把「删前」的估算值沿用到告警判定。
+                long after = deleted > 0 ? Math.max(0L, before - deleted) : before;
                 d.put("rowsAfter", after);
                 d.put("deleted", deleted);
                 trimmedTotal += deleted;
