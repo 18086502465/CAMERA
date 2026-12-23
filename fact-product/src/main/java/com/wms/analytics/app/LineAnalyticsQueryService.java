@@ -3,6 +3,7 @@ package com.wms.analytics.app;
 import com.wms.analytics.infra.repository.AnalyticsAggregationRepository;
 import com.wms.analytics.infra.repository.LineAnalyticsQueryRepository;
 import com.wms.analytics.infra.repository.LineAnalyticsRepository;
+import com.wms.analytics.infra.repository.PreAggSummaryRepository;
 import com.wms.shared.common.TtlCache;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -67,6 +68,10 @@ public class LineAnalyticsQueryService {
      *  60s 触发窗口 > 55s 预热周期，保证每个桶切换必被覆盖一次。 */
     private static final int SUMMARY_WARMUP_NEXT_BUCKET_MINUTE = 4;
 
+    /** 日历块 JOIN 条件（2026-12-23 提取为单一真源，避免 fast / SQL 两处拷贝漂移） */
+    private static final String CALENDAR_JOIN_CAM =
+            " LEFT JOIN dim_camera c ON c.camera_code = f.camera_id AND IFNULL(c.is_deleted, 0) = 0 ";
+
     private static final DateTimeFormatter DT = DateTimeFormatter
             .ofPattern("uuuu-MM-dd HH:mm:ss")
             .withResolverStyle(java.time.format.ResolverStyle.STRICT);
@@ -90,6 +95,10 @@ public class LineAnalyticsQueryService {
      */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private PreAggSummaryBuilder preAggSummaryBuilder;
+
+    /** 日历预聚合取数仓储（2026-12-23 H-2：近 30 天日历历史段走 30m 预聚合） */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private PreAggSummaryRepository preAggSummaryRepository;
 
     @org.springframework.beans.factory.annotation.Value("${analytics.line-summary-tier2:false}")
     private boolean tier2Enabled;
@@ -631,20 +640,13 @@ public class LineAnalyticsQueryService {
         }
 
         // ★ 2026-12-16 第 1 层拆查询：日历块改为独立按天聚合 SQL，口径与 SQL 路径逐字一致。
-        //   聚合器已不再为日历拉取近 30 天全量展平行（这是原 3.2s 冷查的放大器）；这里
-        //   复用 SQL 路径同款 joinCam + buildImageWhere（含工厂/产线/工位/相机/缺陷类型/
-        //   班次所有筛选），只扫 defect_image_file 一张表、按天 GROUP BY 返回约 30 行。
-        //   ★ 缺陷类型用「原始」defectType（与 SQL 路径 L741 一致），不是映射后的
-        //   effectiveDefectType —— 日历块口径本来就与 SQL 路径相同。
+        // ★ 2026-12-23 H-2：日历历史段（end-29d ~ 昨日）进一步改走 agg_stats_quality_30m 预聚合，
+        //   当日段仍走明细；覆盖不足 / 带缺陷类型·严重度·班次筛选 / 异常时逐字回退原 30 天明细 SQL。
+        //   ★ 缺陷类型用「原始」defectType（与 SQL 路径一致），不是映射后的 effectiveDefectType。
         try {
-            LocalDateTime calendarEnd = end;
-            LocalDateTime calendarStart = calendarEnd.toLocalDate().minusDays(29).atStartOfDay();
-            List<Object> calendarParams = new ArrayList<>();
-            StringBuilder calendarWhere = buildImageWhere(calendarStart, calendarEnd, factoryId, lineId, lineIds,
-                    workstationId, workstationIds, cameraId, defectType, shiftId, calendarParams);
-            String calendarJoinCam = " LEFT JOIN dim_camera c ON c.camera_code = f.camera_id AND IFNULL(c.is_deleted, 0) = 0 ";
-            data.put("dailyCalendar", queryRepository.queryDefectImageDailyCalendar(
-                    calendarJoinCam, calendarWhere.toString(), calendarParams));
+            data.put("dailyCalendar", resolveDailyCalendar(end, factoryId, lineId, lineIds,
+                    workstationId, workstationIds, cameraId, defectType, effectiveDefectType,
+                    severity, shiftId, dim));
         } catch (Exception ex) {
             // 日历是增强块，失败保留聚合器留的空列表即可，绝不影响主 KPI（与 SQL 路径容错一致）
             log.warn("图片统计日历块查询失败（保留空日历）：{}", ex.getMessage());
@@ -741,6 +743,109 @@ public class LineAnalyticsQueryService {
             log.warn("line-summary 层2 预聚合分支失败，回退明细路径：{}", ex.getMessage());
             return null;
         }
+    }
+
+    /**
+     * 近 30 天日×缺陷数日历（2026-12-23 H-2）：历史段走 30m 预聚合，当日段走明细。
+     *
+     * <p>改造前每次冷查都跑一条固定 {@code end-29d ~ end} 的明细 SQL（现场慢日志头号：
+     * 571 次 / 均 4.76s / 扫 431 万行），即使主统计已命中层 2 仍被它拖住。
+     * 现在历史段从 {@code agg_stats_quality_30m} 按「自然日 × 相机」汇总
+     * （{@code image_count = COUNT(f)}、{@code defect_count = SUM(f.defect_count)}，与明细逐字同口径），
+     * 当日段只扫 1 天明细，再按 dayKey 累加、按 cameraId 去重重算 cameraCount。
+     *
+     * <p><b>回退纪律</b>：层 2 开关关闭、带缺陷类型/严重度/班次筛选、dim 非受控值、
+     * 30m 表未覆盖历史段、或预聚合分支任何异常 → 一律回退原明细 SQL，口径绝不打折。
+     */
+    private List<Map<String, Object>> resolveDailyCalendar(
+            LocalDateTime end, Long factoryId, Long lineId, List<Long> lineIds,
+            Long workstationId, List<Long> workstationIds, Long cameraId,
+            String defectType, String effectiveDefectType, String severity,
+            Long shiftId, String dim) {
+        LocalDateTime calStart = end.toLocalDate().minusDays(29).atStartOfDay();
+        String rawDim = dim == null ? "" : dim.trim();
+        boolean dimOk = rawDim.isEmpty() || "line".equals(rawDim)
+                || "camera".equals(rawDim) || "workstation".equals(rawDim);
+        boolean noFilter = shiftId == null && isBlank(defectType)
+                && isBlank(effectiveDefectType) && isBlank(severity);
+        if (tier2Enabled && preAggSummaryBuilder != null && preAggSummaryRepository != null
+                && dimOk && noFilter) {
+            LocalDate histFirst = calStart.toLocalDate();
+            LocalDate histLast = end.toLocalDate().minusDays(1);
+            if (!histLast.isBefore(histFirst)
+                    && preAggSummaryBuilder.coversQuality30m(histFirst, histLast)) {
+                try {
+                    LocalDateTime histTo = end.toLocalDate().atStartOfDay();
+                    List<Map<String, Object>> histRows = preAggSummaryRepository.fetchCalendarByCamera(
+                            calStart, histTo, factoryId, unionIds(lineId, lineIds),
+                            unionIds(workstationId, workstationIds), cameraId);
+                    List<Object> tailParams = new ArrayList<>();
+                    StringBuilder tailWhere = buildImageWhere(histTo, end, factoryId, lineId, lineIds,
+                            workstationId, workstationIds, cameraId, null, null, tailParams);
+                    List<Map<String, Object>> tailRows = queryRepository.queryDefectImageDailyCalendarByCamera(
+                            CALENDAR_JOIN_CAM, tailWhere.toString(), tailParams);
+                    return mergeDailyCalendarByCamera(histRows, tailRows);
+                } catch (Exception ex) {
+                    log.warn("日历预聚合分支失败，回退明细 SQL：{}", ex.getMessage());
+                }
+            }
+        }
+        List<Object> calendarParams = new ArrayList<>();
+        StringBuilder calendarWhere = buildImageWhere(calStart, end, factoryId, lineId, lineIds,
+                workstationId, workstationIds, cameraId, defectType, shiftId, calendarParams);
+        return queryRepository.queryDefectImageDailyCalendar(
+                CALENDAR_JOIN_CAM, calendarWhere.toString(), calendarParams);
+    }
+
+    /** 合并「历史预聚合」与「当日明细」两组 日×相机 行，口径与 COUNT(DISTINCT c.camera_id) 一致 */
+    private List<Map<String, Object>> mergeDailyCalendarByCamera(
+            List<Map<String, Object>> histRows, List<Map<String, Object>> tailRows) {
+        Map<String, long[]> sums = new LinkedHashMap<>();
+        Map<String, Set<Object>> cameras = new LinkedHashMap<>();
+        for (Map<String, Object> r : histRows) {
+            accumulateCalendarRow(sums, cameras, r);
+        }
+        for (Map<String, Object> r : tailRows) {
+            accumulateCalendarRow(sums, cameras, r);
+        }
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map.Entry<String, long[]> e : sums.entrySet()) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("dayKey", e.getKey());
+            m.put("imageCount", e.getValue()[0]);
+            m.put("defectCount", e.getValue()[1]);
+            m.put("cameraCount", cameras.get(e.getKey()).size());
+            out.add(m);
+        }
+        out.sort(Comparator.comparing(o -> String.valueOf(o.get("dayKey"))));
+        return out;
+    }
+
+    /** 辅助：把一条 日×相机 行累加进日历合并器 */
+    private void accumulateCalendarRow(Map<String, long[]> sums, Map<String, Set<Object>> cameras,
+                                       Map<String, Object> r) {
+        if (r == null || r.get("dayKey") == null) {
+            return;
+        }
+        String day = String.valueOf(r.get("dayKey"));
+        long[] acc = sums.computeIfAbsent(day, k -> new long[2]);
+        acc[0] += longVal(r.get("imageCount"));
+        acc[1] += longVal(r.get("defectCount"));
+        Object camId = r.get("cameraId");
+        if (camId != null) {
+            cameras.computeIfAbsent(day, k -> new HashSet<>()).add(camId);
+        }
+    }
+
+    private static boolean isBlank(String s) {
+        return s == null || s.trim().isEmpty();
+    }
+
+    private static Set<Long> unionIds(Long single, List<Long> multi) {
+        Set<Long> s = new LinkedHashSet<>();
+        if (single != null) s.add(single);
+        if (multi != null) s.addAll(multi);
+        return s;
     }
 
     private static boolean halfHourAligned(LocalTime t) {
@@ -918,13 +1023,9 @@ public class LineAnalyticsQueryService {
         // ★ 2026-11-17 现场复核：原先复用主 where，时间范围选「今天」时日历只剩 1 个数据点，
         //   内置「缺陷日历（近 30 天）」名不副实、图上一个格子 —— 日历的用途是看节律与
         //   停线空档，需要连续日序列。其余筛选（工厂/产线/工位/相机/缺陷类型/班次）照常生效。
-        LocalDateTime calendarEnd = end;
-        LocalDateTime calendarStart = calendarEnd.toLocalDate().minusDays(29).atStartOfDay();
-        List<Object> calendarParams = new ArrayList<>();
-        StringBuilder calendarWhere = buildImageWhere(calendarStart, calendarEnd, factoryId, lineId, lineIds,
-                workstationId, workstationIds, cameraId, defectType, shiftId, calendarParams);
-        data.put("dailyCalendar", queryRepository.queryDefectImageDailyCalendar(
-                joinCam, calendarWhere.toString(), calendarParams));
+        data.put("dailyCalendar", resolveDailyCalendar(end, factoryId, lineId, lineIds,
+                workstationId, workstationIds, cameraId, defectType, defectType,
+                null, shiftId, dim));
 
         // 缺陷类型排行：按 defect_image_box 的 defect_type（现场口径为中文缺陷名）
         List<Object> rankParams = new ArrayList<>(params);

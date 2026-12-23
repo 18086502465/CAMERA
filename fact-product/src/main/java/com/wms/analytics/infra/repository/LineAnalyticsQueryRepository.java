@@ -278,6 +278,24 @@ public class LineAnalyticsQueryRepository {
                 params.toArray());
     }
 
+    /**
+     * 近 30 天日历的「当日段」按 日×相机 汇总（2026-12-23 H-2）。
+     *
+     * <p>与 {@link #queryDefectImageDailyCalendar} 口径逐字一致，仅多带 c.camera_id 分组，
+     * 供 {@code PreAggSummaryBuilder.buildDailyCalendar} 与历史预聚合段合并后按天去重相机数。
+     * 只扫当日 1 天明细（千行级），不承担近 30 天 431 万行扫描。
+     */
+    public List<Map<String, Object>> queryDefectImageDailyCalendarByCamera(String joinCam, String where,
+                                                                           List<Object> params) {
+        return jdbcTemplate.queryForList(
+                "SELECT DATE_FORMAT(f.capture_time,'%Y-%m-%d') AS dayKey, " +
+                        "c.camera_id AS cameraId, " +
+                        "COUNT(1) AS imageCount, COALESCE(SUM(f.defect_count),0) AS defectCount " +
+                        "FROM defect_image_file f " + joinCam + where +
+                        " GROUP BY dayKey, c.camera_id ORDER BY dayKey, c.camera_id",
+                params.toArray());
+    }
+
     /** ★ 2026-11-14 维度生效：按指定维度表达式分组的缺陷排行（代替固定 defect_type 分组） */
     public List<Map<String, Object>> queryDefectImageRankingGrouped(String joinCam, String where, String sevWhere,
                                                                     List<Object> params, String dimExpr) {

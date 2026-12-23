@@ -265,19 +265,23 @@ SELECT 'fact_camera_heartbeat','report_time',1000000,2000000,31,90,1,1,
        '★最紧急：实测 391,555 行、峰值日增 24,663 行、**当前无任何清理任务**。保留 31 天按峰值约 76 万行，低于软上限'
 WHERE NOT EXISTS (SELECT 1 FROM sys_table_row_guard WHERE table_name='fact_camera_heartbeat');
 
+-- ★ 2026-12-23 用户拍板：defect_image_file / defect_image_box / camera_images 三张图片主表
+--   软上限 100 万→200 万（与硬上限同值，消除 140~150 万行的日常软上限告警；硬上限 200 万裁剪不变）。
+--   存量库由部署 SQL 执行等价 UPDATE，见 docs/archive/待优化项梳理与服务器确认-2026-12-23.md。
+
 INSERT INTO sys_table_row_guard(table_name,time_column,soft_limit,hard_limit,retain_days,backup_retain_days,backup_enabled,is_enabled,remark)
-SELECT 'defect_image_file','capture_time',1000000,2000000,0,90,1,1,
-       '实测 350,695 行、峰值日增 36,569 行。★retain_days=0：按天数删除归 02:30 图片归档任务所有（它把 31 天前数据搬进月表），守卫若也按天数删会在归档滞后时把未归档数据删掉，图像记录页就查不到历史了。守卫只做 200 万行数兜底'
+SELECT 'defect_image_file','capture_time',2000000,2000000,0,90,1,1,
+       '实测 350,695 行、峰值日增 36,569 行。★retain_days=0：按天数删除归 02:30 图片归档任务所有（它把 31 天前数据搬进月表），守卫若也按天数删会在归档滞后时把未归档数据删掉，图像记录页就查不到历史了。守卫只做 200 万行数兜底；12-23 软上限调至 200 万'
 WHERE NOT EXISTS (SELECT 1 FROM sys_table_row_guard WHERE table_name='defect_image_file');
 
 INSERT INTO sys_table_row_guard(table_name,time_column,soft_limit,hard_limit,retain_days,backup_retain_days,backup_enabled,is_enabled,remark)
-SELECT 'defect_image_box','create_time',1000000,2000000,0,90,1,1,
-       '与 defect_image_file 同生命周期（峰值日增 36,666 行）。★retain_days=0 同上：按天数删除归归档任务，守卫只做行数兜底；两者必须同步裁剪，否则产生孤儿框'
+SELECT 'defect_image_box','create_time',2000000,2000000,0,90,1,1,
+       '与 defect_image_file 同生命周期（峰值日增 36,666 行）。★retain_days=0 同上：按天数删除归归档任务，守卫只做行数兜底；两者必须同步裁剪，否则产生孤儿框；12-23 软上限调至 200 万'
 WHERE NOT EXISTS (SELECT 1 FROM sys_table_row_guard WHERE table_name='defect_image_box');
 
 INSERT INTO sys_table_row_guard(table_name,time_column,soft_limit,hard_limit,retain_days,backup_retain_days,backup_enabled,is_enabled,remark)
-SELECT 'camera_images','capture_time',1000000,2000000,31,90,1,1,
-       '兼容表，实测 351,156 行。保留 31 天按峰值约 113 万行（越过软上限告警）。只删行不碰磁盘（磁盘归 730 天脚本）'
+SELECT 'camera_images','capture_time',2000000,2000000,31,90,1,1,
+       '兼容表，实测 351,156 行。保留 31 天按峰值约 113 万行。只删行不碰磁盘（磁盘归 730 天脚本）；12-23 软上限调至 200 万'
 WHERE NOT EXISTS (SELECT 1 FROM sys_table_row_guard WHERE table_name='camera_images');
 
 INSERT INTO sys_table_row_guard(table_name,time_column,soft_limit,hard_limit,retain_days,backup_retain_days,backup_enabled,is_enabled,remark)

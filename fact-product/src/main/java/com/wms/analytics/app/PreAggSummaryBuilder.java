@@ -74,6 +74,15 @@ public class PreAggSummaryBuilder {
         return preAggRepository.countQualityDays(firstDay, lastDay) >= days;
     }
 
+    /** 30m 质量表是否完整覆盖 [firstDay, lastDay]（日历预聚合只读 30m 表，单独核覆盖）。 */
+    public boolean coversQuality30m(LocalDate firstDay, LocalDate lastDay) {
+        if (firstDay == null || lastDay == null || lastDay.isBefore(firstDay)) {
+            return true;
+        }
+        long days = ChronoUnit.DAYS.between(firstDay, lastDay) + 1;
+        return preAggRepository.countQuality30mDays(firstDay, lastDay) >= days;
+    }
+
     /**
      * 用预聚合表构建 [start, to)（start 须为某日 00:00、to 为某日 00:00）的统计块。
      * 过滤器与 {@link DefectImageSummaryFastAggregator#build} 同名同义。
