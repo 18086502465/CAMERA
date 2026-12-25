@@ -48,10 +48,17 @@ class AnomalyAlertDedupTest {
                 "alert_id BIGINT AUTO_INCREMENT PRIMARY KEY, " +
                 "line_id INT, workstation_id INT, detection_id BIGINT, " +
                 "alert_type VARCHAR(64), alert_level VARCHAR(20), " +
-                "alert_title VARCHAR(200), alert_message VARCHAR(500), message VARCHAR(500), " +
+                // 与现场一致：2026-11-19 已由 varchar(500) 扩到 varchar(2000)
+                "alert_title VARCHAR(200), alert_message VARCHAR(2000), message VARCHAR(2000), " +
                 "detect_time TIMESTAMP, is_resolved TINYINT, resolved_by VARCHAR(32), " +
                 "resolved_at TIMESTAMP, is_active TINYINT DEFAULT 1, " +
                 "create_time TIMESTAMP, update_time TIMESTAMP)");
+    }
+
+    private static String repeat(char ch, int n) {
+        char[] chars = new char[n];
+        java.util.Arrays.fill(chars, ch);
+        return new String(chars);
     }
 
     private int rowCount() {
@@ -153,6 +160,33 @@ class AnomalyAlertDedupTest {
                 "SELECT COUNT(*) FROM fact_anomaly_alert WHERE is_resolved=0 AND alert_message='第四次'",
                 Integer.class);
         assertEquals(1, unresolved);
+    }
+
+    @Test
+    @DisplayName("超长正文 INSERT 与去重 UPDATE 都必须截断到 2000 字（12-25 写库失败根因）")
+    void oversizedMessageTruncatedOnInsertAndUpdate() {
+        String longMsg = "Communications link failure " + repeat('X', 3000);
+
+        Long first = repository.insertCameraAlert(0, 0, "STATS_ROLLUP_FAILED", "HIGH",
+                "统计对比数据汇总失败", longMsg);
+        assertNotNull(first, "首次超长正文写入不得抛 Data truncation");
+        Map<String, Object> row = jdbc.queryForMap(
+                "SELECT alert_message, message FROM fact_anomaly_alert WHERE alert_id=?", first);
+        assertEquals(2000, ((String) row.get("ALERT_MESSAGE")).length());
+        assertEquals(2000, ((String) row.get("MESSAGE")).length());
+        assertTrue(((String) row.get("ALERT_MESSAGE")).startsWith("Communications link failure"),
+                "关键错误信息必须在前 500 字内");
+
+        // 命中未恢复行 → 走去重 UPDATE 分支；原实现该分支未截断，直接写库失败
+        Long second = repository.insertCameraAlert(0, 0, "STATS_ROLLUP_FAILED", "HIGH",
+                "统计对比数据汇总失败", "ERROR 1406 " + repeat('Y', 3000));
+        assertEquals(first, second);
+        Map<String, Object> updated = jdbc.queryForMap(
+                "SELECT alert_message, message FROM fact_anomaly_alert WHERE alert_id=?", first);
+        assertEquals(2000, ((String) updated.get("ALERT_MESSAGE")).length(),
+                "去重 UPDATE 分支同样必须截断到 2000，否则告警静默丢失");
+        assertEquals(2000, ((String) updated.get("MESSAGE")).length());
+        assertTrue(((String) updated.get("ALERT_MESSAGE")).startsWith("ERROR 1406 "));
     }
 
     @Test

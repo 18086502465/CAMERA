@@ -434,13 +434,23 @@ public class StatsRollupTask {
 
     private void raiseFailureAlert(LocalDate startDate, LocalDate endDate, String reason) {
         try {
+            // ★ 2026-12-25：失败原因（如 JDBC 断链）可能夹带整条 SQL 全文，
+            //   关键信息（错误类型 + 失败区间）必须落在前 500 字，尾部冗余长文本裁掉。
+            String body = "汇总 " + startDate + " 到 " + endDate + " 的统计对比数据时出错：" + reason
+                    + "。统计对比页面会改为临时计算、打开变慢；可以在「系统配置」里手动重新汇总，重跑不会产生重复数据。";
             anomalyAlertRepository.insertCameraAlert(0, 0, ALERT_TYPE, "HIGH",
-                    "统计对比数据汇总失败：" + startDate + " ~ " + endDate,
-                    "汇总 " + startDate + " 到 " + endDate + " 的统计对比数据时出错：" + reason
-                            + "。统计对比页面会改为临时计算、打开变慢；可以在「系统配置」里手动重新汇总，重跑不会产生重复数据。");
+                    "统计对比数据汇总失败：" + startDate + " ~ " + endDate, clip(body, 500));
         } catch (Exception e) {
             log.error("[统计聚合] 写入 {} 告警失败: {}", ALERT_TYPE, e.getMessage());
         }
+    }
+
+    /** 告警正文截断（关键信息前置，超长尾部丢弃） */
+    static String clip(String value, int max) {
+        if (value == null) {
+            return null;
+        }
+        return value.length() <= max ? value : value.substring(0, max);
     }
 
     private static String stackOf(Throwable t) {

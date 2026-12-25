@@ -53,13 +53,21 @@ public class AnomalyAlertRepository {
         //   并发风险可控：同一相机同一类型的告警由单线程心跳串行产生。
         Integer lineIdKey = lineId == null ? 0 : lineId;
         Integer workstationIdKey = workstationId == null ? 0 : workstationId;
+        // ★ 2026-12-25 事故修复：截断必须覆盖「去重 UPDATE 分支」！
+        //   原实现只在 INSERT 分支 truncate(alertMessage, 2000)，而 UPDATE 分支直传原文。
+        //   现场 12-24/25 StatsRollupTask/DailyReportGenerationTask 连续失败时，reason 里的
+        //   JDBC 断链整条 SQL 超过 varchar(2000) → 命中已存在的未恢复告警行后 UPDATE 抛
+        //   "Data truncation: Data too long for column 'alert_message'" → 告警写库失败、
+        //   被 catch 吞掉只留日志，异常中心持续看不到失败告警。入口统一截断，两支共用。
+        String body = truncate(alertMessage, ALERT_MESSAGE_MAX_LEN);
+        String title = truncate(alertTitle, 200);
         if (alertType != null) {
             Long existing = findUnresolvedAlertId(lineIdKey, workstationIdKey, alertType);
             if (existing != null) {
                 jdbcTemplate.update(
                         "UPDATE fact_anomaly_alert SET alert_level=?, alert_title=?, alert_message=?, message=?, " +
                                 "detect_time=NOW(), update_time=NOW() WHERE alert_id=?",
-                        alertLevel, alertTitle, alertMessage, alertMessage, existing);
+                        truncate(alertLevel, 20), title, body, body, existing);
                 return existing;
             }
         }
@@ -75,15 +83,8 @@ public class AnomalyAlertRepository {
             ps.setObject(2, workstationIdKey);
             ps.setString(3, truncate(alertType, 50));
             ps.setString(4, truncate(alertLevel, 20));
-            ps.setString(5, truncate(alertTitle, 200));
-            // ★ 2026-11-19 评审 P1-3（由 P1-1 端到端验证发现）：
-            //   alert_message / message 两列都是 **varchar(500)**，
-            //   正文一旦超长 → MySQL 抛 `ERROR 1406 Data too long` → **整条告警写不进去**。
-            //   而调用方普遍把异常 catch 掉 → **告警静默丢失**，运维完全看不到。
-            //   现场实测：新加的 SCHEMA_INDEX_MISSING 告警（正文 ~700 字）写库失败，
-            //   只在日志里留下一条 WARN；现有最长告警已 428 字，离上限只有一步之遥。
-            //   现在**统一在这里截断** —— 所有调用方都受益，不必各自记得截。
-            String body = truncate(alertMessage, ALERT_MESSAGE_MAX_LEN);
+            ps.setString(5, title);
+            // 2026-11-19 起统一在仓储层截断，INSERT 与去重 UPDATE 都走同一个 body
             ps.setString(6, body);
             ps.setString(7, body);   // message 列（NOT NULL）
             return ps;

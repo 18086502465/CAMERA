@@ -154,11 +154,17 @@ public class StatsRollupRepository {
                         + "                TIMESTAMP(DATE(h.report_time),"
                         + "                         SEC_TO_TIME(FLOOR(TIME_TO_SEC(TIME(h.report_time)) / 1800) * 1800)) AS bucket,"
                         + "                CASE WHEN HOUR(h.report_time) >= 8 AND HOUR(h.report_time) < 20 THEN 1 ELSE 2 END AS shift_id,"
-                        + "                h.recognize_count - LAG(h.recognize_count) OVER (PARTITION BY h.camera_id ORDER BY h.report_time) AS d_detect,"
-                        + "                h.correct_count  - LAG(h.correct_count)  OVER (PARTITION BY h.camera_id ORDER BY h.report_time) AS d_ok,"
-                        + "                h.abnormal_count - LAG(h.abnormal_count) OVER (PARTITION BY h.camera_id ORDER BY h.report_time) AS d_ng"
+                        // ★ 2026-12-25 性能修复：三个 LAG 合并为命名窗口 w，共享一次
+                        //   PARTITION/ORDER 排序与窗口缓冲。原三个独立 OVER (...) 会生成
+                        //   三层临时表+缓冲窗口，12-23 单日心跳侧冷 IO 实测 23.91s，叠加
+                        //   INSERT 即破 JDBC socketTimeout=30000 → 连续两天断链、30m 表停更。
+                        //   现场只读实测结果逐值等价，热缓存 0.73s→0.40s / 0.67s→0.31s。
+                        + "                h.recognize_count - LAG(h.recognize_count) OVER w AS d_detect,"
+                        + "                h.correct_count  - LAG(h.correct_count)  OVER w AS d_ok,"
+                        + "                h.abnormal_count - LAG(h.abnormal_count) OVER w AS d_ng"
                         + "           FROM fact_camera_heartbeat h"
                         + "          WHERE h.report_time >= ? AND h.report_time < ?"
+                        + "         WINDOW w AS (PARTITION BY h.camera_id ORDER BY h.report_time)"
                         + "       ) d WHERE d.d_detect IS NOT NULL AND d.d_detect >= 0"
                         + "                    AND d.d_ok >= 0 AND d.d_ng >= 0"
                         + "                    AND d.bucket >= ? AND d.bucket < ?"
@@ -298,11 +304,13 @@ public class StatsRollupRepository {
                         + "                  TIMESTAMP(DATE(h.report_time),"
                         + "                           SEC_TO_TIME(FLOOR(TIME_TO_SEC(TIME(h.report_time)) / 3600) * 3600)) AS bucket,"
                         + "                  CASE WHEN HOUR(h.report_time) >= 8 AND HOUR(h.report_time) < 20 THEN 1 ELSE 2 END AS shift_id,"
-                        + "                  h.recognize_count - LAG(h.recognize_count) OVER (PARTITION BY h.camera_id ORDER BY h.report_time) AS d_detect,"
-                        + "                  h.correct_count  - LAG(h.correct_count)  OVER (PARTITION BY h.camera_id ORDER BY h.report_time) AS d_ok,"
-                        + "                  h.abnormal_count - LAG(h.abnormal_count) OVER (PARTITION BY h.camera_id ORDER BY h.report_time) AS d_ng"
+                        // 与 rebuildQuality30m 同源：三个 LAG 共享命名窗口 w，避免三次排序/缓冲
+                        + "                  h.recognize_count - LAG(h.recognize_count) OVER w AS d_detect,"
+                        + "                  h.correct_count  - LAG(h.correct_count)  OVER w AS d_ok,"
+                        + "                  h.abnormal_count - LAG(h.abnormal_count) OVER w AS d_ng"
                         + "             FROM fact_camera_heartbeat h"
                         + "            WHERE h.report_time >= ? AND h.report_time < ?"
+                        + "           WINDOW w AS (PARTITION BY h.camera_id ORDER BY h.report_time)"
                         + "         ) x"
                         + "     ) d"
                         + "     LEFT JOIN dim_camera c ON c.camera_id = d.camera_id"

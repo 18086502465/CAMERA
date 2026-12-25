@@ -106,13 +106,23 @@ public class DailyReportGenerationTask {
 
     private void raiseFailureAlert(LocalDate date, Exception cause) {
         try {
+            // ★ 2026-12-25：与 StatsRollupTask 同口径，关键信息前置 + 500 字截断，
+            //   防止 cause.getMessage() 夹带整条 SQL 导致写库 Data truncation
             String msg = "产线日报 " + date + " 生成失败：" + cause.getMessage()
                     + "。可以在日报页点「补算」重试，重试不会产生重复数据。";
             anomalyAlertRepository.insertCameraAlert(0, 0, ALERT_TYPE, "HIGH",
-                    "产线日报生成失败：" + date, msg);
+                    "产线日报生成失败：" + date, clip(msg, 500));
         } catch (Exception e) {
             // 告警本身失败不能掩盖原始异常，原始异常已在 log.error 落盘
             log.error("[产线日报] 写入 DAILY_REPORT_FAILED 告警失败: {}", e.getMessage());
         }
+    }
+
+    /** 告警正文截断（关键信息前置，超长尾部丢弃） */
+    static String clip(String value, int max) {
+        if (value == null) {
+            return null;
+        }
+        return value.length() <= max ? value : value.substring(0, max);
     }
 }
